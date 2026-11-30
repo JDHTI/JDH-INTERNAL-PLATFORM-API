@@ -453,9 +453,149 @@ def test_the_report_has_every_audience_member_and_the_csv_every_attempt(client, 
 
     assert csv.status_code == 200 and csv.headers["content-type"].startswith("text/csv")
     lines = csv.content.decode("utf-8-sig").splitlines()
-    assert lines[0].startswith("Nombre;Correo;Área;Rol;Fecha de ingreso;Tramo;Paso")
+    assert lines[0].startswith("Nombre;Correo;Área;Rol;Asignación;Fecha de ingreso;Tramo;Paso")
     executive_rows = [line for line in lines if "ejecutivo@jdh.com.co" in line]
     # The document step without attempts, and the quiz step with its two attempts.
     assert len(executive_rows) == 3
     assert executive_rows[-1].endswith(";2;2;Sí")
     assert sum("operador@jdh.com.co" in line for line in lines) == 1
+
+
+# --- Direct assignments ---
+
+
+def assign(client, world, route_id: str, *people) -> object:
+    world.caller = world.manager
+    return client.post(
+        f"{COMERCIAL}/routes/{route_id}/assignees",
+        json={"user_ids": [str(p.user_id) for p in people]},
+    )
+
+
+def test_a_direct_assignment_gives_the_whole_route_to_another_area(client, world) -> None:
+    detail = build_route(client, world)
+    world.caller = world.ti_manager
+    assert client.get(f"{ME}/me").json()["routes"] == []
+
+    assigned = assign(client, world, detail["id"], world.ti_manager)
+    world.caller = world.ti_manager
+    route = client.get(f"{ME}/me").json()["routes"][0]
+
+    assert assigned.status_code == 201
+    assert [a["email"] for a in assigned.json()] == ["ti@jdh.com.co"]
+    assert assigned.json()[0]["assigned_by"] == "jefe@jdh.com.co"
+    assert route["assigned_directly"] is True and route["locked"] is True
+    assert [s["title"] for s in route["sections"]] == [
+        "Políticas comerciales",
+        "Especialistas comerciales",
+    ]
+    finish_general(client, world, world.ti_manager)
+    step_id = route["sections"][1]["steps"][0]["id"]
+    document_step = route["sections"][0]["steps"][0]["id"]
+    assert client.post(f"{ME}/steps/{document_step}/attendance").status_code == 200
+    assert client.get(f"{ME}/steps/{step_id}").status_code == 200
+
+
+def test_the_direct_assignment_joins_the_area_one_and_removing_it_keeps_records(
+    client, world
+) -> None:
+    detail = build_route(client, world)
+    finish_general(client, world, world.operator)
+    document_step = detail["sections"][0]["steps"][0]["id"]
+    client.post(f"{ME}/steps/{document_step}/attendance")
+    assert client.get(f"{ME}/me").json()["routes"][0]["assigned_directly"] is False
+
+    assign(client, world, detail["id"], world.operator)
+    world.caller = world.operator
+    both = client.get(f"{ME}/me").json()["routes"][0]
+    world.caller = world.manager
+    removed = client.delete(f"{COMERCIAL}/routes/{detail['id']}/assignees/{world.operator.user_id}")
+    again = client.delete(f"{COMERCIAL}/routes/{detail['id']}/assignees/{world.operator.user_id}")
+    world.caller = world.operator
+    after = client.get(f"{ME}/me").json()["routes"][0]
+
+    assert both["assigned_directly"] is True and both["total_steps"] == 2
+    assert removed.status_code == 204 and again.status_code == 204
+    # Back to the section for everyone, with the attendance kept.
+    assert after["assigned_directly"] is False and after["total_steps"] == 1
+    assert after["sections"][0]["steps"][0]["status"] == "completed"
+
+
+def test_an_unpublished_route_is_not_shown_even_if_assigned(client, world) -> None:
+    detail = build_route(client, world)
+    assign(client, world, detail["id"], world.ti_manager)
+    client.patch(f"{COMERCIAL}/routes/{detail['id']}", json={"published": False})
+
+    world.caller = world.ti_manager
+    assert client.get(f"{ME}/me").json()["routes"] == []
+
+
+def test_assignments_need_manage_on_the_owner_area(client, world) -> None:
+    detail = build_route(client, world)
+    route_id = detail["id"]
+    target = {"user_ids": [str(world.ti_manager.user_id)]}
+
+    world.caller = world.reader
+    assert client.get(f"{COMERCIAL}/routes/{route_id}/assignees").status_code == 403
+    assert client.post(f"{COMERCIAL}/routes/{route_id}/assignees", json=target).status_code == 403
+    assert client.get(f"{COMERCIAL}/people", params={"q": "ti"}).status_code == 403
+    world.caller = world.executive
+    assert client.get(f"{COMERCIAL}/people", params={"q": "ti"}).status_code == 403
+    world.caller = world.ti_manager
+    assert client.post(f"{COMERCIAL}/routes/{route_id}/assignees", json=target).status_code == 403
+    assert client.get(f"{TI}/routes/{route_id}/assignees").status_code == 404
+
+    first = assign(client, world, route_id, world.ti_manager, world.executive)
+    repeat = assign(client, world, route_id, world.ti_manager)
+    unknown = client.post(
+        f"{COMERCIAL}/routes/{route_id}/assignees",
+        json={"user_ids": [str(world.ti_manager.user_id), "00000000-0000-0000-0000-000000000001"]},
+    )
+    listing = client.get(f"{COMERCIAL}/routes/{route_id}/assignees").json()
+
+    assert first.status_code == 201 and repeat.status_code == 201
+    assert [a["email"] for a in repeat.json()] == ["ejecutivo@jdh.com.co", "ti@jdh.com.co"]
+    assert unknown.status_code == 422
+    assert len(listing) == 2
+    assert client.get(f"{COMERCIAL}/routes").json()[0]["assignee_count"] == 2
+    assert client.get(f"{COMERCIAL}/routes/{route_id}").json()["assignee_count"] == 2
+
+
+def test_the_people_picker_finds_active_users(client, world) -> None:
+    world.directory.sign_in("retirado@jdh.com.co", is_active=False)
+    world.caller = world.manager
+
+    found = client.get(f"{COMERCIAL}/people", params={"q": "ejecu"})
+    retired = client.get(f"{COMERCIAL}/people", params={"q": "retirado"})
+    blank = client.get(f"{COMERCIAL}/people", params={"q": "  "})
+
+    assert found.status_code == 200
+    assert found.json() == [
+        {"id": str(world.executive.user_id), "display_name": None, "email": "ejecutivo@jdh.com.co"}
+    ]
+    assert retired.json() == [] and blank.json() == []
+
+
+def test_the_report_adds_direct_assignees_with_every_step(client, world) -> None:
+    detail = build_route(client, world)
+    assign(client, world, detail["id"], world.ti_manager, world.operator)
+
+    report = client.get(f"{COMERCIAL}/routes/{detail['id']}/report").json()
+    csv = client.get(f"{COMERCIAL}/routes/{detail['id']}/report", params={"format": "csv"})
+
+    people = {p["email"]: p for p in report["people"]}
+    outsider = people["ti@jdh.com.co"]
+    assert (outsider["area_name"], outsider["role_name"]) == ("", None)
+    assert outsider["assigned_directly"] is True and outsider["total_steps"] == 2
+    assert [c["assigned"] for c in outsider["cells"]] == [True, True]
+    operator = people["operador@jdh.com.co"]
+    assert operator["assigned_directly"] is True and operator["area_name"] == "Call Center"
+    assert [c["assigned"] for c in operator["cells"]] == [True, True]
+    assert people["ejecutivo@jdh.com.co"]["assigned_directly"] is False
+
+    lines = csv.content.decode("utf-8-sig").splitlines()
+    assert lines[0].startswith("Nombre;Correo;Área;Rol;Asignación;Fecha de ingreso")
+    assignment = {line.split(";")[1]: line.split(";")[4] for line in lines[1:]}
+    assert assignment["ti@jdh.com.co"] == "directa"
+    assert assignment["operador@jdh.com.co"] == "área y directa"
+    assert assignment["ejecutivo@jdh.com.co"] == "área"

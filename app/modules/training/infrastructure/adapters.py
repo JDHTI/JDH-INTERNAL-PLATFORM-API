@@ -200,3 +200,19 @@ class PlatformPeople:
         """
 
         return await self.directory.hire_dates_of_users(user_ids)
+
+    async def search(self, query: str, limit: int) -> list[Person]:
+        """Active users whose name or email contains the text.
+
+        Args:
+            query (str): Text to look for.
+            limit (int): Most users to return.
+
+        Returns:
+            list[Person]: Matching active users by name.
+        """
+
+        return [
+            Person(u.id, u.email, u.display_name, u.is_active)
+            for u in await self.users.search_users(query, limit)
+        ]

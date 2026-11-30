@@ -9,8 +9,10 @@ Rules:
 - A step is a document of the owner area or an http(s) link. Its quiz is replaced whole and
   earlier attempts are kept.
 - Something with attendance is not deleted (409): unpublish the route instead.
+- ``manage`` also assigns a route to particular people, whatever their area: they see every
+  section. Removing the assignment keeps their attendance and attempts.
 - The report has one row per active member of the audience areas, including people with no
-  step assigned yet.
+  step assigned yet, and per person the route is assigned to directly.
 """
 
 from __future__ import annotations
@@ -24,6 +26,7 @@ from app.core.errors import ConflictError, InvalidInputError, NotFoundError
 from app.modules.identity.domain.principal import Principal
 from app.modules.training.application.dto import (
     AreaOption,
+    AssigneeView,
     QuizCommand,
     ReportCell,
     ReportPerson,
@@ -55,6 +58,7 @@ from app.modules.training.domain.ports import (
     AreaDirectory,
     AreaInfo,
     People,
+    Person,
     StepFields,
     TrainingDocuments,
     TrainingRepository,
@@ -64,6 +68,8 @@ from app.modules.training.domain.ports import (
 MODULE = "rutas-formacion"
 READ = "read"
 MANAGE = "manage"
+
+PEOPLE_LIMIT = 20
 
 _NO_ROUTE = "Ruta de formación no encontrada en esta área"
 _NO_SECTION = "Tramo no encontrado en esta área"
@@ -125,7 +131,17 @@ class TrainingManagementService:
     async def _route_of_step(self, area: AreaInfo, step_id: UUID) -> Route:
         return await self._route(area, await self.repository.route_of_step(step_id), _NO_STEP)
 
-    async def _view(self, route: Route, principal: Principal, *, detail: bool) -> RouteAdminView:
+    async def _view(
+        self,
+        route: Route,
+        principal: Principal,
+        *,
+        detail: bool,
+        assignee_count: int | None = None,
+    ) -> RouteAdminView:
+        if assignee_count is None:
+            counts = await self.repository.assignment_counts([route.id])
+            assignee_count = counts.get(route.id, 0)
         areas = {a.id: a for a in await self.areas.areas()}
         audience = sorted(
             (areas[i] for i in route.audience_area_ids if i in areas), key=lambda a: a.name
@@ -146,7 +162,7 @@ class TrainingManagementService:
                     if found:
                         documents[found.id] = found
             attendance = await self.repository.attendance_counts(s.id for _, s in route.steps())
-        return RouteAdminView(route, audience, roles, documents, attendance)
+        return RouteAdminView(route, audience, roles, documents, attendance, assignee_count)
 
     async def _detail(self, route_id: UUID, principal: Principal) -> RouteAdminView:
         route = await self.repository.get_route(route_id)
@@ -259,11 +275,113 @@ class TrainingManagementService:
         """
 
         area = await self._area(slug, principal, READ)
+        routes = [r for r in await self.repository.routes_of_area(area.id) if not r.is_general]
+        counts = await self.repository.assignment_counts(r.id for r in routes)
         return [
-            await self._view(route, principal, detail=False)
-            for route in await self.repository.routes_of_area(area.id)
-            if not route.is_general
+            await self._view(route, principal, detail=False, assignee_count=counts.get(route.id, 0))
+            for route in routes
         ]
+
+    # --- Direct assignments ---
+
+    async def _assignees(self, route_id: UUID) -> list[AssigneeView]:
+        assignments = await self.repository.assignments(route_id)
+        users = await self.people.get_users(a.user_id for a in assignments)
+        views = [
+            AssigneeView(
+                user_id=a.user_id,
+                name=(users[a.user_id].display_name or users[a.user_id].email or str(a.user_id))
+                if a.user_id in users
+                else str(a.user_id),
+                email=users[a.user_id].email if a.user_id in users else None,
+                assigned_by=a.assigned_by,
+                assigned_at=a.assigned_at,
+            )
+            for a in assignments
+        ]
+        return sorted(views, key=lambda v: v.name.casefold())
+
+    async def assignees(
+        self, slug: str, route_id: UUID, principal: Principal
+    ) -> list[AssigneeView]:
+        """The people a route is assigned to directly.
+
+        Args:
+            slug (str): Area slug.
+            route_id (UUID): The route.
+            principal (Principal): The caller; needs ``manage``.
+
+        Returns:
+            list[AssigneeView]: By name.
+        """
+
+        area = await self._area(slug, principal, MANAGE)
+        route = await self._route(area, route_id)
+        return await self._assignees(route.id)
+
+    async def assign(
+        self, slug: str, route_id: UUID, user_ids: list[UUID], principal: Principal
+    ) -> list[AssigneeView]:
+        """Assign a route to particular people, whatever their area: they see every section.
+
+        Args:
+            slug (str): Area slug.
+            route_id (UUID): The route.
+            user_ids (list[UUID]): Active platform users; someone already assigned is fine.
+            principal (Principal): The caller; needs ``manage``.
+
+        Returns:
+            list[AssigneeView]: Every person the route is assigned to, by name.
+        """
+
+        area = await self._area(slug, principal, MANAGE)
+        route = await self._route(area, route_id)
+        wanted = list(dict.fromkeys(user_ids))
+        users = await self.people.get_users(wanted)
+        unknown = [u for u in wanted if u not in users or not users[u].is_active]
+        if unknown:
+            raise InvalidInputError("Cada persona debe ser un usuario activo de la plataforma")
+        await self.repository.assign(route.id, wanted, principal.email)
+        return await self._assignees(route.id)
+
+    async def unassign(
+        self, slug: str, route_id: UUID, user_id: UUID, principal: Principal
+    ) -> None:
+        """Remove a direct assignment; the person's attendance and attempts stay.
+
+        Args:
+            slug (str): Area slug.
+            route_id (UUID): The route.
+            user_id (UUID): The person; succeeds when the route was not assigned to them.
+            principal (Principal): The caller; needs ``manage``.
+
+        Returns:
+            None
+        """
+
+        area = await self._area(slug, principal, MANAGE)
+        route = await self._route(area, route_id)
+        await self.repository.unassign(route.id, user_id)
+
+    async def search_people(
+        self, slug: str, query: str | None, principal: Principal
+    ) -> list[Person]:
+        """Active platform users by name or email, for the assignment picker.
+
+        Args:
+            slug (str): Area slug.
+            query (str | None): Text to look for; blank finds nobody.
+            principal (Principal): The caller; needs ``manage``.
+
+        Returns:
+            list[Person]: At most 20 users, by name.
+        """
+
+        await self._area(slug, principal, MANAGE)
+        text = (query or "").strip()
+        if not text:
+            return []
+        return await self.people.search(text, PEOPLE_LIMIT)
 
     async def get_route(self, slug: str, route_id: UUID, principal: Principal) -> RouteAdminView:
         """One route of the area with its sections, steps and quizzes.
@@ -585,7 +703,8 @@ class TrainingManagementService:
 
         Returns:
             RouteReport: The steps of the route in order and one row per active member of the
-                audience areas, by name. A person in two audience areas has one row.
+                audience areas or person it is assigned to directly, by name. A person in two
+                audience areas has one row; a direct assignment has every step assigned.
         """
 
         area = await self._area(slug, principal, MANAGE)
@@ -598,9 +717,12 @@ class TrainingManagementService:
         memberships: dict[UUID, list[Membership]] = defaultdict(list)
         for member in await self.areas.members(route.audience_area_ids):
             memberships[member.user_id].append(Membership(member.area_id, member.role_id))
+        direct = {a.user_id for a in await self.repository.assignments(route.id)}
         users = {
             user_id: user
-            for user_id, user in (await self.people.get_users(memberships)).items()
+            for user_id, user in (
+                await self.people.get_users(dict.fromkeys([*memberships, *direct]))
+            ).items()
             if user.is_active
         }
         hire_dates = await self.people.hire_dates(list(users))
@@ -615,10 +737,11 @@ class TrainingManagementService:
         people: list[ReportPerson] = []
         for user_id, user in users.items():
             mine = sorted(
-                memberships[user_id],
+                memberships.get(user_id, []),
                 key=lambda m: areas[m.area_id].name if m.area_id in areas else "",
             )
-            assigned = {s.id for _, s in visible_steps(route, mine)}
+            assigned_directly = user_id in direct
+            assigned = {s.id for _, s in visible_steps(route, mine, direct=assigned_directly)}
             cells: list[ReportCell] = []
             completed = 0
             for _, step in steps:
@@ -643,11 +766,17 @@ class TrainingManagementService:
                     name=user.display_name or user.email or str(user_id),
                     email=user.email,
                     area_name=", ".join(areas[m.area_id].name for m in mine if m.area_id in areas),
-                    role_name=", ".join(roles[m.role_id].name for m in mine if m.role_id in roles),
+                    role_name=(
+                        ", ".join(roles[m.role_id].name for m in mine if m.role_id in roles)
+                        if mine
+                        else None
+                    ),
                     hire_date=hire_dates.get(user_id),
                     completed_steps=completed,
                     total_steps=len(assigned),
                     cells=cells,
+                    assigned_directly=assigned_directly,
+                    in_audience=bool(mine),
                 )
             )
         people.sort(key=lambda p: p.name.casefold())

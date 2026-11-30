@@ -15,7 +15,7 @@ from app.modules.training.domain.entities import (
     Section,
     Step,
 )
-from app.modules.training.domain.ports import DocumentRef, DownloadLink, Person
+from app.modules.training.domain.ports import Assignment, DocumentRef, DownloadLink, Person
 
 START = datetime(2026, 11, 30, 8, tzinfo=UTC)
 
@@ -68,8 +68,35 @@ class FakeTrainingRepository:
         self.routes: dict[uuid.UUID, Route] = {}
         self.attendance: dict[tuple[uuid.UUID, uuid.UUID], datetime] = {}
         self.attempts: list[Attempt] = []
+        # (route, user) -> assignment, in insertion order.
+        self.assigned: dict[tuple[uuid.UUID, uuid.UUID], Assignment] = {}
         general = general_route()
         self.routes[general.id] = general
+
+    # --- Direct assignments ---
+
+    async def routes_assigned_to(self, user_id):
+        return {r for r, u in self.assigned if u == user_id}
+
+    async def assignments(self, route_id):
+        return [a for (r, _), a in self.assigned.items() if r == route_id]
+
+    async def assignment_counts(self, route_ids):
+        wanted = set(route_ids)
+        counts: dict[uuid.UUID, int] = {}
+        for r, _ in self.assigned:
+            if r in wanted:
+                counts[r] = counts.get(r, 0) + 1
+        return counts
+
+    async def assign(self, route_id, user_ids, assigned_by):
+        for user_id in user_ids:
+            self.assigned.setdefault(
+                (route_id, user_id), Assignment(route_id, user_id, assigned_by, self.clock())
+            )
+
+    async def unassign(self, route_id, user_id):
+        self.assigned.pop((route_id, user_id), None)
 
     # --- Helpers ---
 
@@ -339,3 +366,9 @@ class FakePeople:
 
     async def hire_dates(self, user_ids):
         return {i: self.hired[i] for i in user_ids if i in self.hired}
+
+    async def search(self, query, limit):
+        return [
+            Person(u.id, u.email, u.display_name, u.is_active)
+            for u in await self.directory.search_users(query, limit)
+        ]

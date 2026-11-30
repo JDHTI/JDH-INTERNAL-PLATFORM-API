@@ -133,12 +133,16 @@ Agregar una `Rule` en `app/core/rate_policy.py` y regenerar la tabla de abajo co
 | `GET` | `/v1/areas/{slug}/tag-colors` | `read` |  |
 | `PUT` | `/v1/areas/{slug}/tag-colors` | `relaxed` |  |
 | `GET` | `/v1/areas/{slug}/training/options` | `read` |  |
+| `GET` | `/v1/areas/{slug}/training/people` | `read` |  |
 | `GET` | `/v1/areas/{slug}/training/permissions` | `read` |  |
 | `GET` | `/v1/areas/{slug}/training/routes` | `read` |  |
 | `POST` | `/v1/areas/{slug}/training/routes` | `relaxed` |  |
 | `DELETE` | `/v1/areas/{slug}/training/routes/{route_id}` | `relaxed` |  |
 | `GET` | `/v1/areas/{slug}/training/routes/{route_id}` | `read` |  |
 | `PATCH` | `/v1/areas/{slug}/training/routes/{route_id}` | `relaxed` |  |
+| `GET` | `/v1/areas/{slug}/training/routes/{route_id}/assignees` | `read` |  |
+| `POST` | `/v1/areas/{slug}/training/routes/{route_id}/assignees` | `relaxed` |  |
+| `DELETE` | `/v1/areas/{slug}/training/routes/{route_id}/assignees/{user_id}` | `relaxed` |  |
 | `GET` | `/v1/areas/{slug}/training/routes/{route_id}/report` | `read` |  |
 | `POST` | `/v1/areas/{slug}/training/routes/{route_id}/sections` | `relaxed` |  |
 | `PUT` | `/v1/areas/{slug}/training/routes/{route_id}/sections/order` | `relaxed` |  |

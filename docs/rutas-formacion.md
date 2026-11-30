@@ -4,7 +4,8 @@ Cada persona sigue la ruta de formación de su área, ordenada por su rol en esa
 inducción general del SIG, que todos leen primero. La API guarda la asistencia y cada intento de
 evaluación.
 
-- Módulo: `app/modules/training`. Migración `0098_training_routes`.
+- Módulo: `app/modules/training`. Migraciones `0098_training_routes` y
+  `0099_training_route_users` (asignación directa, 2026-11-30).
 - Clave del catálogo: `rutas-formacion`. Está encendida en todas las áreas y no es bloqueada.
 - UI:
   - quien aprende entra en `/induccion`, en la vista general;
@@ -23,6 +24,7 @@ evaluación.
 | `training_questions` | Las preguntas de selección múltiple: `options` en jsonb y `correct_index`. |
 | `training_attendance` | Una por persona y paso. Su clave foránea al paso es `RESTRICT`. |
 | `training_attempts` | Cada intento calificado: `answers`, `score`, `passed`, `correct_count` y `total`. |
+| `training_route_users` | La asignación directa de una ruta a una persona: `assigned_by` (correo) y `assigned_at`. Hay una por ruta y persona. Se borra en cascada con la ruta y con el usuario. |
 
 La migración siembra estas rutas:
 
@@ -50,7 +52,13 @@ Las reglas puras están en `domain/entities.py` y sus pruebas en `tests/modules/
   - Una ruta de área le toca a quien es miembro (`area_members`) de un área de la audiencia.
   - Esa persona ve los tramos `for_everyone` y los que listan su rol en esa área.
   - El responsable de un área que no es miembro con rol no recibe la ruta.
-- **Qué rutas lista `GET /training/me`.** Las publicadas que le tocan a la persona y en las que ve al menos un paso, ordenadas por título.
+- **Asignación directa.**
+  - Quien gestiona la ruta (con `manage` en el área dueña, también los administradores) puede asignarla a personas puntuales, sean del área que sean.
+  - La persona asignada así ve **todos** los tramos, sin importar `for_everyone` ni los roles.
+  - Si alguien la tiene por área y además directa, gana la directa.
+  - Quitar la asignación no borra la asistencia ni los intentos. Si la persona sigue en la audiencia, conserva la ruta con sus tramos de rol.
+  - `RouteProgress.assigned_directly` dice si la persona la tiene así.
+- **Qué rutas lista `GET /training/me`.** Las publicadas que le tocan a la persona, por área o directamente, y en las que ve al menos un paso, ordenadas por título. Una ruta sin publicar no aparece aunque esté asignada.
 - **Bloqueo.**
   - Dentro de una ruta, los pasos se desbloquean en orden.
   - Las rutas de área quedan bloqueadas (`locked: true`) hasta completar la general.
@@ -91,10 +99,17 @@ Todo vive bajo `/areas/{slug}/training`.
   - Gestión solo crea pasos `documento` (un documento del área dueña) o `enlace` (http o https). Si no, 422.
   - La evaluación se reemplaza completa y los intentos anteriores se conservan. `passing_score: null` con `questions: []` la quita.
   - Cada pregunta tiene de 2 a 6 opciones.
+- **Asignación directa** (todo pide `manage`):
+  - `GET /routes/{id}/assignees` devuelve `[{ user_id, name, email, assigned_by, assigned_at }]`, ordenada por nombre.
+  - `POST /routes/{id}/assignees` recibe `{ user_ids: [] }` y responde 201 con la lista completa. Es idempotente. Un usuario que no existe o está inactivo da 422.
+  - `DELETE /routes/{id}/assignees/{user_id}` responde 204, también si la persona no estaba asignada.
+  - `GET /people?q=` devuelve hasta 20 usuarios activos por nombre o correo, como `[{ id, display_name, email }]`. Con `q` vacío devuelve `[]`.
+  - `RouteAdmin` lleva `assignee_count`.
 - **Borrado.** Una ruta, un tramo o un paso con asistencia responde 409. En ese caso se despublica la ruta.
 - **Orden.** `PUT …/order` recibe todos los tramos o pasos, cada uno una vez (si no, 422).
 - **Reporte (`GET /routes/{id}/report`).**
   - Tiene una fila por miembro activo de las áreas de la audiencia, también quien aún no tiene pasos asignados.
+  - También tiene una fila por cada persona asignada directamente, aunque no sea de la audiencia. La fila lleva `assigned_directly: true` y todos los pasos asignados. Si no está en la audiencia, `area_name` es `""` y `role_name` es `null`.
   - Quien está en dos áreas de la audiencia tiene una sola fila, con las áreas y los roles separados por coma.
   - `hire_date` sale del directorio de empleados.
   - En cada celda, `passed` dice si algún intento aprobó: es `false` en pasos sin evaluación.
@@ -102,7 +117,7 @@ Todo vive bajo `/areas/{slug}/training`.
 - **CSV (`?format=csv`).**
   - Separado por `;`, en UTF-8 con BOM.
   - Tiene una fila por paso asignado y por intento; un paso sin intentos tiene una fila.
-  - Columnas: nombre, correo, área, rol, fecha de ingreso, tramo, paso, asistencia, número y fecha del intento, puntaje, correctas, preguntas y aprobado.
+  - Columnas: nombre, correo, área, rol, asignación (`área`, `directa` o `área y directa`), fecha de ingreso, tramo, paso, asistencia, número y fecha del intento, puntaje, correctas, preguntas y aprobado.
 
 ## Desarrollo
 

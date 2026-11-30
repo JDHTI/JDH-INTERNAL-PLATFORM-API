@@ -128,6 +128,19 @@ def test_a_section_for_everyone_or_with_the_role_is_seen() -> None:
     assert len(visible_steps(COMMERCIAL, executive)) == 3
 
 
+def test_a_direct_assignment_gives_every_section_whatever_the_area() -> None:
+    outsider = [Membership(TI, ANALISTA)]
+    operator = [Membership(CALL_CENTER, OPERADOR)]
+
+    assert is_assigned(COMMERCIAL, outsider, direct=True)
+    assert len(visible_steps(COMMERCIAL, outsider, direct=True)) == 3
+    # Assigned by area and directly: the direct assignment wins and shows every section.
+    assert len(visible_steps(COMMERCIAL, operator)) == 1
+    assert len(visible_steps(COMMERCIAL, operator, direct=True)) == 3
+    executive_first = progress(COMMERCIAL, outsider, {}, {}, direct=True)
+    assert [p.status for p in executive_first] == [AVAILABLE, LOCKED, LOCKED]
+
+
 def test_steps_unlock_in_order_and_the_first_incomplete_one_is_available() -> None:
     executive = [Membership(COMERCIAL, EJECUTIVO)]
     first, second, third = (s for _, s in visible_steps(COMMERCIAL, executive))

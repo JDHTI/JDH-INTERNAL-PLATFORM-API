@@ -24,8 +24,10 @@ from app.modules.areas.presentation.dependencies import require_permission
 from app.modules.identity.domain.principal import Principal
 from app.modules.identity.presentation.principal import get_current_principal
 from app.modules.training.application.dto import (
+    AssigneeView,
     MyTraining,
     QuizCommand,
+    ReportPerson,
     RouteAdminView,
     RouteCommand,
     RouteProgress,
@@ -93,6 +95,7 @@ class RouteProgressResponse(BaseModel):
     description: str | None
     owner_area: AreaRefResponse | None
     locked: bool
+    assigned_directly: bool
     total_steps: int
     completed_steps: int
     sections: list[SectionProgressResponse]
@@ -185,6 +188,7 @@ def _route_progress(route: RouteProgress) -> RouteProgressResponse:
         description=route.route.description,
         owner_area=AreaRefResponse(slug=owner.slug, name=owner.name) if owner else None,
         locked=route.locked,
+        assigned_directly=route.assigned_directly,
         total_steps=route.total_steps,
         completed_steps=route.completed_steps,
         sections=[
@@ -343,7 +347,26 @@ class RouteAdminResponse(BaseModel):
     audience: list[AreaRefResponse]
     section_count: int
     step_count: int
+    assignee_count: int
     updated_at: datetime
+
+
+class AssigneeResponse(BaseModel):
+    user_id: UUID
+    name: str
+    email: str | None
+    assigned_by: str
+    assigned_at: datetime
+
+
+class AssignRequest(BaseModel):
+    user_ids: list[UUID] = Field(min_length=1, max_length=200)
+
+
+class PersonOptionResponse(BaseModel):
+    id: UUID
+    display_name: str | None
+    email: str | None
 
 
 class SectionRoleResponse(BaseModel):
@@ -469,10 +492,11 @@ class ReportPersonResponse(BaseModel):
     name: str
     email: str | None
     area_name: str
-    role_name: str
+    role_name: str | None
     hire_date: date | None
     completed_steps: int
     total_steps: int
+    assigned_directly: bool
     cells: list[ReportCellResponse]
 
 
@@ -492,6 +516,7 @@ def _route_admin(view: RouteAdminView) -> dict:
         "audience": [AreaRefResponse(slug=a.slug, name=a.name) for a in view.audience],
         "section_count": view.section_count,
         "step_count": view.step_count,
+        "assignee_count": view.assignee_count,
         "updated_at": route.updated_at,
     }
 
@@ -567,6 +592,7 @@ def _report(report: RouteReport) -> RouteReportResponse:
                 hire_date=p.hire_date,
                 completed_steps=p.completed_steps,
                 total_steps=p.total_steps,
+                assigned_directly=p.assigned_directly,
                 cells=[
                     ReportCellResponse(
                         step_id=c.step_id,
@@ -589,6 +615,7 @@ _CSV_HEADER = (
     "Correo",
     "Área",
     "Rol",
+    "Asignación",
     "Fecha de ingreso",
     "Tramo",
     "Paso",
@@ -609,6 +636,14 @@ def _safe_cell(value: object) -> str:
     return f"'{text}" if text[:1] in {"=", "+", "-", "@", "\t", "\r"} else text
 
 
+def _assignment(person: ReportPerson) -> str:
+    """How the person has the route: by area, directly, or both."""
+
+    if person.in_audience and person.assigned_directly:
+        return "área y directa"
+    return "directa" if person.assigned_directly else "área"
+
+
 def _report_csv(report: RouteReport) -> str:
     """One row per assigned step and attempt; a step without attempts has one row."""
 
@@ -622,6 +657,7 @@ def _report_csv(report: RouteReport) -> str:
             person.email,
             person.area_name,
             person.role_name,
+            _assignment(person),
             person.hire_date.isoformat() if person.hire_date else "",
         ]
         for cell in person.cells:
@@ -957,6 +993,89 @@ async def route_report(
             "Cache-Control": "no-store",
         },
     )
+
+
+def _assignee(view: AssigneeView) -> AssigneeResponse:
+    return AssigneeResponse(
+        user_id=view.user_id,
+        name=view.name,
+        email=view.email,
+        assigned_by=view.assigned_by,
+        assigned_at=view.assigned_at,
+    )
+
+
+@area_router.get(
+    "/{slug}/training/routes/{route_id}/assignees",
+    response_model=list[AssigneeResponse],
+    summary="People the route is assigned to directly",
+)
+@inject
+async def list_assignees(
+    slug: str,
+    route_id: UUID,
+    principal: Principal = _gate,
+    service: TrainingManagementService = _manager,
+) -> list[AssigneeResponse]:
+    return [_assignee(v) for v in await service.assignees(slug, route_id, principal)]
+
+
+@area_router.post(
+    "/{slug}/training/routes/{route_id}/assignees",
+    response_model=list[AssigneeResponse],
+    status_code=status.HTTP_201_CREATED,
+    summary="Assign the route to people",
+    description=(
+        "They see every section, whatever their area. Someone already assigned is not an error. "
+        "Returns every assignee."
+    ),
+)
+@inject
+async def assign_route(
+    slug: str,
+    route_id: UUID,
+    payload: AssignRequest,
+    principal: Principal = _gate,
+    service: TrainingManagementService = _manager,
+) -> list[AssigneeResponse]:
+    views = await service.assign(slug, route_id, payload.user_ids, principal)
+    return [_assignee(v) for v in views]
+
+
+@area_router.delete(
+    "/{slug}/training/routes/{route_id}/assignees/{user_id}",
+    status_code=status.HTTP_204_NO_CONTENT,
+    summary="Remove a direct assignment",
+    description="The person's attendance and attempts stay.",
+)
+@inject
+async def unassign_route(
+    slug: str,
+    route_id: UUID,
+    user_id: UUID,
+    principal: Principal = _gate,
+    service: TrainingManagementService = _manager,
+) -> None:
+    await service.unassign(slug, route_id, user_id, principal)
+
+
+@area_router.get(
+    "/{slug}/training/people",
+    response_model=list[PersonOptionResponse],
+    summary="Active platform users for the assignment picker",
+    description="Name or email containing `q`; at most 20. A blank `q` finds nobody.",
+)
+@inject
+async def search_people(
+    slug: str,
+    q: str | None = Query(default=None, max_length=100),
+    principal: Principal = _gate,
+    service: TrainingManagementService = _manager,
+) -> list[PersonOptionResponse]:
+    return [
+        PersonOptionResponse(id=p.id, display_name=p.display_name, email=p.email)
+        for p in await service.search_people(slug, q, principal)
+    ]
 
 
 __all__ = ["area_router", "router"]

@@ -70,6 +70,16 @@ class Person:
 
 
 @dataclass(frozen=True)
+class Assignment:
+    """A route assigned to one person directly."""
+
+    route_id: UUID
+    user_id: UUID
+    assigned_by: str
+    assigned_at: datetime
+
+
+@dataclass(frozen=True)
 class StepFields:
     """The editable fields of a step, already validated."""
 
@@ -142,6 +152,10 @@ class People(Protocol):
 
     async def hire_dates(self, user_ids: list[UUID]) -> dict[UUID, date | None]:
         """The hire date of the employee of each user (users without one left out)."""
+        ...
+
+    async def search(self, query: str, limit: int) -> list[Person]:
+        """Active users whose name or email contains the text, by name."""
         ...
 
 
@@ -281,4 +295,24 @@ class TrainingRepository(Protocol):
 
     async def step_attempts(self, step_ids: Iterable[UUID]) -> list[Attempt]:
         """Every attempt on these steps, oldest first."""
+        ...
+
+    async def routes_assigned_to(self, user_id: UUID) -> set[UUID]:
+        """The routes assigned to the user directly."""
+        ...
+
+    async def assignments(self, route_id: UUID) -> list[Assignment]:
+        """The people a route is assigned to directly."""
+        ...
+
+    async def assignment_counts(self, route_ids: Iterable[UUID]) -> dict[UUID, int]:
+        """How many people each route is assigned to directly."""
+        ...
+
+    async def assign(self, route_id: UUID, user_ids: Sequence[UUID], assigned_by: str) -> None:
+        """Assign the route to these people; someone already assigned keeps their assignment."""
+        ...
+
+    async def unassign(self, route_id: UUID, user_id: UUID) -> None:
+        """Remove a direct assignment; attendance and attempts stay."""
         ...

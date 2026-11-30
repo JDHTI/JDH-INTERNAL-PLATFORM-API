@@ -79,6 +79,26 @@ class TrainingRouteAreaModel(Base):
     )
 
 
+class TrainingRouteUserModel(Base):
+    """A route assigned to one person directly, whatever their area: they see every section."""
+
+    __tablename__ = "training_route_users"
+    __table_args__ = (
+        UniqueConstraint("route_id", "user_id", name="uq_training_route_users_route_user"),
+        Index("ix_training_route_users_user_id", "user_id"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    route_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("training_routes.id", ondelete="CASCADE"), nullable=False
+    )
+    user_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("users.id", ondelete="CASCADE"), nullable=False
+    )
+    assigned_by: Mapped[str] = mapped_column(String(320), nullable=False)
+    assigned_at: Mapped[datetime] = mapped_column(_TZ, server_default=func.now(), nullable=False)
+
+
 class TrainingSectionModel(Base):
     __tablename__ = "training_sections"
     __table_args__ = (Index("ix_training_sections_route_position", "route_id", "position"),)

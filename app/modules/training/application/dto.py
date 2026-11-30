@@ -28,6 +28,8 @@ class RouteProgress:
     owner_area: AreaInfo | None
     locked: bool
     steps: list[StepProgress]
+    # Assigned to the person directly: they see every section.
+    assigned_directly: bool = False
 
     @property
     def total_steps(self) -> int:
@@ -134,6 +136,8 @@ class RouteAdminView:
     roles: dict[UUID, RoleView]
     documents: dict[UUID, DocumentRef]
     attendance: dict[UUID, int]
+    # People the route is assigned to directly.
+    assignee_count: int = 0
 
     @property
     def section_count(self) -> int:
@@ -185,12 +189,26 @@ class ReportPerson:
     user_id: UUID
     name: str
     email: str | None
+    # The audience areas and roles; ``""`` and ``None`` for someone assigned only directly.
     area_name: str
-    role_name: str
+    role_name: str | None
     hire_date: date | None
     completed_steps: int
     total_steps: int
     cells: list[ReportCell]
+    assigned_directly: bool = False
+    in_audience: bool = True
+
+
+@dataclass(frozen=True)
+class AssigneeView:
+    """A person a route is assigned to directly."""
+
+    user_id: UUID
+    name: str
+    email: str | None
+    assigned_by: str
+    assigned_at: datetime
 
 
 @dataclass(frozen=True)
