@@ -30,6 +30,7 @@ from app.modules.sites.infrastructure import models as sites_models
 from app.modules.supplier_supports.infrastructure import models as supplier_supports_models
 from app.modules.support_settlements.infrastructure import models as support_settlements_models
 from app.modules.territory.infrastructure import models as territory_models
+from app.modules.training.infrastructure import models as training_models
 
 __all__ = [
     "Base",
@@ -58,4 +59,5 @@ __all__ = [
     "supplier_supports_models",
     "support_settlements_models",
     "territory_models",
+    "training_models",
 ]

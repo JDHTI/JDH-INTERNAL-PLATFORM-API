@@ -1,0 +1,661 @@
+"""How the owner area builds and follows up its training routes.
+
+Rules:
+- ``read`` on ``rutas-formacion`` in the owner area reads its routes; ``manage`` writes them
+  and opens the report. The area's leader and its responsible manage, as in every module.
+- A route of another area, and the general route, answer 404.
+- The owner area is always in the audience. ``role_ids`` must belong to audience areas, and
+  taking an area out of the audience drops its roles from every section.
+- A step is a document of the owner area or an http(s) link. Its quiz is replaced whole and
+  earlier attempts are kept.
+- Something with attendance is not deleted (409): unpublish the route instead.
+- The report has one row per active member of the audience areas, including people with no
+  step assigned yet.
+"""
+
+from __future__ import annotations
+
+from collections import defaultdict
+from datetime import datetime
+from typing import Protocol
+from uuid import UUID
+
+from app.core.errors import ConflictError, InvalidInputError, NotFoundError
+from app.modules.identity.domain.principal import Principal
+from app.modules.training.application.dto import (
+    AreaOption,
+    QuizCommand,
+    ReportCell,
+    ReportPerson,
+    ReportStep,
+    RoleView,
+    RouteAdminView,
+    RouteCommand,
+    RouteReport,
+    SectionCommand,
+    StepCommand,
+)
+from app.modules.training.domain.entities import (
+    DOCUMENTO,
+    EDITABLE_KINDS,
+    ENLACE,
+    Attempt,
+    Membership,
+    Route,
+    check_order,
+    clean_description,
+    clean_quiz,
+    clean_title,
+    clean_url,
+    slugify,
+    visible_steps,
+)
+from app.modules.training.domain.ports import (
+    AreaAccess,
+    AreaDirectory,
+    AreaInfo,
+    People,
+    StepFields,
+    TrainingDocuments,
+    TrainingRepository,
+)
+
+# Module key in the permission catalog, and its two actions.
+MODULE = "rutas-formacion"
+READ = "read"
+MANAGE = "manage"
+
+_NO_ROUTE = "Ruta de formación no encontrada en esta área"
+_NO_SECTION = "Tramo no encontrado en esta área"
+_NO_STEP = "Paso no encontrado en esta área"
+
+
+class _AreaLike(Protocol):
+    id: UUID
+    slug: str
+    name: str
+
+
+class TrainingManagementService:
+    """Coordinate the routes an area owns."""
+
+    def __init__(
+        self,
+        repository: TrainingRepository,
+        access: AreaAccess,
+        areas: AreaDirectory,
+        documents: TrainingDocuments,
+        people: People,
+    ) -> None:
+        """Create the service with its ports.
+
+        Args:
+            repository (TrainingRepository): Routes, attendance and attempts.
+            access (AreaAccess): Module permissions of the areas module.
+            areas (AreaDirectory): Areas, roles and memberships.
+            documents (TrainingDocuments): Documents of the Documentos module.
+            people (People): Users and their hire date.
+        """
+
+        self.repository = repository
+        self.access = access
+        self.areas = areas
+        self.documents = documents
+        self.people = people
+
+    # --- Helpers ---
+
+    async def _area(self, slug: str, principal: Principal, action: str) -> AreaInfo:
+        area: _AreaLike = await self.access.authorize(slug, principal, MODULE, action)
+        return AreaInfo(area.id, area.slug, area.name)
+
+    async def _route(
+        self, area: AreaInfo, route_id: UUID | None, missing: str = _NO_ROUTE
+    ) -> Route:
+        route = await self.repository.get_route(route_id) if route_id else None
+        if route is None or route.is_general or route.owner_area_id != area.id:
+            raise NotFoundError(missing)
+        return route
+
+    async def _route_of_section(self, area: AreaInfo, section_id: UUID) -> Route:
+        return await self._route(
+            area, await self.repository.route_of_section(section_id), _NO_SECTION
+        )
+
+    async def _route_of_step(self, area: AreaInfo, step_id: UUID) -> Route:
+        return await self._route(area, await self.repository.route_of_step(step_id), _NO_STEP)
+
+    async def _view(self, route: Route, principal: Principal, *, detail: bool) -> RouteAdminView:
+        areas = {a.id: a for a in await self.areas.areas()}
+        audience = sorted(
+            (areas[i] for i in route.audience_area_ids if i in areas), key=lambda a: a.name
+        )
+        roles: dict[UUID, RoleView] = {}
+        documents = {}
+        attendance: dict[UUID, int] = {}
+        if detail:
+            wanted = {r for s in route.sections for r in s.role_ids}
+            roles = {
+                role.id: RoleView(role, areas[role.area_id])
+                for role in await self.areas.roles()
+                if role.id in wanted and role.area_id in areas
+            }
+            for _, step in route.steps():
+                if step.document_id and step.document_id not in documents:
+                    found = await self.documents.get(step.document_id, principal)
+                    if found:
+                        documents[found.id] = found
+            attendance = await self.repository.attendance_counts(s.id for _, s in route.steps())
+        return RouteAdminView(route, audience, roles, documents, attendance)
+
+    async def _detail(self, route_id: UUID, principal: Principal) -> RouteAdminView:
+        route = await self.repository.get_route(route_id)
+        if route is None:
+            raise NotFoundError(_NO_ROUTE)
+        return await self._view(route, principal, detail=True)
+
+    async def _audience(self, owner: AreaInfo, slugs: list[str]) -> list[UUID]:
+        by_slug = {a.slug: a for a in await self.areas.areas()}
+        unknown = sorted({s for s in slugs if s not in by_slug})
+        if unknown:
+            raise InvalidInputError(f"Áreas desconocidas: {', '.join(unknown)}")
+        return list(dict.fromkeys([owner.id, *(by_slug[s].id for s in slugs)]))
+
+    async def _check_roles(self, role_ids: list[UUID], audience: list[UUID]) -> list[UUID]:
+        if not role_ids:
+            return []
+        roles = {r.id: r for r in await self.areas.roles()}
+        allowed = set(audience)
+        wrong = [r for r in role_ids if r not in roles or roles[r].area_id not in allowed]
+        if wrong:
+            raise InvalidInputError("Cada rol debe ser de un área de la audiencia de la ruta")
+        return list(dict.fromkeys(role_ids))
+
+    async def _refuse_attended(self, step_ids: list[UUID], message: str) -> None:
+        if any((await self.repository.attendance_counts(step_ids)).values()):
+            raise ConflictError(message)
+
+    async def _step_fields(
+        self, area: AreaInfo, command: StepCommand, principal: Principal, current=None
+    ) -> StepFields:
+        def pick(name: str):
+            if name in command.fields or current is None:
+                return getattr(command, name)
+            return getattr(current, name)
+
+        kind = pick("kind")
+        if kind not in EDITABLE_KINDS:
+            raise InvalidInputError("El tipo de paso debe ser documento o enlace")
+        title = clean_title(pick("title") or "")
+        description = clean_description(pick("description"))
+        if kind == DOCUMENTO:
+            document_id = pick("document_id")
+            if document_id is None:
+                raise InvalidInputError("Elige un documento del repositorio del área")
+            document = await self.documents.get(document_id, principal)
+            if document is None or document.area_id != area.id:
+                raise InvalidInputError("El documento debe ser del repositorio del área dueña")
+            return StepFields(DOCUMENTO, title, description, document_id, None)
+        return StepFields(ENLACE, title, description, None, clean_url(pick("url")))
+
+    async def _unique_slug(self, title: str) -> str:
+        base = slugify(title)
+        candidate, n = base, 1
+        while await self.repository.slug_taken(candidate):
+            n += 1
+            candidate = f"{base[: 100 - len(str(n)) - 1]}-{n}"
+        return candidate
+
+    # --- Permissions and options ---
+
+    async def permissions(self, slug: str, principal: Principal) -> tuple[bool, bool]:
+        """What the caller may do with the module in the area.
+
+        Args:
+            slug (str): Area slug.
+            principal (Principal): The caller.
+
+        Returns:
+            tuple[bool, bool]: ``can_read`` and ``can_manage``; never raises for lack of
+                permission.
+        """
+
+        return (
+            await self.access.allows(principal, slug, MODULE, READ),
+            await self.access.allows(principal, slug, MODULE, MANAGE),
+        )
+
+    async def options(self, slug: str, principal: Principal) -> list[AreaOption]:
+        """Every area with its roles, for the audience and section pickers.
+
+        Args:
+            slug (str): Area slug.
+            principal (Principal): The caller.
+
+        Returns:
+            list[AreaOption]: Areas in display order, roles by name.
+        """
+
+        await self._area(slug, principal, READ)
+        roles: dict[UUID, list] = defaultdict(list)
+        for role in await self.areas.roles():
+            roles[role.area_id].append(role)
+        return [
+            AreaOption(area, sorted(roles.get(area.id, []), key=lambda r: r.name.lower()))
+            for area in await self.areas.areas()
+        ]
+
+    # --- Routes ---
+
+    async def list_routes(self, slug: str, principal: Principal) -> list[RouteAdminView]:
+        """The routes the area owns.
+
+        Args:
+            slug (str): Area slug.
+            principal (Principal): The caller.
+
+        Returns:
+            list[RouteAdminView]: Routes ordered by title, without the general route.
+        """
+
+        area = await self._area(slug, principal, READ)
+        return [
+            await self._view(route, principal, detail=False)
+            for route in await self.repository.routes_of_area(area.id)
+            if not route.is_general
+        ]
+
+    async def get_route(self, slug: str, route_id: UUID, principal: Principal) -> RouteAdminView:
+        """One route of the area with its sections, steps and quizzes.
+
+        Args:
+            slug (str): Area slug.
+            route_id (UUID): The route.
+            principal (Principal): The caller.
+
+        Returns:
+            RouteAdminView: The route.
+        """
+
+        area = await self._area(slug, principal, READ)
+        return await self._view(await self._route(area, route_id), principal, detail=True)
+
+    async def create_route(
+        self, slug: str, command: RouteCommand, principal: Principal
+    ) -> RouteAdminView:
+        """Create an unpublished route; the owner area joins the audience.
+
+        Args:
+            slug (str): Area slug (the owner).
+            command (RouteCommand): Title, description and audience.
+            principal (Principal): The caller.
+
+        Returns:
+            RouteAdminView: The new route.
+        """
+
+        area = await self._area(slug, principal, MANAGE)
+        title = clean_title(command.title or "")
+        audience = await self._audience(area, command.audience_area_slugs or [])
+        route_id = await self.repository.create_route(
+            await self._unique_slug(title),
+            title,
+            clean_description(command.description),
+            area.id,
+            audience,
+            principal.email,
+        )
+        return await self._detail(route_id, principal)
+
+    async def update_route(
+        self, slug: str, route_id: UUID, command: RouteCommand, principal: Principal
+    ) -> RouteAdminView:
+        """Change the title, description, audience or publication of a route.
+
+        Args:
+            slug (str): Area slug.
+            route_id (UUID): The route.
+            command (RouteCommand): The fields to change.
+            principal (Principal): The caller.
+
+        Returns:
+            RouteAdminView: The route.
+        """
+
+        area = await self._area(slug, principal, MANAGE)
+        route = await self._route(area, route_id)
+        title = route.title
+        if "title" in command.fields and command.title is not None:
+            title = clean_title(command.title)
+        description = route.description
+        if "description" in command.fields:
+            description = clean_description(command.description)
+        published = route.published
+        if "published" in command.fields and command.published is not None:
+            published = command.published
+        audience = route.audience_area_ids
+        section_roles: dict[UUID, list[UUID]] = {}
+        if "audience_area_slugs" in command.fields and command.audience_area_slugs is not None:
+            audience = await self._audience(area, command.audience_area_slugs)
+            kept = set(audience)
+            roles = {r.id: r.area_id for r in await self.areas.roles()}
+            for section in route.sections:
+                remaining = [r for r in section.role_ids if roles.get(r) in kept]
+                if remaining != section.role_ids:
+                    section_roles[section.id] = remaining
+        await self.repository.update_route(
+            route.id, title, description, published, audience, section_roles
+        )
+        return await self._detail(route.id, principal)
+
+    async def delete_route(self, slug: str, route_id: UUID, principal: Principal) -> None:
+        """Delete a route nobody has attended.
+
+        Args:
+            slug (str): Area slug.
+            route_id (UUID): The route.
+            principal (Principal): The caller.
+
+        Returns:
+            None
+        """
+
+        area = await self._area(slug, principal, MANAGE)
+        route = await self._route(area, route_id)
+        await self._refuse_attended(
+            [s.id for _, s in route.steps()],
+            "Alguien ya confirmó asistencia: despublica la ruta en lugar de borrarla",
+        )
+        await self.repository.delete_route(route.id)
+
+    # --- Sections ---
+
+    async def add_section(
+        self, slug: str, route_id: UUID, command: SectionCommand, principal: Principal
+    ) -> RouteAdminView:
+        """Append a section to a route.
+
+        Args:
+            slug (str): Area slug.
+            route_id (UUID): The route.
+            command (SectionCommand): Title, ``for_everyone`` and roles.
+            principal (Principal): The caller.
+
+        Returns:
+            RouteAdminView: The route.
+        """
+
+        area = await self._area(slug, principal, MANAGE)
+        route = await self._route(area, route_id)
+        role_ids = await self._check_roles(command.role_ids or [], route.audience_area_ids)
+        await self.repository.add_section(
+            route.id, clean_title(command.title or ""), bool(command.for_everyone), role_ids
+        )
+        return await self._detail(route.id, principal)
+
+    async def update_section(
+        self, slug: str, section_id: UUID, command: SectionCommand, principal: Principal
+    ) -> RouteAdminView:
+        """Change a section's title, ``for_everyone`` or roles.
+
+        Args:
+            slug (str): Area slug.
+            section_id (UUID): The section.
+            command (SectionCommand): The fields to change.
+            principal (Principal): The caller.
+
+        Returns:
+            RouteAdminView: The route.
+        """
+
+        area = await self._area(slug, principal, MANAGE)
+        route = await self._route_of_section(area, section_id)
+        section = route.section(section_id)
+        title = section.title
+        if "title" in command.fields and command.title is not None:
+            title = clean_title(command.title)
+        for_everyone = section.for_everyone
+        if "for_everyone" in command.fields and command.for_everyone is not None:
+            for_everyone = command.for_everyone
+        role_ids = section.role_ids
+        if "role_ids" in command.fields and command.role_ids is not None:
+            role_ids = await self._check_roles(command.role_ids, route.audience_area_ids)
+        await self.repository.update_section(section.id, title, for_everyone, role_ids)
+        return await self._detail(route.id, principal)
+
+    async def delete_section(
+        self, slug: str, section_id: UUID, principal: Principal
+    ) -> RouteAdminView:
+        """Delete a section whose steps nobody has attended.
+
+        Args:
+            slug (str): Area slug.
+            section_id (UUID): The section.
+            principal (Principal): The caller.
+
+        Returns:
+            RouteAdminView: The route.
+        """
+
+        area = await self._area(slug, principal, MANAGE)
+        route = await self._route_of_section(area, section_id)
+        section = route.section(section_id)
+        await self._refuse_attended(
+            [s.id for s in section.steps], "Alguien ya confirmó asistencia a un paso de este tramo"
+        )
+        await self.repository.delete_section(section.id)
+        return await self._detail(route.id, principal)
+
+    async def order_sections(
+        self, slug: str, route_id: UUID, ids: list[UUID], principal: Principal
+    ) -> RouteAdminView:
+        """Reorder the sections of a route.
+
+        Args:
+            slug (str): Area slug.
+            route_id (UUID): The route.
+            ids (list[UUID]): Every section of the route, in the new order.
+            principal (Principal): The caller.
+
+        Returns:
+            RouteAdminView: The route.
+        """
+
+        area = await self._area(slug, principal, MANAGE)
+        route = await self._route(area, route_id)
+        order = check_order((s.id for s in route.sections), ids, "tramo")
+        await self.repository.order_sections(route.id, order)
+        return await self._detail(route.id, principal)
+
+    # --- Steps ---
+
+    async def add_step(
+        self, slug: str, section_id: UUID, command: StepCommand, principal: Principal
+    ) -> RouteAdminView:
+        """Append a step (a document of the area or a link) to a section.
+
+        Args:
+            slug (str): Area slug.
+            section_id (UUID): The section.
+            command (StepCommand): Kind, title, description, document or link.
+            principal (Principal): The caller.
+
+        Returns:
+            RouteAdminView: The route.
+        """
+
+        area = await self._area(slug, principal, MANAGE)
+        route = await self._route_of_section(area, section_id)
+        fields = await self._step_fields(area, command, principal)
+        await self.repository.add_step(section_id, fields)
+        return await self._detail(route.id, principal)
+
+    async def update_step(
+        self, slug: str, step_id: UUID, command: StepCommand, principal: Principal
+    ) -> RouteAdminView:
+        """Change a step's fields; the result must still be a valid document or link.
+
+        Args:
+            slug (str): Area slug.
+            step_id (UUID): The step.
+            command (StepCommand): The fields to change.
+            principal (Principal): The caller.
+
+        Returns:
+            RouteAdminView: The route.
+        """
+
+        area = await self._area(slug, principal, MANAGE)
+        route = await self._route_of_step(area, step_id)
+        _, step = route.step(step_id)
+        fields = await self._step_fields(area, command, principal, current=step)
+        await self.repository.update_step(step.id, fields)
+        return await self._detail(route.id, principal)
+
+    async def delete_step(self, slug: str, step_id: UUID, principal: Principal) -> RouteAdminView:
+        """Delete a step nobody has attended.
+
+        Args:
+            slug (str): Area slug.
+            step_id (UUID): The step.
+            principal (Principal): The caller.
+
+        Returns:
+            RouteAdminView: The route.
+        """
+
+        area = await self._area(slug, principal, MANAGE)
+        route = await self._route_of_step(area, step_id)
+        await self._refuse_attended([step_id], "Alguien ya confirmó asistencia a este paso")
+        await self.repository.delete_step(step_id)
+        return await self._detail(route.id, principal)
+
+    async def order_steps(
+        self, slug: str, section_id: UUID, ids: list[UUID], principal: Principal
+    ) -> RouteAdminView:
+        """Reorder the steps of a section.
+
+        Args:
+            slug (str): Area slug.
+            section_id (UUID): The section.
+            ids (list[UUID]): Every step of the section, in the new order.
+            principal (Principal): The caller.
+
+        Returns:
+            RouteAdminView: The route.
+        """
+
+        area = await self._area(slug, principal, MANAGE)
+        route = await self._route_of_section(area, section_id)
+        section = route.section(section_id)
+        order = check_order((s.id for s in section.steps), ids, "paso")
+        await self.repository.order_steps(section.id, order)
+        return await self._detail(route.id, principal)
+
+    async def replace_quiz(
+        self, slug: str, step_id: UUID, command: QuizCommand, principal: Principal
+    ) -> RouteAdminView:
+        """Replace the whole quiz of a step; ``None`` with no questions removes it.
+
+        Args:
+            slug (str): Area slug.
+            step_id (UUID): The step.
+            command (QuizCommand): Passing score and questions.
+            principal (Principal): The caller.
+
+        Returns:
+            RouteAdminView: The route. Earlier attempts are kept.
+        """
+
+        area = await self._area(slug, principal, MANAGE)
+        route = await self._route_of_step(area, step_id)
+        passing_score, questions = clean_quiz(command.passing_score, command.questions)
+        await self.repository.replace_quiz(step_id, passing_score, questions)
+        return await self._detail(route.id, principal)
+
+    # --- Report ---
+
+    async def report(self, slug: str, route_id: UUID, principal: Principal) -> RouteReport:
+        """Attendance and evaluation of each member of the audience on each step.
+
+        Args:
+            slug (str): Area slug.
+            route_id (UUID): The route.
+            principal (Principal): The caller; needs ``manage``.
+
+        Returns:
+            RouteReport: The steps of the route in order and one row per active member of the
+                audience areas, by name. A person in two audience areas has one row.
+        """
+
+        area = await self._area(slug, principal, MANAGE)
+        route = await self._route(area, route_id)
+        steps = route.steps()
+        step_ids = [s.id for _, s in steps]
+        areas = {a.id: a for a in await self.areas.areas()}
+        roles = {r.id: r for r in await self.areas.roles()}
+
+        memberships: dict[UUID, list[Membership]] = defaultdict(list)
+        for member in await self.areas.members(route.audience_area_ids):
+            memberships[member.user_id].append(Membership(member.area_id, member.role_id))
+        users = {
+            user_id: user
+            for user_id, user in (await self.people.get_users(memberships)).items()
+            if user.is_active
+        }
+        hire_dates = await self.people.hire_dates(list(users))
+        attendance: dict[tuple[UUID, UUID], datetime] = {
+            (user_id, step_id): at
+            for user_id, step_id, at in await self.repository.step_attendance(step_ids)
+        }
+        attempts: dict[tuple[UUID, UUID], list[Attempt]] = defaultdict(list)
+        for attempt in await self.repository.step_attempts(step_ids):
+            attempts[(attempt.user_id, attempt.step_id)].append(attempt)
+
+        people: list[ReportPerson] = []
+        for user_id, user in users.items():
+            mine = sorted(
+                memberships[user_id],
+                key=lambda m: areas[m.area_id].name if m.area_id in areas else "",
+            )
+            assigned = {s.id for _, s in visible_steps(route, mine)}
+            cells: list[ReportCell] = []
+            completed = 0
+            for _, step in steps:
+                tries = attempts.get((user_id, step.id), [])
+                attended = attendance.get((user_id, step.id))
+                passed = any(a.passed for a in tries)
+                if step.id in assigned and attended and (passed or not step.has_quiz):
+                    completed += 1
+                cells.append(
+                    ReportCell(
+                        step_id=step.id,
+                        assigned=step.id in assigned,
+                        attended_at=attended,
+                        best_score=max((a.score for a in tries), default=None),
+                        passed=passed,
+                        attempts=tries,
+                    )
+                )
+            people.append(
+                ReportPerson(
+                    user_id=user_id,
+                    name=user.display_name or user.email or str(user_id),
+                    email=user.email,
+                    area_name=", ".join(areas[m.area_id].name for m in mine if m.area_id in areas),
+                    role_name=", ".join(roles[m.role_id].name for m in mine if m.role_id in roles),
+                    hire_date=hire_dates.get(user_id),
+                    completed_steps=completed,
+                    total_steps=len(assigned),
+                    cells=cells,
+                )
+            )
+        people.sort(key=lambda p: p.name.casefold())
+        return RouteReport(
+            route=route,
+            steps=[
+                ReportStep(step.id, step.title, section.title, step.has_quiz)
+                for section, step in steps
+            ],
+            people=people,
+        )

@@ -9,7 +9,8 @@ Rules:
 - Upload validates extension and size, stores the object, then indexes it; if
   indexing fails the object is removed so no orphan is left behind.
 - Delete removes the object first (idempotent) and then the index entry, so a
-  storage failure leaves the entry in place and the delete can be retried.
+  storage failure leaves the entry in place and the delete can be retried. A
+  document that a training step uses is refused (409) before anything is touched.
 - A folder that still holds documents cannot be deleted.
 - Tag colors belong to the area, not to a document: coloring "contratos" once
   colors it on every document of that area. Anyone who can use the area may
@@ -69,6 +70,7 @@ MANAGE = "manage"
 
 _DUPLICATE_DOCUMENT = "Ya existe un documento con ese nombre en la carpeta"
 _DUPLICATE_FOLDER = "Ya existe una carpeta con ese nombre en el área"
+_DOCUMENT_IN_USE = "Una ruta de formación usa este documento: quítalo de la ruta antes de borrarlo"
 
 
 def _optional(value: str | None, field: str, max_length: int) -> str | None:
@@ -375,6 +377,10 @@ class DocumentService:
         """
 
         document = await self._document(document_id, principal, MANAGE)
+        # Before the bytes go: a training step holds its document (RESTRICT), and a refused
+        # delete must not leave the entry without its file.
+        if await self.repository.document_in_use(document.id):
+            raise ConflictError(_DOCUMENT_IN_USE)
         try:
             await self.storage.delete_object(document.storage_key)
         except Exception as exc:

@@ -18,6 +18,8 @@ from app.modules.documents.infrastructure.models import (
     DocumentTagColorModel,
 )
 
+_DOCUMENT_IN_USE = "Una ruta de formación usa este documento: quítalo de la ruta antes de borrarlo"
+
 _DOCUMENT_FIELDS = (
     "id",
     "area_id",
@@ -307,6 +309,29 @@ class SqlAlchemyDocumentRepository:
             await session.refresh(model)
             return _document(model)
 
+    async def document_in_use(self, document_id: UUID) -> bool:
+        """Whether another module holds the document and forbids deleting it.
+
+        It tries the delete and always rolls it back. The other modules' foreign keys
+        decide, so this module does not have to know their tables. A training step
+        uses ``RESTRICT``, the rest ``SET NULL`` or ``CASCADE``.
+
+        Args:
+            document_id (UUID): The document.
+
+        Returns:
+            bool: ``True`` when deleting the entry would be refused.
+        """
+
+        async with self.database.session_factory() as session:
+            try:
+                await session.execute(delete(DocumentModel).where(DocumentModel.id == document_id))
+            except IntegrityError:
+                return True
+            finally:
+                await session.rollback()
+            return False
+
     async def delete_document(self, document_id: UUID) -> None:
         """Delete a document index entry.
 
@@ -318,8 +343,12 @@ class SqlAlchemyDocumentRepository:
         """
 
         async with self.database.session_factory() as session:
-            await session.execute(delete(DocumentModel).where(DocumentModel.id == document_id))
-            await session.commit()
+            try:
+                await session.execute(delete(DocumentModel).where(DocumentModel.id == document_id))
+                await session.commit()
+            except IntegrityError as exc:
+                await session.rollback()
+                raise ConflictError(_DOCUMENT_IN_USE) from exc
 
     async def search(
         self, filters: SearchFilters, page: int, size: int

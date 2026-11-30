@@ -199,7 +199,12 @@ def test_my_permissions_and_the_catalog(client, world) -> None:
     assert [(a["slug"], a["modules"]) for a in mine["areas"]] == [("calidad", {"pqrsf": "manage"})]
     assert mine["areas"][0]["masters"] == []
     calidad = next(a for a in catalog["areas"] if a["slug"] == "calidad")
-    assert [m["key"] for m in calidad["modules"]] == ["documentos", "pqrsf", "planes-accion"]
+    assert [m["key"] for m in calidad["modules"]] == [
+        "documentos",
+        "rutas-formacion",
+        "pqrsf",
+        "planes-accion",
+    ]
     assert catalog["actions"] == ["read", "manage"] and catalog["wildcard"] == "*"
 
 

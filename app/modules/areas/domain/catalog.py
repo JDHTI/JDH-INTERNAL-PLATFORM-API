@@ -108,6 +108,12 @@ GENERAL_MASTER_SLUGS = tuple(master.slug for master in GENERAL_MASTERS)
 
 MODULES: tuple[Module, ...] = (
     Module("documentos", "Gestor documental", (EVERY_AREA,), "Carpetas y documentos del área"),
+    Module(
+        "rutas-formacion",
+        "Rutas de formación",
+        (EVERY_AREA,),
+        "Rutas de formación del área por rol, con asistencia y evaluación",
+    ),
     Module("proyectos", "Proyectos", ("ti",), "Proyectos, épicas y tareas"),
     Module("monitoreo", "Tablero general y aplicativos", ("ti",), "Estado de los aplicativos"),
     Module("datawarehouse", "Datawarehouse", ("ti",), "Cargas y frescura del DWH"),

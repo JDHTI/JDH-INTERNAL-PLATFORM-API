@@ -241,6 +241,26 @@ class SqlAlchemyDirectoryRepository:
 
         return await self._one(_E.user_id == user_id)
 
+    async def hire_dates_by_user(self, user_ids: Iterable[UUID]) -> dict[UUID, date | None]:
+        """The hire date of the employee of each platform user, in one query.
+
+        Args:
+            user_ids (Iterable[UUID]): Platform users.
+
+        Returns:
+            dict[UUID, date | None]: Per user with an employee, their hire date; a user
+                without an employee is left out.
+        """
+
+        ids = list(dict.fromkeys(user_ids))
+        if not ids:
+            return {}
+        async with self.database.session_factory() as session:
+            rows = await session.execute(
+                select(_E.user_id, _E.hire_date).where(_E.user_id.in_(ids))
+            )
+            return {user_id: hire_date for user_id, hire_date in rows.all()}
+
     async def get_employee_by_oid(self, object_id: str) -> Employee | None:
         """The employee of an Entra object id.
 

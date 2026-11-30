@@ -263,6 +263,19 @@ class DocumentRepository(Protocol):
         """
         ...
 
+    async def document_in_use(self, document_id: UUID) -> bool:
+        """Whether another module holds the document and forbids deleting it.
+
+        A training step points at its document with ``ON DELETE RESTRICT``.
+
+        Args:
+            document_id (UUID): The document.
+
+        Returns:
+            bool: ``True`` when deleting the entry would be refused.
+        """
+        ...
+
     async def delete_document(self, document_id: UUID) -> None:
         """Delete a document index entry.
 

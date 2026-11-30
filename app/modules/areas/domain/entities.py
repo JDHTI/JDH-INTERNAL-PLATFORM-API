@@ -209,6 +209,8 @@ RESERVED_SLUGS = frozenset(
         "directorio",
         "documentos",
         "eventos",
+        # The learner's training routes (Rutas de formación).
+        "induccion",
         "inicio",
         "login",
         "noticias",

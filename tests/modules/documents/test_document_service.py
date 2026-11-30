@@ -134,6 +134,20 @@ async def test_delete_removes_object_then_entry(documents, doc_repo, storage, se
     assert doc.id not in doc_repo.documents
 
 
+async def test_a_document_a_training_step_uses_is_not_deleted(
+    documents, doc_repo, storage, setup
+) -> None:
+    _, folder, ana = setup
+    doc = await documents.upload("bi", folder.id, file(), ana)
+    doc_repo.in_use.add(doc.id)
+
+    with pytest.raises(ConflictError):
+        await documents.delete_document(doc.id, ana)
+
+    # Refused before the bytes go: the entry keeps its file.
+    assert storage.deleted == [] and doc.id in doc_repo.documents
+
+
 async def test_rename_keeps_storage_key_and_download_uses_new_name(documents, setup) -> None:
     _, folder, ana = setup
     doc = await documents.upload("bi", folder.id, file(filename="f.xlsx"), ana)

@@ -293,6 +293,14 @@ from app.modules.territory.infrastructure.prospect_repository import (
 )
 from app.modules.territory.infrastructure.route_repository import SqlAlchemyRouteRepository
 from app.modules.territory.infrastructure.zone_repository import SqlAlchemyZoneRepository
+from app.modules.training.application.learning import TrainingLearnerService
+from app.modules.training.application.management import TrainingManagementService
+from app.modules.training.infrastructure.adapters import (
+    AreaRepositoryDirectory,
+    DocumentManagerFiles,
+    PlatformPeople,
+)
+from app.modules.training.infrastructure.repository import SqlAlchemyTrainingRepository
 
 
 class V1Container(containers.DeclarativeContainer):
@@ -437,6 +445,37 @@ class V1Container(containers.DeclarativeContainer):
         max_upload_bytes=config.documents.max_upload_bytes,
         allowed_extensions=config.documents.allowed_extensions,
         download_url_ttl=config.documents.download_url_ttl,
+    )
+    # --- Rutas de formación (training routes by area and role, after the SIG) ---
+    # A step's document opens through a document service without the ``documentos`` check:
+    # the training service has already checked that the step is assigned and unlocked.
+    training_repository = providers.Factory(SqlAlchemyTrainingRepository, database=database)
+    training_areas = providers.Factory(AreaRepositoryDirectory, repository=area_repository)
+    training_documents = providers.Factory(
+        DocumentManagerFiles,
+        documents=providers.Factory(
+            DocumentService,
+            repository=document_repository,
+            storage=storage,
+            areas=providers.Factory(UnrestrictedAreaAccess, repository=area_repository),
+            max_upload_bytes=config.documents.max_upload_bytes,
+            allowed_extensions=config.documents.allowed_extensions,
+            download_url_ttl=config.documents.download_url_ttl,
+        ),
+    )
+    training_learner_service = providers.Factory(
+        TrainingLearnerService,
+        repository=training_repository,
+        areas=training_areas,
+        documents=training_documents,
+    )
+    training_management_service = providers.Factory(
+        TrainingManagementService,
+        repository=training_repository,
+        access=area_service,
+        areas=training_areas,
+        documents=training_documents,
+        people=providers.Factory(PlatformPeople, users=user_directory, directory=directory_service),
     )
     # --- Projects (segmented by area, live over Redis) ---
     project_live_service = providers.Factory(
