@@ -30,6 +30,7 @@ from app.modules.costs.domain.increases import (
     scope_problems,
     with_tax,
 )
+from app.modules.costs.domain.supplier_novelties import ProductInfo, SupplierNoveltyFilters
 from app.modules.costs.infrastructure.increase_file import (
     COLUMNS,
     FIRST_ROW,
@@ -438,20 +439,23 @@ async def test_the_notice_takes_the_approved_lines_siesa_has() -> None:
     in_review = await increases.create(
         PERSON, "50", [LineInput("10042", D("1"), increased_on=TODAY)]
     )
-    with pytest.raises(InvalidInputError, match="cargada en SIESA"):
+    with pytest.raises(InvalidInputError, match="ni novedades"):
         await increases.notice([request.id])
     await increases.approve(PERSON, request.id)
-    with pytest.raises(InvalidInputError, match="cargada en SIESA"):
-        await increases.notice([request.id])
 
+    # Before SIESA has them (2026-11-30): both go out as pending.
+    early = await increases.notice([request.id])
     ledger.load(date(2026, 11, 25), "10042")
-    name, content, rows, skipped = await increases.notice([request.id, in_review.id])
+    notice = await increases.notice([request.id, in_review.id])
 
-    assert name == "Comunicado Alza de precios proveedor 23-11-2026.xlsx"
-    assert (rows, skipped) == (1, 1)
-    sheet = openpyxl.load_workbook(io.BytesIO(content))["Comunicado"]
+    assert (early.rows, early.pending) == (2, 2)
+    assert notice.name == "Comunicado Alza de precios proveedor 23-11-2026.xlsx"
+    assert (notice.rows, notice.pending, notice.novelties) == (2, 1, 0)
+    sheet = openpyxl.load_workbook(io.BytesIO(notice.content))["Comunicado"]
     assert [cell.value for cell in sheet[1]] == [
+        "Fecha de incremento",
         "Fecha de actualizacion Sistema",
+        "Estado SIESA",
         "Referencia",
         "PROVEEDOR",
         "Desc. Item",
@@ -459,42 +463,128 @@ async def test_the_notice_takes_the_approved_lines_siesa_has() -> None:
         "Analisis",
         "Precio Nuevo",
     ]
-    values = [cell.value for cell in sheet[2]]
-    assert values[0] == datetime(2026, 11, 25) and values[1:3] == ["10042", "50 - ASCENDER S.A."]
-    assert values[3] == "Producto 10042" and values[5] == "SUBIO"
+    rows = {row[3].value: [cell.value for cell in row] for row in sheet.iter_rows(min_row=2)}
+    loaded, pending = rows["10042"], rows["9894"]
+    assert loaded[:3] == [datetime(2026, 12, 1), datetime(2026, 11, 25), "Cargada en SIESA"]
+    assert loaded[4:6] == ["50 - ASCENDER S.A.", "Producto 10042"] and loaded[7] == "SUBIO"
     # The «Lista 1» price of the history: 23000 / (1 - 0.18).
-    assert values[6] == pytest.approx(28048.78, abs=0.01)
-    assert round(values[4], 4) == round(float(D("23000") / D("22039.88") - 1), 4)
-    assert sheet.max_row == 2
+    assert loaded[8] == pytest.approx(28048.78, abs=0.01)
+    assert round(loaded[6], 4) == round(float(D("23000") / D("22039.88") - 1), 4)
+    assert pending[:3] == [datetime(2026, 12, 1), None, "Pendiente de cargue"]
+    # Priced at approval even before SIESA: 60000 × 1.2 (ICUI) / (1 - 0.2).
+    assert pending[8] == pytest.approx(90000, abs=0.01)
 
-    ledger.load(date(2026, 11, 25))
     everything = await increases.notice(all_approved=True)
-    assert everything[2:] == (2, 0)
-    assert (await increases.get(request.id)).loaded_count == 0  # the fake keeps no count
+    assert (everything.rows, everything.pending) == (2, 1)
     with pytest.raises(InvalidInputError, match="al menos"):
         await increases.notice([])
 
 
-async def test_unknown_or_repeated_references_block_the_upload() -> None:
-    increases = service()
+async def test_bad_rows_are_left_out_and_the_good_ones_load() -> None:
+    increases = service(
+        items=FakeItems(
+            item("10042"),
+            item("9894", old_cost="60000"),
+            others=[ProductInfo("77777", "Galleta Saltin Noel x3", False, "50")],
+        )
+    )
     _, content = await increases.template("50")
     book = openpyxl.load_workbook(io.BytesIO(content))
     sheet = book[SHEET]
-    for row, sku in ((20, "77777"), (21, "10042"), (22, "10042")):
+    rows = ((20, "77777", 1000), (21, "10042", 1000), (22, "10042", 1000), (23, "9894", 62000))
+    for row, sku, cost in rows:
         sheet.cell(row, COLUMN["Referencia"], sku)
-        sheet.cell(row, COLUMN["Costo Nuevo sin Impuesto Saludable"], 1000)
+        sheet.cell(row, COLUMN["Costo Nuevo sin Impuesto Saludable"], cost)
         sheet.cell(row, COLUMN["Fecha de Incremento"], datetime(2026, 12, 1))
     buffer = io.BytesIO()
     book.save(buffer)
 
     report = await increases.upload(PERSON, "50", "m.xlsx", buffer.getvalue(), apply=True)
 
-    assert not report.applied and report.blocked
+    # The good row loads; the rest are listed (2026-11-30).
+    assert report.applied and not report.blocked and [line.sku for line in report.lines] == ["9894"]
     problems = {(issue.row_number, issue.problem) for issue in report.issues}
-    assert (20, "La referencia no es un producto activo del proveedor") in problems
+    inactive = next(issue for issue in report.issues if issue.row_number == 20)
+    assert inactive.problem == "La referencia no es un producto activo del proveedor (Inactivo)"
+    assert inactive.description == "Galleta Saltin Noel x3"
     assert (22, "La regional NACIONAL está repetida en la referencia") in problems
     # Rows without a regional are NACIONAL: the first cannot go with another row either.
     assert any(row == 21 and "NACIONAL no se combina" in text for row, text in problems)
+    # The inactive reference is kept apart, named, as one of the references JDH decoded.
+    assert report.novelties_recorded == 1
+    page = await increases.novelties(SupplierNoveltyFilters(), 1, 50)
+    assert [(n.sku, n.kind, n.description, n.item_state) for n in page.items] == [
+        ("77777", "referencia_inactiva", "Galleta Saltin Noel x3", "Inactivo")
+    ]
+    assert page.items[0].request_id == report.request_id
+
+
+async def test_discontinued_rows_are_supplier_novelties_and_go_in_the_notice() -> None:
+    ledger = FakeLedger({"9894": D("0.2")})
+    increases = service(
+        ledger=ledger,
+        items=FakeItems(item("10042"), item("9894", old_cost="60000")),
+    )
+    _, content = await increases.template("50")
+    book = openpyxl.load_workbook(io.BytesIO(content))
+    sheet = book[SHEET]
+    # As the supplier's workbook: new cost 0, «-100 %» and DESCONTINUADO.
+    sheet.cell(20, COLUMN["Referencia"], "10042")
+    sheet.cell(20, COLUMN["Costo Nuevo sin Impuesto Saludable"], 0)
+    sheet.cell(20, COLUMN["OBSERVACIONES"], "Descontinuado")
+    sheet.cell(21, COLUMN["Referencia"], "9894")
+    sheet.cell(21, COLUMN["Costo Nuevo sin Impuesto Saludable"], 62000)
+    sheet.cell(21, COLUMN["Fecha de Incremento"], datetime(2026, 12, 1))
+    buffer = io.BytesIO()
+    book.save(buffer)
+
+    simulated = await increases.upload(PERSON, "50", "m.xlsx", buffer.getvalue(), apply=False)
+    report = await increases.upload(PERSON, "50", "m.xlsx", buffer.getvalue(), apply=True)
+    again = await increases.upload(PERSON, "50", "m.xlsx", buffer.getvalue(), apply=True)
+
+    assert not simulated.applied and simulated.novelties_recorded == 0
+    assert [(n.sku, n.kind, n.observation) for n in simulated.novelties] == [
+        ("10042", "novedad_proveedor", "DESCONTINUADO")
+    ]
+    assert not report.issues and [line.sku for line in report.lines] == ["9894"]
+    discontinued = await increases.novelties(
+        SupplierNoveltyFilters(observation="descontinuado"), 1, 50
+    )
+    assert [(n.sku, n.description, n.times_reported) for n in discontinued.items] == [
+        ("10042", "Producto 10042", 2)
+    ]
+    assert discontinued.counts == {"referencia_inactiva": 0, "novedad_proveedor": 1}
+
+    # The notice of the request warns of the increase (not yet in SIESA) and the novelty.
+    await increases.approve(PERSON, again.request_id)
+    notice = await increases.notice([again.request_id])
+    sheet = openpyxl.load_workbook(io.BytesIO(notice.content))["Comunicado"]
+    states = [(row[2].value, row[3].value, row[7].value) for row in sheet.iter_rows(min_row=2)]
+    assert states == [
+        ("Pendiente de cargue", "9894", "SUBIO"),
+        ("Novedad del proveedor", "10042", "DESCONTINUADO"),
+    ]
+    assert (notice.pending, notice.novelties) == (1, 1)
+    only = await increases.novelties_notice([discontinued.items[0].id])
+    assert only.name.startswith("Comunicado novedades proveedor") and only.rows == 1
+    with pytest.raises(InvalidInputError):
+        await increases.novelties(SupplierNoveltyFilters(kind="otra"), 1, 50)
+
+
+async def test_a_workbook_of_only_novelties_keeps_them_without_a_request() -> None:
+    increases = service()
+    _, content = await increases.template("50")
+    book = openpyxl.load_workbook(io.BytesIO(content))
+    sheet = book[SHEET]
+    sheet.cell(20, COLUMN["Referencia"], "10042")
+    sheet.cell(20, COLUMN["OBSERVACIONES"], "DESCONTINUADO")
+    buffer = io.BytesIO()
+    book.save(buffer)
+
+    report = await increases.upload(PERSON, "50", "m.xlsx", buffer.getvalue(), apply=True)
+
+    assert report.applied and report.request_id is None and report.novelties_recorded == 1
+    assert not report.blocked
 
 
 async def test_an_untouched_template_is_refused_and_readers_cannot_load() -> None:

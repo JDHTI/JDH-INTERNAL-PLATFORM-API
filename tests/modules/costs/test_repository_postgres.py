@@ -137,6 +137,25 @@ async def test_the_whole_life_of_a_novelty(world) -> None:
     assert [event.event_type for event in restored.events] == ["detectada", "anulada", "reactivada"]
 
 
+async def test_the_tray_finds_a_supplier_by_its_nit(world) -> None:
+    service, _, source, _, tag = world
+    nit = "8" + str(int(tag, 16))[:8]
+    source.items.append(
+        line(f"{tag}-nit", day=DAY, price="2000", quotation="1000", sku="1234", nit=nit)
+    )
+    await service.sync()
+
+    by_nit = await service.page(
+        NoveltyFilters(since=DAY, until=DAY, supplier=f"{nit}-3"), "date", True, 1, 50
+    )
+    by_code = await service.page(
+        NoveltyFilters(since=DAY, until=DAY, supplier="399"), "date", True, 1, 50
+    )
+
+    assert [item.line.line_key for item in by_nit.items] == [f"{tag}-nit"]
+    assert f"{tag}-nit" in {item.line.line_key for item in by_code.items}
+
+
 async def test_numbers_are_stored_as_written(world) -> None:
     service, repository, _, _, tag = world
     await service.sync()

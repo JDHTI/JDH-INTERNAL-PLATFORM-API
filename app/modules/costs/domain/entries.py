@@ -208,11 +208,32 @@ class EntryFilters:
     status: str | None = None
     # Only lines with a novelty (``novedad`` and ``sin_cotizacion``).
     novelty_only: bool = False
-    # Commercial supplier code («399»).
+    # Commercial supplier code («399») or the NIT that billed («890928577», «890928577-1»).
     supplier: str | None = None
     co: str | None = None
     warehouse: str | None = None
     reason_id: UUID | None = None
+    # Only the lines with a novelty that have no reason yet (2026-11-30).
+    without_reason: bool = False
+
+
+def nit_digits(text: str | None) -> str:
+    """A NIT's digits without its check digit: ``"890.928.577-1"`` → ``"890928577"``."""
+
+    head = (text or "").strip().split("-")[0]
+    return "".join(c for c in head if c.isdigit())
+
+
+def same_supplier(code: str | None, nit: str | None, wanted: str) -> bool:
+    """Whether a line's commercial supplier code or billing NIT is the one asked for."""
+
+    wanted = wanted.strip()
+    if not wanted:
+        return True
+    if code is not None and code == wanted:
+        return True
+    digits = nit_digits(wanted)
+    return bool(digits) and nit_digits(nit) == digits
 
 
 @dataclass(frozen=True)
@@ -308,6 +329,8 @@ class EntryPage:
 
 __all__ = [
     "DEFAULT_THRESHOLD",
+    "nit_digits",
+    "same_supplier",
     "ENTRY_SORTS",
     "ENTRY_STATUSES",
     "ENTRY_STATUS_LABELS",

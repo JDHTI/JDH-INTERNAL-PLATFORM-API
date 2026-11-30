@@ -97,6 +97,12 @@ class FakeSource:
     async def line(self, line_key: str) -> EntryLine | None:
         return next((item for item in self.items if item.line_key == line_key), None)
 
+    async def lines_by_keys(self, line_keys) -> list[EntryLine]:
+        self.bulk_reads += 1
+        return [item for item in self.items if item.line_key in set(line_keys)]
+
+    bulk_reads = 0
+
     async def centers(self) -> dict[str, str]:
         if self.centers_down:
             raise DependencyUnavailableError("down")

@@ -269,10 +269,53 @@ class CostIncreaseLineModel(Base):
     ledger_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True))
 
 
+class CostSupplierNoveltyModel(Base):
+    """What a supplier's workbook said beyond the increases: a reference that is not its active
+    product in SIESA, or a row it marked («DESCONTINUADO» …). One row per supplier, reference
+    and kind, refreshed each time a workbook reports it again (2026-11-30)."""
+
+    __tablename__ = "cost_supplier_novelties"
+    __table_args__ = (
+        UniqueConstraint(
+            "supplier_code", "sku", "kind", name="uq_cost_supplier_novelties_supplier_sku_kind"
+        ),
+        CheckConstraint(
+            "kind IN ('referencia_inactiva','novedad_proveedor')",
+            name="ck_cost_supplier_novelties_kind",
+        ),
+        Index("ix_cost_supplier_novelties_sku", "sku"),
+        Index("ix_cost_supplier_novelties_last_reported_on", "last_reported_on"),
+        Index("ix_cost_supplier_novelties_request_id", "request_id"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True)
+    supplier_code: Mapped[str] = mapped_column(Text, nullable=False)
+    supplier_name: Mapped[str | None] = mapped_column(Text)
+    sku: Mapped[str] = mapped_column(Text, nullable=False)
+    kind: Mapped[str] = mapped_column(String(24), nullable=False)
+    description: Mapped[str | None] = mapped_column(Text)
+    # The supplier's «OBSERVACIONES» (``DESCONTINUADO`` …) and SIESA's state of the reference.
+    observation: Mapped[str | None] = mapped_column(Text)
+    item_state: Mapped[str | None] = mapped_column(String(40))
+    # The request of the last workbook that reported it (none when it loaded no increase).
+    request_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("cost_increase_requests.id", ondelete="SET NULL")
+    )
+    file_name: Mapped[str | None] = mapped_column(Text)
+    row_number: Mapped[int | None] = mapped_column(Integer)
+    first_reported_on: Mapped[date] = mapped_column(Date, nullable=False)
+    last_reported_on: Mapped[date] = mapped_column(Date, nullable=False)
+    times_reported: Mapped[int] = mapped_column(Integer, nullable=False)
+    reported_by: Mapped[str] = mapped_column(String(320), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+
+
 __all__ = [
     "CostCreditNoteModel",
     "CostIncreaseLineModel",
     "CostIncreaseRequestModel",
+    "CostSupplierNoveltyModel",
     "CostNoveltyCreditNoteModel",
     "CostNoveltyEventModel",
     "CostNoveltyModel",

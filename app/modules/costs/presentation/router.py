@@ -18,8 +18,12 @@ from app.modules.areas.presentation.dependencies import require_permission
 from app.modules.costs.application.access import CostAccess
 from app.modules.costs.application.entries import MAX_PAGE_SIZE as ENTRIES_MAX_PAGE
 from app.modules.costs.application.entries import EntryAnalysisService
+from app.modules.costs.application.novelties import (
+    MAX_LINES_AT_ONCE,
+    NoveltyService,
+    UploadedFile,
+)
 from app.modules.costs.application.novelties import MAX_PAGE_SIZE as NOVELTIES_MAX_PAGE
-from app.modules.costs.application.novelties import NoveltyService, UploadedFile
 from app.modules.costs.domain.entries import (
     ENTRY_STATUS_LABELS,
     EntryFilters,
@@ -436,8 +440,14 @@ async def entries(
     ),
     status_filter: EntryStatus | None = _STATUS,
     novelty: bool = Query(default=False, description="Only lines with a novelty"),
+    without_reason: bool = Query(
+        default=False, description="Only lines with a novelty and no reason yet"
+    ),
     supplier: str | None = Query(
-        default=None, max_length=20, description="Commercial supplier code"
+        default=None,
+        max_length=20,
+        description="Commercial supplier code («399») or the NIT that billed (with or without "
+        "its check digit)",
     ),
     co: str | None = Query(default=None, max_length=10),
     warehouse: str | None = Query(default=None, max_length=20),
@@ -462,6 +472,7 @@ async def entries(
             co=co,
             warehouse=warehouse,
             reason_id=reason_id,
+            without_reason=without_reason,
         ),
         sort=sort,
         descending=order == "desc",
@@ -519,6 +530,41 @@ async def set_entry_reason(
     if not line_key or len(line_key) > 64:
         raise InvalidInputError("Línea inválida")
     return _detail(await service.set_reason_for_line(principal, line_key, body.reason_id))
+
+
+class EntryReasonsBody(BaseModel):
+    """Several entry lines, one reason (``null`` takes it away)."""
+
+    line_keys: list[str] = Field(min_length=1, max_length=MAX_LINES_AT_ONCE)
+    reason_id: UUID | None
+
+
+class EntryReasonsResponse(BaseModel):
+    updated: int
+    items: list[NoveltyDetailResponse]
+
+
+@router.put(
+    "/entries/reason",
+    dependencies=[_EITHER_GATE],
+    response_model=EntryReasonsResponse,
+    summary="Give several entry lines the same reason",
+)
+@inject
+async def set_entry_reasons(
+    body: EntryReasonsBody,
+    principal: Principal = _principal,
+    service: NoveltyService = _novelties,
+) -> EntryReasonsResponse:
+    """The same reason for the picked lines of the analysis (``analisis-entradas`` or
+    ``novedades-compras``: manage); each line becomes a novelty if it was not one yet."""
+
+    if any(not key or len(key) > 64 for key in body.line_keys):
+        raise InvalidInputError("Línea inválida")
+    novelties = await service.set_reason_for_lines(principal, body.line_keys, body.reason_id)
+    return EntryReasonsResponse(
+        updated=len(novelties), items=[_detail(novelty) for novelty in novelties]
+    )
 
 
 # --- Novelties ---

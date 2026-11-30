@@ -35,6 +35,12 @@ from app.modules.costs.application.access import CostAccess
 from app.modules.costs.application.increases import IncreaseService, LineChanges
 from app.modules.costs.application.novelties import UploadedFile
 from app.modules.costs.domain.increases import REST, LineInput
+from app.modules.costs.domain.supplier_novelties import (
+    INACTIVE,
+    SUPPLIER,
+    NoveltyDraft,
+    SupplierNoveltyFilters,
+)
 from app.modules.costs.infrastructure.increase_file import (
     IncreaseWorkbookReader,
     template_workbook,
@@ -42,7 +48,10 @@ from app.modules.costs.infrastructure.increase_file import (
 )
 from app.modules.costs.infrastructure.increase_repository import SqlAlchemyIncreaseRepository
 from app.modules.costs.infrastructure.ledger import CommercialIncreaseLedger
-from app.modules.costs.infrastructure.models import CostIncreaseRequestModel
+from app.modules.costs.infrastructure.models import (
+    CostIncreaseRequestModel,
+    CostSupplierNoveltyModel,
+)
 from app.modules.identity.domain.principal import Principal
 from tests.modules.costs.fakes import NOW, TODAY, FakeGuard, FakePolicy, FakeStorage
 from tests.modules.costs.increase_fakes import FakeItems, item
@@ -225,8 +234,9 @@ async def test_a_load_dates_the_increases_and_the_notice_takes_them(world) -> No
         assert row.values.siesa_changed is True
         listed = await increases.page("aprobada", code, 1, 10)
         assert listed.items[0].loaded_count == 1
-        _, _, rows, skipped = await increases.notice([request.id])
-        assert (rows, skipped) == (1, 1)
+        notice = await increases.notice([request.id])
+        # The Bogotá line is not in SIESA yet: it goes out as pending (2026-11-30).
+        assert (notice.rows, notice.pending) == (2, 1)
         stored = await loads.page(None, 1, 50)
         assert any(item.id == load.id and item.status == "cargado" for item in stored.items)
     finally:
@@ -271,6 +281,50 @@ async def test_increases_chained_on_the_same_day_are_kept_apart(world) -> None:
     page = await history.page(PriceIncreaseFilters(sku=skus[0]), 1, 10)
     # The later one of the day first.
     assert [item.values.new_cost for item in page.items] == [Decimal(16463), Decimal(15984)]
+
+
+async def test_supplier_novelties_are_kept_refreshed_and_listed(world) -> None:
+    increases, database, code, skus = world
+    repository = increases.repository
+    request = await increases.create(
+        PERSON, code, [LineInput(skus[0], Decimal("1100"), increased_on=TODAY)]
+    )
+    drafts = [
+        NoveltyDraft(skus[1], SUPPLIER, "Queso Tipo Cheddar", "DESCONTINUADO", "Activo", 20),
+        NoveltyDraft("ZZ-INACTIVA", INACTIVE, "Galleta", None, "Inactivo", 21),
+    ]
+    try:
+        assert (
+            await repository.record_novelties(
+                code, "PRUEBA S.A.", drafts, request.id, "m.xlsx", PERSON.email, TODAY, NOW
+            )
+            == 2
+        )
+        again = [replace(drafts[0], description=None, row_number=30)]
+        await repository.record_novelties(
+            code, "PRUEBA S.A.", again, None, "m2.xlsx", PERSON.email, date(2026, 11, 30), NOW
+        )
+
+        page = await increases.novelties(SupplierNoveltyFilters(supplier=code), 1, 10)
+        discontinued = await increases.novelties(
+            SupplierNoveltyFilters(supplier=code, observation="DESCONTINUADO", q="queso"), 1, 10
+        )
+        of_request = await repository.novelties_for(request_ids=[request.id], limit=10)
+
+        assert page.total == 2 and page.counts == {"referencia_inactiva": 1, "novedad_proveedor": 1}
+        item = discontinued.items[0]
+        assert (item.times_reported, item.row_number, item.file_name) == (2, 30, "m2.xlsx")
+        # A report without description keeps the one it had.
+        assert item.description == "Queso Tipo Cheddar" and item.request_id is None
+        assert (item.first_reported_on, item.last_reported_on) == (TODAY, date(2026, 11, 30))
+        assert [n.sku for n in of_request] == ["ZZ-INACTIVA"]
+    finally:
+        async with database.session_factory() as session, session.begin():
+            await session.execute(
+                delete(CostSupplierNoveltyModel).where(
+                    CostSupplierNoveltyModel.supplier_code == code
+                )
+            )
 
 
 async def test_the_support_is_stored_with_the_request(world) -> None:

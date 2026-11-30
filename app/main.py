@@ -213,7 +213,13 @@ def create_app(app_settings: Settings | None = None) -> FastAPI:
         allow_headers=["*"],
         # Lets the browser read the server-chosen name of downloaded files, and how many rows
         # the increase notice took and left out (Costos).
-        expose_headers=["Content-Disposition", "X-Notice-Rows", "X-Notice-Skipped"],
+        expose_headers=[
+            "Content-Disposition",
+            "X-Notice-Rows",
+            "X-Notice-Skipped",
+            "X-Notice-Pending",
+            "X-Notice-Novelties",
+        ],
     )
     app.add_middleware(RequestContextMiddleware)
     register_error_handlers(app)

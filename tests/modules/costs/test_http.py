@@ -170,6 +170,27 @@ def test_an_analyst_gives_a_reason_and_registers_the_credit_note(client, world) 
     assert [event["event_type"] for event in events] == ["detectada", "motivo", "nota_credito"]
 
 
+def test_an_analyst_gives_several_entries_one_reason(client, world) -> None:
+    reason = world.repository.reason("NEGOCIACION ESPECIAL")
+    body = {"line_keys": ["up", "ok"], "reason_id": str(reason.id)}
+    world.caller = world.member("lector@jdh.com.co", [("analisis-entradas", "read")])
+    refused = client.put(f"{BASE}/entries/reason", json=body)
+    world.caller = world.member("analista@jdh.com.co", [("analisis-entradas", "manage")])
+
+    given = client.put(f"{BASE}/entries/reason", json=body)
+    without = client.get(
+        f"{BASE}/entries",
+        params={"since": "2026-11-01", "until": "2026-11-23", "without_reason": "true"},
+    )
+
+    assert refused.status_code == 403
+    assert given.status_code == 200, given.text
+    assert given.json()["updated"] == 2
+    assert {item["reason"]["name"] for item in given.json()["items"]} == {"NEGOCIACION ESPECIAL"}
+    assert without.status_code == 200 and without.json()["total"] == 0
+    assert client.put(f"{BASE}/entries/reason", json={"line_keys": []}).status_code == 422
+
+
 def test_the_dropdown_options_follow_each_view_gate(client, world) -> None:
     world.caller = world.member("lector@jdh.com.co", [("analisis-entradas", "read")])
     period = {"since": "2026-11-01", "until": "2026-11-23"}

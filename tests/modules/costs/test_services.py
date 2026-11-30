@@ -252,6 +252,63 @@ async def test_a_reason_without_credit_note_resolves_and_none_reopens() -> None:
     assert novelty.status == PENDING and novelty.reason is None
 
 
+async def test_several_lines_take_one_reason_reading_the_warehouse_once() -> None:
+    source = sample_source()
+    repository = FakeNoveltyRepository(REASONS)
+    novelties = novelty_service(source, repository)
+    deal = repository.reason("NEGOCIACION ESPECIAL")
+    await novelties.set_reason_for_line(PERSON, "up", repository.reason("OBSEQUIO").id)
+
+    given = await novelties.set_reason_for_lines(PERSON, ["up", "none", "none", "ok"], deal.id)
+
+    assert [(n.line.line_key, n.reason.name) for n in given] == [
+        ("up", "NEGOCIACION ESPECIAL"),
+        ("none", "NEGOCIACION ESPECIAL"),
+        ("ok", "NEGOCIACION ESPECIAL"),
+    ]
+    # «up» was kept already; «none» and «ok» came in one read of the warehouse.
+    assert source.bulk_reads == 1
+    cleared = await novelties.set_reason_for_lines(PERSON, ["up", "ok"], None)
+    assert all(novelty.reason is None for novelty in cleared)
+    with pytest.raises(NotFoundError):
+        await novelties.set_reason_for_lines(PERSON, ["nope"], deal.id)
+    with pytest.raises(InvalidInputError):
+        await novelties.set_reason_for_lines(PERSON, [" "], deal.id)
+    with pytest.raises(ForbiddenError):
+        await novelty_service(
+            source, repository, can_entries=False, can_novelties=False
+        ).set_reason_for_lines(PERSON, ["up"], deal.id)
+
+
+async def test_the_analysis_filters_novelties_without_reason_and_the_supplier_nit() -> None:
+    source = sample_source()
+    repository = FakeNoveltyRepository(REASONS)
+    await novelty_service(source, repository).set_reason_for_line(
+        PERSON, "up", repository.reason("OBSEQUIO").id
+    )
+    analysis = entry_service(source, repository)
+
+    async def keys(filters: EntryFilters) -> list[str]:
+        page = await analysis.page(
+            since=date(2026, 11, 1),
+            until=TODAY,
+            filters=filters,
+            sort="date",
+            descending=False,
+            page=1,
+            size=50,
+        )
+        return sorted(row.line.line_key for row in page.items)
+
+    # «up» has a reason and «ok» no novelty: only «none» is a novelty without reason.
+    assert await keys(EntryFilters(without_reason=True)) == ["none"]
+    assert await keys(EntryFilters(supplier="70")) == ["up"]
+    # The NIT that billed, with or without its check digit, in the same filter.
+    assert await keys(EntryFilters(supplier="860002518-7")) == ["none", "ok", "up"]
+    assert await keys(EntryFilters(supplier="860.002.518")) == ["none", "ok", "up"]
+    assert await keys(EntryFilters(supplier="999")) == []
+
+
 async def test_who_reads_only_cannot_give_reasons() -> None:
     repository = FakeNoveltyRepository(REASONS)
     novelties = novelty_service(sample_source(), repository, can_entries=False, can_novelties=False)

@@ -2,11 +2,12 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping
-from datetime import datetime
-from uuid import UUID
+from collections.abc import Mapping, Sequence
+from datetime import date, datetime
+from uuid import UUID, uuid4
 
-from sqlalchemy import case, func, insert, select, update
+from sqlalchemy import case, func, insert, or_, select, update
+from sqlalchemy.dialects.postgresql import insert as pg_insert
 
 from app.core.errors import NotFoundError
 from app.infrastructure.database import Database
@@ -19,14 +20,46 @@ from app.modules.costs.domain.increases import (
     SupportFile,
     with_coverage,
 )
+from app.modules.costs.domain.supplier_novelties import (
+    KINDS,
+    NoveltyDraft,
+    SupplierNovelty,
+    SupplierNoveltyFilters,
+    SupplierNoveltyPage,
+)
 from app.modules.costs.infrastructure.models import (
     CostIncreaseLineModel,
     CostIncreaseRequestModel,
+    CostSupplierNoveltyModel,
 )
 
 Q = CostIncreaseRequestModel
 L = CostIncreaseLineModel
 H = PriceIncreaseModel
+N = CostSupplierNoveltyModel
+
+
+def _novelty(model: CostSupplierNoveltyModel) -> SupplierNovelty:
+    return SupplierNovelty(
+        id=model.id,
+        supplier_code=model.supplier_code,
+        supplier_name=model.supplier_name,
+        sku=model.sku,
+        kind=model.kind,
+        description=model.description,
+        observation=model.observation,
+        item_state=model.item_state,
+        request_id=model.request_id,
+        file_name=model.file_name,
+        row_number=model.row_number,
+        first_reported_on=model.first_reported_on,
+        last_reported_on=model.last_reported_on,
+        times_reported=model.times_reported,
+        reported_by=model.reported_by,
+        updated_at=model.updated_at,
+    )
+
+
 _CHUNK = 1000
 _LINE_FIELDS = (
     "row_number",
@@ -310,6 +343,146 @@ class SqlAlchemyIncreaseRepository:
             ]
             for start in range(0, len(rows), _CHUNK):
                 await session.execute(update(L), rows[start : start + _CHUNK])
+
+    # --- supplier novelties ---
+
+    async def record_novelties(
+        self,
+        supplier_code: str,
+        supplier_name: str | None,
+        drafts: Sequence[NoveltyDraft],
+        request_id: UUID | None,
+        file_name: str | None,
+        actor: str,
+        day: date,
+        now: datetime,
+    ) -> int:
+        """Keep a workbook's novelties: a new one is inserted, one reported before refreshes
+        its description, observation, state, request and last day, and counts once more."""
+
+        unique = {(draft.sku, draft.kind): draft for draft in drafts}
+        if not unique:
+            return 0
+        rows = [
+            {
+                "id": uuid4(),
+                "supplier_code": supplier_code,
+                "supplier_name": supplier_name,
+                "sku": draft.sku,
+                "kind": draft.kind,
+                "description": draft.description,
+                "observation": draft.observation,
+                "item_state": draft.item_state,
+                "request_id": request_id,
+                "file_name": file_name,
+                "row_number": draft.row_number,
+                "first_reported_on": day,
+                "last_reported_on": day,
+                "times_reported": 1,
+                "reported_by": actor,
+                "created_at": now,
+                "updated_at": now,
+            }
+            for draft in unique.values()
+        ]
+        async with self.database.session_factory() as session, session.begin():
+            for start in range(0, len(rows), _CHUNK):
+                statement = pg_insert(N).values(rows[start : start + _CHUNK])
+                excluded = statement.excluded
+                await session.execute(
+                    statement.on_conflict_do_update(
+                        constraint="uq_cost_supplier_novelties_supplier_sku_kind",
+                        set_={
+                            "supplier_name": excluded.supplier_name,
+                            "description": func.coalesce(excluded.description, N.description),
+                            "observation": excluded.observation,
+                            "item_state": excluded.item_state,
+                            "request_id": excluded.request_id,
+                            "file_name": excluded.file_name,
+                            "row_number": excluded.row_number,
+                            "last_reported_on": excluded.last_reported_on,
+                            "times_reported": N.times_reported + 1,
+                            "reported_by": excluded.reported_by,
+                            "updated_at": excluded.updated_at,
+                        },
+                    )
+                )
+        return len(rows)
+
+    @staticmethod
+    def _novelty_conditions(filters: SupplierNoveltyFilters, with_kind: bool = True) -> list:
+        conditions = []
+        if filters.supplier:
+            conditions.append(N.supplier_code == filters.supplier)
+        if with_kind and filters.kind:
+            conditions.append(N.kind == filters.kind)
+        if filters.observation:
+            conditions.append(N.observation == filters.observation)
+        if filters.since:
+            conditions.append(N.last_reported_on >= filters.since)
+        if filters.until:
+            conditions.append(N.last_reported_on <= filters.until)
+        term = (filters.q or "").strip()
+        if term:
+            like = "%" + term.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%"
+            conditions.append(
+                or_(N.sku.startswith(term, autoescape=True), N.description.ilike(like, escape="\\"))
+            )
+        return conditions
+
+    async def novelties(
+        self, filters: SupplierNoveltyFilters, page: int, size: int
+    ) -> SupplierNoveltyPage:
+        """A page of the novelties, the last reported first, with the counts by kind."""
+
+        conditions = self._novelty_conditions(filters)
+        async with self.database.session_factory() as session:
+            total = (
+                await session.execute(select(func.count()).select_from(N).where(*conditions))
+            ).scalar_one()
+            models = await session.scalars(
+                select(N)
+                .where(*conditions)
+                .order_by(N.last_reported_on.desc(), N.supplier_code, N.sku)
+                .limit(size)
+                .offset((page - 1) * size)
+            )
+            items = tuple(_novelty(model) for model in models)
+            counted = await session.execute(
+                select(N.kind, func.count())
+                .where(*self._novelty_conditions(filters, with_kind=False))
+                .group_by(N.kind)
+            )
+            counts = {kind: 0 for kind in KINDS} | {kind: int(n) for kind, n in counted.all()}
+        return SupplierNoveltyPage(items, int(total), page, size, counts)
+
+    async def novelties_for(
+        self,
+        *,
+        ids: Sequence[UUID] = (),
+        request_ids: Sequence[UUID] = (),
+        filters: SupplierNoveltyFilters | None = None,
+        kind: str | None = None,
+        limit: int,
+    ) -> list[SupplierNovelty]:
+        """Novelties by id, by the request that last reported them, or by filters."""
+
+        conditions = []
+        if ids:
+            conditions.append(N.id.in_(list(ids)))
+        if request_ids:
+            conditions.append(N.request_id.in_(list(request_ids)))
+        if filters is not None:
+            conditions.extend(self._novelty_conditions(filters))
+        if kind:
+            conditions.append(N.kind == kind)
+        if not conditions:
+            return []
+        async with self.database.session_factory() as session:
+            models = await session.scalars(
+                select(N).where(*conditions).order_by(N.supplier_code, N.sku).limit(limit)
+            )
+            return [_novelty(model) for model in models]
 
 
 __all__ = ["SqlAlchemyIncreaseRepository"]

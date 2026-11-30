@@ -172,16 +172,20 @@ def test_the_whole_flow_from_workbook_to_history(client, world) -> None:
     ]
     assert client.get(f"{BASE}/{request_id}/file").content == buffer.getvalue()
 
-    # Not in SIESA yet: no notice. Once its load is confirmed, the notice has it.
+    # Not in SIESA yet: the notice already warns of it, as pending (2026-11-30).
     early = client.post(f"{BASE}/notice", json={"request_ids": [request_id]})
-    assert early.status_code == 422
+    assert early.status_code == 200, early.text
+    assert early.headers["x-notice-pending"] == "1" and early.headers["x-notice-novelties"] == "0"
     world.ledger.load(date(2026, 11, 25))
     notice = client.post(f"{BASE}/notice", json={"all": True, "supplier": "50"})
     assert notice.status_code == 200, notice.text
-    assert notice.headers["x-notice-rows"] == "1" and notice.headers["x-notice-skipped"] == "0"
+    assert notice.headers["x-notice-rows"] == "1" and notice.headers["x-notice-pending"] == "0"
+    assert notice.headers["x-notice-skipped"] == "0"
     assert "Comunicado Alza de precios proveedor" in unquote(notice.headers["content-disposition"])
     world.caller = world.member("lector@jdh.com.co", "read")
     assert client.post(f"{BASE}/notice", json={"request_ids": [request_id]}).status_code == 200
+    novelties = client.get("/api/v1/costs/supplier-novelties")
+    assert novelties.status_code == 200 and novelties.json()["total"] == 0
 
 
 def test_a_manual_request_validates_its_body(client, world) -> None:

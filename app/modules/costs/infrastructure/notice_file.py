@@ -1,11 +1,15 @@
 """The supplier increase notice («Comunicado Alza de precios proveedor»), the workbook the area
-emails once SIESA has the new costs.
+emails to tell Comercial what changes.
 
 It follows the area's file of 2026-11-18: sheet «Comunicado», columns «Fecha de actualizacion
 Sistema», «Referencia», «PROVEEDOR» (``390 - ORGANIZACION ROA FLORHUILA S.A``), «Desc. Item»,
 «Variacion %», «Analisis» (SUBIO, BAJO, ESTABLE) and «Precio Nuevo» (the «Lista 1» price of the
-history). Two changes: the date reads ``dd/mm/aaaa`` (the area's ``mm-dd-yy`` reads backwards in
-Colombia) and the variation keeps two decimals (``2,34 %``, not ``2 %``).
+history). The date reads ``dd/mm/aaaa`` and the variation keeps two decimals.
+
+Since 2026-11-30 it goes out before SIESA has the new costs, to warn in time: «Fecha de
+incremento» (the supplier's) and «Estado SIESA» (``Cargada en SIESA`` or ``Pendiente de
+cargue``) come first, and the supplier novelties of the requests (``DESCONTINUADO`` …) follow as
+rows whose «Analisis» is the supplier's observation.
 """
 
 from __future__ import annotations
@@ -18,10 +22,13 @@ from decimal import Decimal
 
 from openpyxl import Workbook
 from openpyxl.styles import Font, PatternFill
+from openpyxl.utils import get_column_letter
 
 SHEET = "Comunicado"
 HEADERS = (
+    "Fecha de incremento",
     "Fecha de actualizacion Sistema",
+    "Estado SIESA",
     "Referencia",
     "PROVEEDOR",
     "Desc. Item",
@@ -29,15 +36,32 @@ HEADERS = (
     "Analisis",
     "Precio Nuevo",
 )
-_WIDTHS = (18, 11, 40, 40, 11, 10, 13)
-_FORMATS = ("dd/mm/yyyy", "@", "General", "General", "0.00%", "General", '"$" #,##0')
+_WIDTHS = (14, 18, 20, 11, 40, 40, 11, 22, 13)
+_FORMATS = (
+    "dd/mm/yyyy",
+    "dd/mm/yyyy",
+    "General",
+    "@",
+    "General",
+    "General",
+    "0.00%",
+    "General",
+    '"$" #,##0',
+)
+
+LOADED = "Cargada en SIESA"
+PENDING = "Pendiente de cargue"
+SUPPLIER_NOVELTY = "Novedad del proveedor"
+INACTIVE_REFERENCE = "Referencia inactiva en JDH"
 
 
 @dataclass(frozen=True)
 class NoticeRow:
-    """One increase of the notice."""
+    """One increase or supplier novelty of the notice."""
 
-    loaded_on: date
+    increased_on: date | None
+    loaded_on: date | None
+    state: str
     sku: str
     supplier: str | None
     description: str | None
@@ -52,8 +76,14 @@ def notice_name(day: date) -> str:
     return f"Comunicado Alza de precios proveedor {day:%d-%m-%Y}.xlsx"
 
 
+def novelties_notice_name(day: date) -> str:
+    """``Comunicado novedades proveedor 30-11-2026.xlsx``."""
+
+    return f"Comunicado novedades proveedor {day:%d-%m-%Y}.xlsx"
+
+
 def notice_workbook(rows: Sequence[NoticeRow]) -> bytes:
-    """The notice: one row per increase, in the order given."""
+    """The notice: one row per increase or novelty, in the order given."""
 
     book = Workbook()
     sheet = book.active
@@ -66,7 +96,9 @@ def notice_workbook(rows: Sequence[NoticeRow]) -> bytes:
     for row in rows:
         sheet.append(
             (
+                row.increased_on,
                 row.loaded_on,
+                row.state,
                 row.sku,
                 row.supplier,
                 row.description,
@@ -78,8 +110,8 @@ def notice_workbook(rows: Sequence[NoticeRow]) -> bytes:
     for line in sheet.iter_rows(min_row=2):
         for cell, number_format in zip(line, _FORMATS, strict=True):
             cell.number_format = number_format
-    for index, width in enumerate(_WIDTHS):
-        sheet.column_dimensions[chr(ord("A") + index)].width = width
+    for index, width in enumerate(_WIDTHS, start=1):
+        sheet.column_dimensions[get_column_letter(index)].width = width
     sheet.freeze_panes = "A2"
     sheet.auto_filter.ref = sheet.dimensions
     buffer = io.BytesIO()
@@ -87,4 +119,15 @@ def notice_workbook(rows: Sequence[NoticeRow]) -> bytes:
     return buffer.getvalue()
 
 
-__all__ = ["HEADERS", "SHEET", "NoticeRow", "notice_name", "notice_workbook"]
+__all__ = [
+    "HEADERS",
+    "INACTIVE_REFERENCE",
+    "LOADED",
+    "PENDING",
+    "SHEET",
+    "SUPPLIER_NOVELTY",
+    "NoticeRow",
+    "notice_name",
+    "notice_workbook",
+    "novelties_notice_name",
+]

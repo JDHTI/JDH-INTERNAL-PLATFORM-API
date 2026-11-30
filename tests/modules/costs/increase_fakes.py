@@ -19,6 +19,12 @@ from app.modules.costs.domain.increases import (
     with_tax,
 )
 from app.modules.costs.domain.ports import LedgerEntry, LedgerRow
+from app.modules.costs.domain.supplier_novelties import (
+    KINDS,
+    ProductInfo,
+    SupplierNovelty,
+    SupplierNoveltyPage,
+)
 
 D = Decimal
 
@@ -52,14 +58,25 @@ def item(
 
 
 class FakeItems:
-    def __init__(self, *items: SupplierItem, code: str = "50") -> None:
+    def __init__(
+        self, *items: SupplierItem, code: str = "50", others: Sequence[ProductInfo] = ()
+    ) -> None:
         self.code = code
         self.list = list(items)
+        # Products SIESA knows that are not active ones of the supplier.
+        self.others = {info.sku: info for info in others}
 
     async def items(self, supplier_code: str, skus=None) -> list[SupplierItem]:
         if supplier_code != self.code:
             return []
         return [i for i in self.list if skus is None or i.sku in skus]
+
+    async def describe(self, skus) -> dict[str, ProductInfo]:
+        found = {sku: info for sku, info in self.others.items() if sku in skus}
+        for active in self.list:
+            if active.sku in skus:
+                found[active.sku] = ProductInfo(active.sku, active.description, True, self.code)
+        return found
 
 
 class FakeLedger:
@@ -101,6 +118,75 @@ class FakeLedger:
 class FakeIncreaseRepository:
     def __init__(self) -> None:
         self.requests: dict[UUID, IncreaseRequest] = {}
+        self.novelty_rows: dict[tuple[str, str, str], SupplierNovelty] = {}
+
+    async def record_novelties(
+        self, supplier_code, supplier_name, drafts, request_id, file_name, actor, day, now
+    ) -> int:
+        unique = {(draft.sku, draft.kind): draft for draft in drafts}
+        for (sku, kind), draft in unique.items():
+            key = (supplier_code, sku, kind)
+            before = self.novelty_rows.get(key)
+            self.novelty_rows[key] = SupplierNovelty(
+                id=before.id if before else uuid4(),
+                supplier_code=supplier_code,
+                supplier_name=supplier_name,
+                sku=sku,
+                kind=kind,
+                description=draft.description or (before.description if before else None),
+                observation=draft.observation,
+                item_state=draft.item_state,
+                request_id=request_id,
+                file_name=file_name,
+                row_number=draft.row_number,
+                first_reported_on=before.first_reported_on if before else day,
+                last_reported_on=day,
+                times_reported=(before.times_reported if before else 0) + 1,
+                reported_by=actor,
+                updated_at=now,
+            )
+        return len(unique)
+
+    def _matching(self, filters) -> list[SupplierNovelty]:
+        items = list(self.novelty_rows.values())
+        if filters is None:
+            return items
+        return [
+            n
+            for n in items
+            if (not filters.supplier or n.supplier_code == filters.supplier)
+            and (not filters.kind or n.kind == filters.kind)
+            and (not filters.observation or n.observation == filters.observation)
+            and (
+                not filters.q
+                or n.sku.startswith(filters.q)
+                or filters.q.lower() in (n.description or "").lower()
+            )
+        ]
+
+    async def novelties(self, filters, page, size) -> SupplierNoveltyPage:
+        items = self._matching(filters)
+        counts = {kind: 0 for kind in KINDS}
+        for novelty in self._matching(replace(filters, kind=None)):
+            counts[novelty.kind] += 1
+        start = (page - 1) * size
+        return SupplierNoveltyPage(
+            tuple(items[start : start + size]), len(items), page, size, counts
+        )
+
+    async def novelties_for(
+        self, *, ids=(), request_ids=(), filters=None, kind=None, limit
+    ) -> list[SupplierNovelty]:
+        if not ids and not request_ids and filters is None and not kind:
+            return []
+        found = [
+            n
+            for n in self._matching(filters)
+            if (not ids or n.id in ids)
+            and (not request_ids or n.request_id in request_ids)
+            and (not kind or n.kind == kind)
+        ]
+        return found[:limit]
 
     async def create(self, request: IncreaseRequest) -> None:
         self.requests[request.id] = request

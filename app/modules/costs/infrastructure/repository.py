@@ -20,6 +20,7 @@ from app.modules.costs.domain.entries import (
     NoveltyBrief,
     Placement,
     difference_pct,
+    nit_digits,
 )
 from app.modules.costs.domain.novelties import (
     DIFFERENCE,
@@ -367,7 +368,13 @@ class SqlAlchemyNoveltyRepository:
         if filters.until:
             conditions.append(N.entry_date <= filters.until)
         if filters.supplier:
-            conditions.append(N.supplier_code == filters.supplier.strip())
+            # The commercial supplier code («399») or the NIT that billed, without check digit.
+            wanted = filters.supplier.strip()
+            digits = nit_digits(wanted)
+            matches = [N.supplier_code == wanted]
+            if digits:
+                matches.append(func.split_part(func.coalesce(N.supplier_nit, ""), "-", 1) == digits)
+            conditions.append(or_(*matches))
         if filters.co:
             conditions.append(func.ltrim(N.co, "0") == filters.co.strip().lstrip("0"))
         if filters.warehouse:

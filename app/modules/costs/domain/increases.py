@@ -37,6 +37,7 @@ from typing import Protocol
 from uuid import UUID
 
 from app.modules.commercial_masters.domain.price_increases import REGIONAL_CENTERS
+from app.modules.costs.domain.supplier_novelties import NoveltyDraft, SupplierNotice
 
 UP = "subio"
 DOWN = "bajo"
@@ -61,7 +62,8 @@ REST = "RESTO DE REGIONALES"
 # What the «Regional» of a row may say, in the order of the workbook's list.
 SCOPES = (NATIONAL, *REGIONAL_NAMES, REST)
 _SCOPE_ALIASES = {"RESTO": REST, "RESTO REGIONALES": REST, "NACIONAL": NATIONAL}
-# What the supplier may write in «OBSERVACIONES» (the workbook's list).
+# What the supplier may write in «OBSERVACIONES» (the workbook's list). A row with one of them
+# is a supplier novelty (``supplier_novelties``); with no new cost it is only that.
 OBSERVATIONS = ("DESCONTINUADO", "CAMBIO_DE_REFERENCIA", "DUPLICADO")
 
 MAX_LINES = 2000
@@ -231,6 +233,9 @@ class LineInput:
     observation: str | None = None
     accepted: bool = True
     row_number: int | None = None
+    # The item's name as the workbook brings it («Desc. item»): it names a reference SIESA
+    # does not have as the supplier's active product.
+    description: str | None = None
 
 
 @dataclass(frozen=True)
@@ -355,25 +360,35 @@ class IncreaseRequestPage:
 
 @dataclass(frozen=True)
 class RowIssue:
-    """A problem of one row of the workbook (its sheet row, header rows included)."""
+    """A problem of one row of the workbook (its sheet row, header rows included). The row is
+    left out; the rest of the workbook still loads (2026-11-30)."""
 
     row_number: int
     sku: str | None
     problem: str
+    # The item's name, from SIESA or the workbook, when the reference is known.
+    description: str | None = None
 
 
 @dataclass(frozen=True)
 class WorkbookRows:
-    """The rows of a returned workbook that carry a new cost, and what could not be read."""
+    """The rows of a returned workbook that carry a new cost, the rows the supplier marked in
+    «OBSERVACIONES», and what could not be read."""
 
     rows_read: int
     lines: tuple[LineInput, ...]
     issues: tuple[RowIssue, ...]
+    notices: tuple[SupplierNotice, ...] = ()
 
 
 @dataclass(frozen=True)
 class UploadReport:
-    """What a workbook would create (``applied`` false) or created."""
+    """What a workbook would create (``applied`` false) or created.
+
+    The rows with problems are left out and listed; the good ones load. ``novelties`` are the
+    supplier novelties found (inactive references and the rows marked in «OBSERVACIONES»), kept
+    apart when applied.
+    """
 
     applied: bool
     supplier_code: str
@@ -381,10 +396,14 @@ class UploadReport:
     lines: tuple[RequestLine, ...]
     issues: tuple[RowIssue, ...]
     request_id: UUID | None = None
+    novelties: tuple[NoveltyDraft, ...] = ()
+    novelties_recorded: int = 0
 
     @property
     def blocked(self) -> bool:
-        return bool(self.issues)
+        """Nothing in the workbook can be kept: no good line and no novelty."""
+
+        return not self.lines and not self.novelties
 
 
 __all__ = [

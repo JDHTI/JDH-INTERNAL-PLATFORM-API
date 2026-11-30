@@ -210,6 +210,7 @@ Agregar una `Rule` en `app/core/rate_policy.py` y regenerar la tabla de abajo co
 | `GET` | `/v1/cost-settings/permissions` | `read` |  |
 | `GET` | `/v1/costs/entries` | `read` |  |
 | `GET` | `/v1/costs/entries/options` | `read` |  |
+| `PUT` | `/v1/costs/entries/reason` | `relaxed` |  |
 | `PUT` | `/v1/costs/entries/{line_key}/reason` | `relaxed` |  |
 | `GET` | `/v1/costs/increase-requests` | `read` |  |
 | `POST` | `/v1/costs/increase-requests` | `relaxed` |  |
@@ -235,6 +236,8 @@ Agregar una `Rule` en `app/core/rate_policy.py` y regenerar la tabla de abajo co
 | `GET` | `/v1/costs/permissions` | `read` |  |
 | `GET` | `/v1/costs/reasons` | `read` |  |
 | `PATCH` | `/v1/costs/reasons/{reason_id}` | `relaxed` |  |
+| `GET` | `/v1/costs/supplier-novelties` | `read` |  |
+| `POST` | `/v1/costs/supplier-novelties/notice` | `relaxed` |  |
 | `GET` | `/v1/directory/admin/employees` | `read` |  |
 | `POST` | `/v1/directory/admin/employees` | `relaxed` |  |
 | `DELETE` | `/v1/directory/admin/employees/{employee_id}` | `relaxed` |  |
