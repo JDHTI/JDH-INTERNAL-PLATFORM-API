@@ -239,6 +239,8 @@ class FakeDocumentRepository:
         self.fail_next_add: Exception | None = None
         self.last_filters: SearchFilters | None = None
         self.tag_colors: dict[tuple[uuid.UUID, str], TagColor] = {}
+        # Documents a training step holds (its foreign key is RESTRICT).
+        self.in_use: set[uuid.UUID] = set()
 
     async def list_folders(self, area_id):
         return [
@@ -291,6 +293,9 @@ class FakeDocumentRepository:
     async def save_document(self, document):
         self.documents[document.id] = document
         return document
+
+    async def document_in_use(self, document_id):
+        return document_id in self.in_use
 
     async def delete_document(self, document_id):
         self.documents.pop(document_id)
