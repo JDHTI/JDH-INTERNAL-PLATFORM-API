@@ -30,7 +30,7 @@ def world(*lines, **options):
     return make_service(repository, source, **options), repository, source
 
 
-async def test_the_first_run_copies_from_the_start_a_month_at_a_time() -> None:
+async def test_the_first_run_copies_whole_months_then_the_last_days() -> None:
     service, repository, source = world(
         line("sep", day=date(2026, 9, 10), value="500", sku="2"),
         line("oct", day=date(2026, 10, 5), value="1500"),
@@ -39,16 +39,44 @@ async def test_the_first_run_copies_from_the_start_a_month_at_a_time() -> None:
 
     report = await service.sync()
 
-    assert source.reads[0] == (date(2026, 9, 1), date(2026, 9, 30))
-    assert len(source.reads) == 3 and report["read"] == 3 and report["upserted"] == 3
+    # The months before the 45 days, the most recent first, then the window by month.
+    assert source.reads == [
+        (date(2026, 10, 1), date(2026, 10, 31)),
+        (date(2026, 9, 1), date(2026, 9, 30)),
+        (date(2026, 10, 13), date(2026, 10, 31)),
+        (date(2026, 11, 1), date(2026, 11, 26)),
+    ]
+    assert report["read"] == 3 and report["upserted"] == 3
+    assert report["months"] == ["2026-10", "2026-09"] and report["months_missing"] == 0
     assert set(repository.stored) == {"sep", "oct", "nov"}
+    assert set(repository.months) == {date(2026, 10, 1), date(2026, 9, 1)}
     # The closed months (September, October) are classified on the first run.
     assert report["classes"]["producto"]["A"] == 1
     assert repository.runs[0].period_from == date(2026, 9, 1)
 
 
+async def test_the_history_goes_back_a_few_months_per_run() -> None:
+    service, repository, source = world(
+        *(line(f"m{month}", day=date(2026, month, 3)) for month in range(1, 11)),
+        start_date=date(2026, 1, 1),
+        backfill_months=4,
+    )
+
+    first = await service.sync()
+    second = await service.sync()
+    third = await service.sync()
+
+    assert first["months"] == ["2026-10", "2026-09", "2026-08", "2026-07"]
+    assert first["months_missing"] == 6
+    assert second["months"] == ["2026-06", "2026-05", "2026-04", "2026-03"]
+    assert third["months"] == ["2026-02", "2026-01"] and third["months_missing"] == 0
+    assert len(repository.stored) == 10
+
+
 async def test_later_runs_reread_45_days_and_classify_once_a_month() -> None:
-    service, repository, source = world(line("nov", day=DAY))
+    service, repository, source = world(
+        line("sep", day=date(2026, 9, 3)), line("oct", day=date(2026, 10, 3)), line("nov", day=DAY)
+    )
     await service.sync()
     source.reads.clear()
 
@@ -58,7 +86,7 @@ async def test_later_runs_reread_45_days_and_classify_once_a_month() -> None:
         (date(2026, 10, 13), date(2026, 10, 31)),
         (date(2026, 11, 1), date(2026, 11, 26)),
     ]
-    assert report["classes"] is None and len(repository.runs) == 1
+    assert report["months"] == [] and report["classes"] is None and len(repository.runs) == 1
 
 
 async def test_a_line_gone_from_the_warehouse_goes_unless_it_has_a_reason() -> None:
@@ -214,13 +242,60 @@ async def test_the_classes_join_the_lines_and_feed_the_pareto() -> None:
     await service.sync()
 
     page = await service.lines(NOVEMBER, "date", False, 1, 50)
-    curve = await service.pareto("producto", "003")
     by_class = LineFilters(since=NOVEMBER.since, until=NOVEMBER.until, customer_class="D")
     customers = await service.lines(by_class, "date", False, 1, 50)
 
     # 800 of 1000 is exactly 80 %: still A; the customer with the last 20 % is D.
     assert (page.items[0].product_class, page.items[0].customer_class) == ("A", "D")
-    assert curve.items == 2 and curve.points[-1].value == 1
     assert customers.total == 1
     with pytest.raises(ForbiddenError):
         await make_service(manage=False).recompute_classes(PERSON)
+
+
+async def test_an_item_the_ranking_did_not_reach_is_d() -> None:
+    service, _, _ = world(
+        line("ranked", day=date(2026, 10, 3), sku="1", value="800", nit="1"),
+        line("new", sku="99", nit="77"),
+    )
+    await service.sync()
+
+    row = (await service.lines(NOVEMBER, "date", False, 1, 50)).items[0]
+    as_d = LineFilters(since=NOVEMBER.since, until=NOVEMBER.until, product_class="D")
+
+    assert (row.line.sku, row.product_class, row.customer_class) == ("99", "D", "D")
+    assert (await service.lines(as_d, "date", False, 1, 50)).total == 1
+    classes = await service.breakdown(NOVEMBER, "product_class", "value", True, 1, 10)
+    assert [group.key for group in classes.items] == ["D"]
+
+
+async def test_the_pareto_follows_the_filters() -> None:
+    service, _, _ = world(
+        line("big", day=date(2026, 10, 3), sku="1", value="800", nit="1"),
+        line("small", day=date(2026, 10, 3), sku="2", value="200", nit="2"),
+        line("a", sku="1", value="600"),
+        line("b", sku="2", value="300", supplier=("50", "ASCENDER S.A.")),
+        line("c", sku="3", value="100", co="001"),
+    )
+    await service.sync()
+
+    every = await service.pareto(NOVEMBER, "producto")
+    centro = await service.pareto(
+        LineFilters(since=NOVEMBER.since, until=NOVEMBER.until, co="003"), "producto"
+    )
+    ascender = await service.pareto(
+        LineFilters(since=NOVEMBER.since, until=NOVEMBER.until, supplier="50"), "producto"
+    )
+
+    shares = {item.klass: (item.items, item.value) for item in every.classes}
+    assert every.items == 3 and every.points[-1].value == 1
+    assert shares == {
+        "A": (1, Decimal(600)),
+        "B": (0, Decimal(0)),
+        "C": (0, Decimal(0)),
+        # The second product ranked D in its C.O.; the one of Antioquia was never ranked.
+        "D": (2, Decimal(400)),
+    }
+    assert centro.items == 2 and ascender.items == 1
+    assert [item.items for item in ascender.classes] == [0, 0, 0, 1]
+    with pytest.raises(InvalidInputError):
+        await service.pareto(NOVEMBER, "planeta")

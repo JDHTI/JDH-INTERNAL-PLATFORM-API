@@ -13,6 +13,7 @@ and never got. The service levels measure what was served out of what was asked:
 The ABCD classes rank the requested value of the last closed months (``docs/nivel-servicio.md``):
 products within each operation center and customers by NIT. Ordered from the largest, an item is
 A while the running share of the value is at most 80 %, B up to 95 %, C up to 99 % and D after.
+An item the ranking did not reach (nothing asked in those months) is D as well (2026-11-30).
 """
 
 from __future__ import annotations
@@ -34,6 +35,10 @@ PRODUCT = "producto"
 CUSTOMER = "cliente"
 CLASS_KINDS = (PRODUCT, CUSTOMER)
 CLASSES = ("A", "B", "C", "D")
+# The class of an item the last ranking did not reach.
+DEFAULT_CLASS = "D"
+# The sales order documents that count (2026-11-30): «OR» is left out.
+DOCUMENT_TYPES = ("PV", "PVR")
 
 # The groupings of the dashboard. The four of the pending (reason, responsible, product and
 # reason × product) only take the lines with something pending.
@@ -67,7 +72,6 @@ GROUP_SORTS = ("value", "value_pending", "qty_pending", "ns_value", "name", "key
 # A line without reason, when filtering by reason.
 WITHOUT_REASON = "none"
 NO_REASON_LABEL = "SIN MOTIVO"
-NO_CLASS_LABEL = "SIN CLASIFICAR"
 MAX_REASON_NAME = 120
 MAX_RESPONSIBLE = 60
 MAX_NOTE = 500
@@ -148,6 +152,8 @@ class LineFilters:
     supplier: str | None = None
     seller: str | None = None
     customer: str | None = None
+    # One reference, exactly (a click on a product row).
+    sku: str | None = None
     # Reference, description or order document.
     q: str | None = None
     reason_id: UUID | None = None
@@ -424,6 +430,49 @@ def month_chunks(since: date, until: date) -> list[tuple[date, date]]:
     return chunks
 
 
+def months_to_copy(start: date, window_since: date, loaded: set[date], limit: int) -> list[date]:
+    """The whole months the job still has to copy, the most recent first, at most ``limit``.
+
+    A month counts once the window of the last days no longer covers all of it: it is read in
+    full one time (its final picture) and then marked copied. The months inside the window are
+    read every day with it.
+    """
+
+    months: list[date] = []
+    month = month_start(start)
+    while month < window_since:
+        if month not in loaded:
+            months.append(month)
+        month = add_months(month, 1)
+    return sorted(months, reverse=True)[: max(limit, 0)]
+
+
+@dataclass(frozen=True)
+class ClassShare:
+    """The items of one class within a filter and the value they ask for."""
+
+    klass: str
+    items: int
+    value: Decimal
+    share: Decimal | None
+
+
+def class_shares(items: Iterable[tuple[str, Decimal]]) -> list[ClassShare]:
+    """Items and value by class (A to D) of ``(class, value)`` pairs; every class appears."""
+
+    counts = dict.fromkeys(CLASSES, 0)
+    values = dict.fromkeys(CLASSES, ZERO)
+    for klass, value in items:
+        klass = klass if klass in counts else DEFAULT_CLASS
+        counts[klass] += 1
+        values[klass] += value
+    total = sum(values.values(), ZERO)
+    return [
+        ClassShare(klass, counts[klass], values[klass], values[klass] / total if total else None)
+        for klass in CLASSES
+    ]
+
+
 @dataclass(frozen=True)
 class SyncReport:
     since: date | None
@@ -434,6 +483,9 @@ class SyncReport:
     voided: int = 0
     classes: dict[str, dict[str, int]] | None = None
     skipped: str | None = None
+    # The whole months copied this run (``YYYY-MM``) and how many are still missing.
+    months: tuple[str, ...] = ()
+    months_missing: int = 0
 
     def as_dict(self) -> dict:
         return {
@@ -445,6 +497,8 @@ class SyncReport:
             "voided": self.voided,
             "classes": self.classes,
             "skipped": self.skipped,
+            "months": list(self.months),
+            "months_missing": self.months_missing,
         }
 
 
@@ -452,16 +506,18 @@ __all__ = [
     "CLASSES",
     "CLASS_KINDS",
     "CUSTOMER",
+    "DEFAULT_CLASS",
     "DIMENSIONS",
+    "DOCUMENT_TYPES",
     "GROUP_SORTS",
     "LINE_SORTS",
-    "NO_CLASS_LABEL",
     "NO_REASON_LABEL",
     "PENDING_DIMENSIONS",
     "PRODUCT",
     "WITHOUT_REASON",
     "Bands",
     "ClassRun",
+    "ClassShare",
     "ClassValue",
     "Classified",
     "Cuts",
@@ -476,11 +532,13 @@ __all__ = [
     "Totals",
     "add_months",
     "class_counts",
+    "class_shares",
     "class_window",
     "classify",
     "kpis",
     "month_chunks",
     "month_start",
+    "months_to_copy",
     "pareto",
     "served_ratio",
 ]

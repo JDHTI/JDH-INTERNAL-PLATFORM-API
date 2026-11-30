@@ -482,6 +482,9 @@ Agregar una `Rule` en `app/core/rate_policy.py` y regenerar la tabla de abajo co
 | `GET` | `/v1/service-level/reasons` | `read` |  |
 | `POST` | `/v1/service-level/reasons` | `relaxed` |  |
 | `GET` | `/v1/service-level/reasons/responsibles` | `read` |  |
+| `POST` | `/v1/service-level/reasons/upload` | `relaxed` |  |
+| `GET` | `/v1/service-level/reasons/uploads` | `read` |  |
+| `GET` | `/v1/service-level/reasons/uploads/{upload_id}` | `read` |  |
 | `PATCH` | `/v1/service-level/reasons/{reason_id}` | `relaxed` |  |
 | `GET` | `/v1/sites` | `read` |  |
 | `POST` | `/v1/sites` | `relaxed` |  |

@@ -10,6 +10,8 @@ re-reading 45 days) over ``core.pedido_venta_linea`` (indexed by order date and 
 - ``co`` / ``desc_co``, ``cod_bodega`` / ``bodega``.
 - A fulfilled order keeps the lines it closed without dispatching (line state 0 to 3, 2.8 % of
   November 2026): they are the unserved part, so they count.
+- Only the sales order documents that count are read: «PV» and «PVR» (2026-11-30). «OR» (about
+  80 million a month, never dispatched) and the rest stay out.
 - ``sku``, ``descripcion``, ``cod_proveedor`` / ``proveedor`` (the commercial supplier).
 - ``cliente_key``, ``identificacion`` (the NIT the ERP shows), ``razon_social``,
   ``id_sucursal``, ``vendedor_key``, ``nombre_vendedor`` (the order's seller).
@@ -22,13 +24,13 @@ Until the view exists :meth:`WarehouseOrderLineSource.available` says so and the
 from __future__ import annotations
 
 import re
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from datetime import date, datetime
 from decimal import Decimal
 
 from app.core.errors import DependencyUnavailableError
 from app.infrastructure.data_provider import DataProviderConnection, DataProviderUnavailable
-from app.modules.service_level.domain.entities import ZERO, OrderLine
+from app.modules.service_level.domain.entities import DOCUMENT_TYPES, ZERO, OrderLine
 
 _IDENTIFIER = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
 FULFILLED = 4
@@ -41,6 +43,7 @@ select l.linea_key, l.pedido_key, l.nro_documento, l.co, l.desc_co as co_nombre,
        l.cant_remisionada, l.cant_pendiente, l.valor_subtotal, l.valor_pendiente
 from {schema}.{view} l
 where l.estado_codigo = {fulfilled} and l.fecha_documento between $1 and $2
+  and split_part(l.nro_documento, '-', 1) = any($3::text[])
 """
 
 
@@ -98,6 +101,7 @@ class WarehouseOrderLineSource:
         schema: str = "consumo",
         view: str = "pedidos_venta_lineas",
         timeout: float = 300.0,
+        document_types: Sequence[str] = DOCUMENT_TYPES,
     ) -> None:
         """Create the source.
 
@@ -105,19 +109,24 @@ class WarehouseOrderLineSource:
             connection (DataProviderConnection): Read-only warehouse connection.
             schema (str): Consumption schema.
             view (str): The order lines view.
-            timeout (float): Seconds per query (a month of lines is about 150,000 rows).
+            timeout (float): Seconds per query (a month, about 190,000 lines, reads in ~25 s).
+            document_types (Sequence[str]): The order document types that count («PV»).
 
         Raises:
-            ValueError: The schema or the view is not a SQL identifier.
+            ValueError: The schema or the view is not a SQL identifier, or no document type.
         """
 
         for name in (schema, view):
             if not _IDENTIFIER.fullmatch(name):
                 raise ValueError(f"Invalid identifier: {name}")
+        types = [kind.strip().upper() for kind in document_types if kind and kind.strip()]
+        if not types:
+            raise ValueError("At least one order document type is needed")
         self.connection = connection
         self.schema = schema
         self.view = view
         self.timeout = timeout
+        self.document_types = types
 
     async def _fetch(self, query: str, *args):
         try:
@@ -147,7 +156,7 @@ class WarehouseOrderLineSource:
         """
 
         query = _QUERY.format(schema=self.schema, view=self.view, fulfilled=FULFILLED)
-        rows = await self._fetch(query, since, until)
+        rows = await self._fetch(query, since, until, self.document_types)
         return [line_from_row(row) for row in rows]
 
 

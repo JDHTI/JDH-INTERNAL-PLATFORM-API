@@ -60,7 +60,9 @@ async def test_the_lines_of_fulfilled_orders_are_read_with_bound_dates() -> None
 
     query, args, options = connection.calls[0]
     assert "consumo.pedidos_venta_lineas" in query and "estado_codigo = 4" in query
-    assert args == (date(2026, 11, 1), date(2026, 11, 30))
+    # Only the PV and PVR documents (2026-11-30): «OR» stays out.
+    assert "split_part(l.nro_documento, '-', 1) = any($3::text[])" in query
+    assert args == (date(2026, 11, 1), date(2026, 11, 30), ["PV", "PVR"])
     assert options == {"timeout": 12, "settings": {"jit": "off"}}
     line = lines[0]
     assert (line.sku, line.co_name, line.customer_nit) == ("13274", "CARTAGENA", "900100200")
@@ -78,3 +80,8 @@ async def test_the_view_is_detected_and_a_dead_warehouse_is_a_503() -> None:
 def test_identifiers_are_checked() -> None:
     with pytest.raises(ValueError):
         WarehouseOrderLineSource(FakeConnection(), view="pedidos; drop")
+    with pytest.raises(ValueError):
+        WarehouseOrderLineSource(FakeConnection(), document_types=[" "])
+    assert WarehouseOrderLineSource(FakeConnection(), document_types=["pv"]).document_types == [
+        "PV"
+    ]

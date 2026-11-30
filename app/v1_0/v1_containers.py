@@ -228,8 +228,10 @@ from app.modules.salespeople.infrastructure.dwh_roster import WarehouseSalesRost
 from app.modules.salespeople.infrastructure.repository import SqlAlchemyLinkRepository
 from app.modules.service_level.application.access import ServiceLevelAccess
 from app.modules.service_level.application.service import ServiceLevelService
+from app.modules.service_level.application.uploads import ReasonUploadService
 from app.modules.service_level.domain.entities import Bands, Cuts
 from app.modules.service_level.infrastructure.dwh_source import WarehouseOrderLineSource
+from app.modules.service_level.infrastructure.reason_file import read_reason_workbook
 from app.modules.service_level.infrastructure.repository import SqlAlchemyServiceLevelRepository
 from app.modules.sites.application.service import SiteService
 from app.modules.sites.infrastructure.repository import SqlAlchemySiteRepository
@@ -1211,31 +1213,45 @@ class V1Container(containers.DeclarativeContainer):
         area_slug=config.costs.area_slug,
     )
     # --- Nivel de servicio (Abastecimiento): fulfilled orders, pending lines and their reasons ---
+    service_level_repository = providers.Factory(
+        SqlAlchemyServiceLevelRepository, database=database
+    )
+    service_level_access = providers.Factory(
+        ServiceLevelAccess,
+        pending=providers.Factory(
+            PermissionPolicy, areas=area_service, area_slug=None, module="pendientes-pedidos"
+        ),
+        dashboard=providers.Factory(
+            PermissionPolicy, areas=area_service, area_slug=None, module="nivel-servicio"
+        ),
+    )
     service_level_service = providers.Factory(
         ServiceLevelService,
-        repository=providers.Factory(SqlAlchemyServiceLevelRepository, database=database),
+        repository=service_level_repository,
         source=providers.Factory(
             WarehouseOrderLineSource,
             connection=data_provider,
             schema=settings.provided.DWH_SCHEMA,
             view=config.service_level.dwh_view,
             timeout=config.service_level.dwh_timeout,
+            document_types=config.service_level.document_types,
         ),
-        access=providers.Factory(
-            ServiceLevelAccess,
-            pending=providers.Factory(
-                PermissionPolicy, areas=area_service, area_slug=None, module="pendientes-pedidos"
-            ),
-            dashboard=providers.Factory(
-                PermissionPolicy, areas=area_service, area_slug=None, module="nivel-servicio"
-            ),
-        ),
+        access=service_level_access,
         cuts=providers.Callable(Cuts.parse, config.service_level.abcd_cuts),
         bands=providers.Callable(Bands.parse, config.service_level.bands),
         class_months=config.service_level.abcd_months,
         sync_days=config.service_level.sync_days,
         start_date=config.service_level.start_date,
         max_range_days=config.service_level.max_range_days,
+        backfill_months=config.service_level.backfill_months,
+    )
+    # The area's workbook of pending lines carries its reasons in, in the background.
+    service_level_upload_service = providers.Factory(
+        ReasonUploadService,
+        repository=service_level_repository,
+        access=service_level_access,
+        reader=providers.Object(read_reason_workbook),
+        max_upload_bytes=config.service_level.max_upload_bytes,
     )
     # --- Liquidación de apoyos (BI): what each supplier owes for a month of sales ---
     support_settlement_service = providers.Factory(
