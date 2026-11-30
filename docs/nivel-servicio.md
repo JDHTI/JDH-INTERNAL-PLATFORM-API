@@ -22,7 +22,9 @@ El módulo tiene dos vistas en el área `abastecimiento`:
 
 - **Origen:** `consumo.pedidos_venta_lineas` (DWH PR #164). Trae una fila por línea t431 de pedidos
   desde 2024, construida por la secuencia `cartera_pedidos` (lun-sáb 11:50). La API lee solo
-  `estado_codigo = 4` (Cumplido).
+  `estado_codigo = 4` (Cumplido) y solo los documentos **PV** y **PVR**
+  (`SERVICE_LEVEL_DOCUMENT_TYPES`); los **OR** quedan por fuera (2026-11-30). Un mes entero
+  (unas 190.000 líneas) se lee en unos 25 s.
   - Las cantidades van en unidad base.
   - `cant_pendiente` = pedida − remisionada.
   - `valor_subtotal` es bruto − descuentos, sin impuestos.
@@ -30,8 +32,12 @@ El módulo tiene dos vistas en el área `abastecimiento`:
   - Un pedido cumplido conserva las líneas que cerró sin despachar (estado de línea 0 a 3, el 2,8 %
     de noviembre de 2026). Cuentan, porque son lo que no se sirvió.
 - **Job `service-level-sync`:** corre después de `cartera_pedidos`.
-  - La primera vez copia desde `SERVICE_LEVEL_START_DATE` (2026-09-01), mes por mes.
-  - Después relee `SERVICE_LEVEL_SYNC_DAYS` (45) días, la misma ventana que relee el DWH.
+  - Cada corrida relee `SERVICE_LEVEL_SYNC_DAYS` (45) días, la misma ventana que relee el DWH.
+  - **Histórico:** los meses anteriores a esa ventana se copian enteros una sola vez, del más
+    reciente hacia atrás, `SERVICE_LEVEL_BACKFILL_MONTHS` (6) por corrida, hasta
+    `SERVICE_LEVEL_START_DATE` (2024-01-01). Los meses copiados quedan en `service_level_months`;
+    el reporte del job dice cuáles copió (`months`) y cuántos faltan (`months_missing`). Lanzar
+    el job a mano varias veces adelanta el histórico.
   - **Lo que no vuelve a llegar:**
     - una línea que ya no llega se borra;
     - si tiene motivo, se marca anulada y sale de todas las cifras;
@@ -42,6 +48,9 @@ El módulo tiene dos vistas en el área `abastecimiento`:
   - `service_level_line_reasons`: el motivo de cada línea, aparte para que el sync no lo pise.
   - `service_level_reasons`: el catálogo, sembrado con los 46 motivos de `Motivos.xlsx`.
   - `service_level_classes` y `service_level_class_runs`: la ABCD y cada cálculo.
+  - `service_level_months`: los meses ya copiados enteros.
+  - `service_level_reason_uploads`: cada carga del libro del área y su reporte (el archivo no se
+    guarda).
 
 ## KPIs
 
@@ -71,7 +80,8 @@ dos capturas del tablero (99,7 % y 93,2 %), como se ve en `tests/modules/service
 - **Qué se guarda:** solo el resultado; cada cálculo reemplaza la tabla completa.
 - **Cuándo se recalcula:** el job lo hace al cambiar de mes. `POST /classes/recompute` lo hace a
   demanda.
-- Un ítem que nunca se pidió en la ventana queda sin clase (filtro `none`).
+- Un ítem que el último cálculo no alcanzó (no se pidió en esos meses) es **D** (2026-11-30): no
+  hay «sin clasificar».
 
 ## Endpoints (`/api/v1/service-level`)
 
@@ -85,10 +95,11 @@ Todos los endpoints de lectura toman los mismos filtros.
 | `co`, `warehouse`, `supplier` | Código del C.O., de la bodega o del proveedor comercial. |
 | `seller` | `vendedor_key` (de `/options`). |
 | `customer` | NIT. |
+| `sku` | Una referencia exacta (el clic sobre un producto o un motivo × ítem). |
 | `q` | Referencia, descripción o documento. |
 | `reason` | Id del motivo, o `none` para las líneas sin motivo. |
 | `responsible` | Responsable del motivo. |
-| `product_class`, `customer_class` | `A`, `B`, `C`, `D` o `none`. |
+| `product_class`, `customer_class` | `A`, `B`, `C` o `D`. |
 | `pending` | `true`: solo las líneas con pendiente. `false`: solo las servidas. |
 
 ### Lista
@@ -102,7 +113,9 @@ Todos los endpoints de lectura toman los mismos filtros.
 | `PUT /lines/reason` | manage | Asignación en bloque. Cuerpo `{line_keys[≤500], reason_id, note}`. |
 | `GET /dashboard` | cualquiera | KPIs, KPIs por C.O., serie diaria, pendiente por responsable y última ABCD. |
 | `GET /dashboard/breakdown` | cualquiera | Desglose por la dimensión `dimension`. |
-| `GET /pareto` | cualquiera | Curva de Pareto: `kind=producto\|cliente`, `co` opcional. |
+| `GET /pareto` | cualquiera | Curva de Pareto y ítems por clase del filtro: `kind=producto\|cliente` y los filtros comunes. |
+| `POST /reasons/upload` | manage | Carga el libro del área (multipart `file`; `apply`, `overwrite`). Responde 202 y corre en segundo plano. |
+| `GET /reasons/uploads`, `GET /reasons/uploads/{id}` | `pendientes-pedidos` | Las últimas cargas y el reporte de cada una. |
 | `GET /classes` | cualquiera | Ventana de la próxima ABCD, cortes y último cálculo. |
 | `POST /classes/recompute` | manage | Recalcula la ABCD ahora. |
 | `GET /reasons` | cualquiera | Catálogo de motivos (`include_inactive`). |
@@ -143,8 +156,41 @@ Todos los endpoints de lectura toman los mismos filtros.
   paginación.
 
 **`GET /pareto`**
-- Devuelve unos 100 puntos `{items, value}`: % de ítems contra % del valor, desde (0, 0) hasta
-  (1, 1).
+- Sigue **todos los filtros** (periodo, C.O., proveedor, cliente, clase, motivo …): suma el valor
+  solicitado de las líneas del filtro por ítem (cada producto en su C.O., o cada NIT).
+- `points`: unos 100 puntos `{items, value}`, % de ítems contra % del valor, de (0, 0) a (1, 1).
+- `classes`: siempre A, B, C y D con `items`, `value` y `share` (parte del valor del filtro). La
+  clase de cada ítem es la del último cálculo; D si no la tiene.
+- `run`: el último cálculo de la ABCD.
+
+**Carga del libro del área (`POST /reasons/upload`)**
+
+Lleva a la plataforma los motivos que el área asignaba en su libro mensual («PEDIDOS 10-2026.xlsx»,
+hoja «Nivel de servicio»), para no perder el histórico.
+
+- **Columnas** (por nombre de encabezado, en cualquier orden): `Nro documento`, `Referencia` y
+  `MOTIVO` son obligatorias; `C.O.` y `Fecha` se usan si están. `RESPONSABLE` se ignora: el
+  responsable lo dice el catálogo.
+- **Cruce:** C.O. + documento + referencia. SIESA repite números de documento entre C.O.
+  (`PVR-5420` está en 003 y en 001). El libro trae el número con ceros (`PV-00037152`) y el DWH sin
+  ellos (`PV-37152`); se normaliza.
+- Solo cuentan las filas con motivo. El motivo se busca por nombre en el catálogo (sin tildes, sin
+  importar mayúsculas ni espacios).
+- **Qué hace con cada fila:**
+  - la línea pendiente toma el motivo (`assigned`), o ya lo tenía (`unchanged`);
+  - si tiene otro motivo lo conserva (`kept`), salvo con `overwrite=true`;
+  - no se aplica si la línea no está en la plataforma (`not_found`; `months_not_copied` dice qué
+    meses le faltan al job), si en el DWH no tiene pendiente (`not_pending`), si el motivo no está
+    en el catálogo (`unknown_reason`), si la misma línea trae dos motivos (`conflicts`) o si el
+    documento o la referencia no sirven (`invalid`).
+- `months` da, por mes, las filas con motivo y cuántas cruzaron. `issues` lista hasta 300 filas
+  con su problema (`issues_total` las cuenta todas).
+- **Segundo plano:** leer un mes de libro (~190.000 filas, 22 MB) toma cerca de un minuto, así
+  que la carga responde 202 con `status = procesando`; la pantalla consulta
+  `GET /reasons/uploads/{id}` hasta `terminada` (con `report`) o `fallida` (con `error`). Sin
+  `apply=true` es una simulación que no escribe nada. Una carga que un reinicio interrumpió se
+  muestra fallida a los 30 minutos.
+- Tope: `SERVICE_LEVEL_MAX_UPLOAD_MB` (60).
 
 ## Puntos por confirmar con el área
 

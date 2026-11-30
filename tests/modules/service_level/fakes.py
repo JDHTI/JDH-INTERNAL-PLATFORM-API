@@ -14,6 +14,7 @@ from app.modules.service_level.application.access import ServiceLevelAccess
 from app.modules.service_level.application.service import ServiceLevelService, reason_code
 from app.modules.service_level.domain.entities import (
     CUSTOMER,
+    DEFAULT_CLASS,
     NO_REASON_LABEL,
     PENDING_DIMENSIONS,
     PRODUCT,
@@ -31,6 +32,7 @@ from app.modules.service_level.domain.entities import (
     Totals,
 )
 from app.modules.service_level.domain.ports import FilterChoices, StoreResult
+from app.modules.service_level.domain.uploads import ReasonUpload
 
 DAY = date(2026, 11, 20)
 TODAY = date(2026, 11, 26)
@@ -123,12 +125,6 @@ def _sum(rows: list[LineRow]) -> Totals:
     )
 
 
-def _class_ok(wanted: str | None, value: str | None) -> bool:
-    if wanted is None:
-        return True
-    return value is None if wanted == "none" else value == wanted
-
-
 def _dimension(row: LineRow, dimension: str) -> tuple:
     line_, reason = row.line, row.reason
     reason_key = (str(reason.id) if reason else None, reason.name if reason else NO_REASON_LABEL)
@@ -164,6 +160,8 @@ class FakeRepository:
         self.line_reasons: dict[str, tuple[UUID, str | None, str, datetime]] = {}
         self.classes: dict[str, list[Classified]] = {}
         self.runs: list[ClassRun] = []
+        self.months: dict[date, int] = {}
+        self.upload_rows: dict[UUID, ReasonUpload] = {}
 
     def reason(self, name: str) -> Reason:
         return next(item for item in self.reason_rows.values() if item.name == name)
@@ -202,9 +200,6 @@ class FakeRepository:
 
     # --- copy ---
 
-    async def has_lines(self) -> bool:
-        return bool(self.stored)
-
     async def store_lines(self, since, until, lines, now) -> StoreResult:
         if not lines:
             return StoreResult(0, 0, 0)
@@ -229,11 +224,11 @@ class FakeRepository:
 
     # --- reading ---
 
-    def _klass(self, kind: str, co: str, key: str | None) -> str | None:
+    def _klass(self, kind: str, co: str, key: str | None) -> str:
         for item in self.classes.get(kind, []):
             if item.co == co and item.key == key:
                 return item.klass
-        return None
+        return DEFAULT_CLASS
 
     def _row(self, item: OrderLine) -> LineRow:
         given = self.line_reasons.get(item.line_key)
@@ -260,18 +255,17 @@ class FakeRepository:
                 (filters.supplier, item.supplier_code),
                 (filters.seller, item.seller_key),
                 (filters.customer, item.customer_nit),
+                (filters.sku, item.sku),
                 (filters.reason_id, row.reason.id if row.reason else None),
                 (filters.responsible, row.reason.responsible if row.reason else None),
+                (filters.product_class, row.product_class),
+                (filters.customer_class, row.customer_class),
             )
             if any(wanted is not None and wanted != value for wanted, value in checks):
                 continue
             if filters.without_reason and row.reason is not None:
                 continue
             if filters.pending is not None and item.is_pending != filters.pending:
-                continue
-            if not _class_ok(filters.product_class, row.product_class):
-                continue
-            if not _class_ok(filters.customer_class, row.customer_class):
                 continue
             text = f"{item.sku} {item.description} {item.document}".lower()
             if filters.q and filters.q.lower() not in text:
@@ -365,8 +359,50 @@ class FakeRepository:
     async def latest_class_run(self) -> ClassRun | None:
         return self.runs[-1] if self.runs else None
 
-    async def stored_class_values(self, kind, co) -> list[Decimal]:
-        return [item.value for item in self.classes.get(kind, []) if co is None or item.co == co]
+    async def pareto_items(self, filters, kind) -> list[tuple[str, Decimal]]:
+        sums: dict[tuple[str, str], list] = {}
+        for row in self._rows(filters):
+            item = row.line
+            if kind == PRODUCT:
+                key, klass = (item.co or "", item.sku), row.product_class
+            else:
+                key, klass = ("", item.customer_nit or ""), row.customer_class
+            entry = sums.setdefault(key, [klass, ZERO])
+            entry[1] += item.value_ordered
+        return [(klass, value) for klass, value in sums.values()]
+
+    # --- months ---
+
+    async def loaded_months(self) -> set[date]:
+        return set(self.months)
+
+    async def mark_month(self, period, lines, now) -> None:
+        self.months[period] = lines
+
+    # --- uploads ---
+
+    async def lines_for_documents(self, documents) -> list[LineRow]:
+        wanted = set(documents)
+        return [
+            self._row(item)
+            for key, item in self.stored.items()
+            if item.document in wanted and key not in self.voided
+        ]
+
+    async def create_upload(self, upload: ReasonUpload) -> None:
+        self.upload_rows[upload.id] = upload
+
+    async def finish_upload(self, upload_id, status, report, error, now) -> None:
+        self.upload_rows[upload_id] = replace(
+            self.upload_rows[upload_id], status=status, report=report, error=error, finished_at=now
+        )
+
+    async def get_upload(self, upload_id) -> ReasonUpload | None:
+        return self.upload_rows.get(upload_id)
+
+    async def uploads(self, limit) -> list[ReasonUpload]:
+        items = sorted(self.upload_rows.values(), key=lambda u: u.created_at, reverse=True)
+        return items[:limit]
 
 
 def make_service(
@@ -376,6 +412,8 @@ def make_service(
     manage: bool = True,
     read: bool = True,
     today: date = TODAY,
+    start_date: date = date(2026, 9, 1),
+    backfill_months: int = 6,
 ) -> ServiceLevelService:
     return ServiceLevelService(
         repository or FakeRepository(),
@@ -385,8 +423,9 @@ def make_service(
         bands=Bands(),
         class_months=2,
         sync_days=45,
-        start_date=date(2026, 9, 1),
+        start_date=start_date,
         max_range_days=370,
+        backfill_months=backfill_months,
         today=lambda: today,
         clock=lambda: NOW,
     )

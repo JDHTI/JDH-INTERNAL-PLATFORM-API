@@ -23,9 +23,9 @@ from app.modules.service_level.domain.entities import (
     MAX_NOTE,
     MAX_REASON_NAME,
     MAX_RESPONSIBLE,
-    PRODUCT,
     Bands,
     ClassRun,
+    ClassShare,
     Cuts,
     Group,
     Kpis,
@@ -34,12 +34,15 @@ from app.modules.service_level.domain.entities import (
     ParetoPoint,
     Reason,
     SyncReport,
+    add_months,
     class_counts,
+    class_shares,
     class_window,
     classify,
     kpis,
     month_chunks,
     month_start,
+    months_to_copy,
     pareto,
 )
 from app.modules.service_level.domain.modules import PENDING_ORDERS
@@ -97,10 +100,12 @@ class GroupPage:
 
 @dataclass(frozen=True)
 class Pareto:
+    """The Pareto curve of the filter's requested value and its items by ABCD class."""
+
     kind: str
-    co: str | None
     points: list[ParetoPoint]
     items: int
+    classes: list[ClassShare]
     run: ClassRun | None
 
 
@@ -132,6 +137,7 @@ class ServiceLevelService:
         sync_days: int,
         start_date: date,
         max_range_days: int,
+        backfill_months: int = 6,
         today: Callable[[], date] = lambda: datetime.now(_BOGOTA).date(),
         clock: Callable[[], datetime] = lambda: datetime.now(UTC),
     ) -> None:
@@ -147,6 +153,7 @@ class ServiceLevelService:
             sync_days (int): Days the job re-reads (the warehouse re-reads 45).
             start_date (date): The job never copies orders older than this.
             max_range_days (int): Longest period a query reads.
+            backfill_months (int): Whole months of history the job copies per run.
             today (Callable[[], date]): Today in Bogotá.
             clock (Callable[[], datetime]): Now, in UTC.
         """
@@ -160,6 +167,7 @@ class ServiceLevelService:
         self.sync_days = sync_days
         self.start_date = start_date
         self.max_range_days = max_range_days
+        self.backfill_months = backfill_months
         self.today = today
         self.clock = clock
 
@@ -187,7 +195,7 @@ class ServiceLevelService:
     def _check(self, filters: LineFilters) -> None:
         self.period(filters.since, filters.until)
         for value in (filters.product_class, filters.customer_class):
-            if value is not None and value not in (*CLASSES, "none"):
+            if value is not None and value not in CLASSES:
                 raise InvalidInputError("Clase ABCD desconocida")
 
     # --- reasons ---
@@ -398,21 +406,26 @@ class ServiceLevelService:
     async def class_run(self) -> ClassRun | None:
         return await self.repository.latest_class_run()
 
-    async def pareto(self, kind: str, co: str | None) -> Pareto:
-        """The Pareto curve of the stored classes: products (of a C.O. or all) or customers.
+    async def pareto(self, filters: LineFilters, kind: str) -> Pareto:
+        """The Pareto curve of the requested value of the filter's lines and their items by
+        ABCD class: products (each one in each C.O.) or customers (by NIT).
+
+        The curve and the table follow every filter (period, C.O., supplier …); the class of an
+        item is the one of the last ranking, D when it did not reach it (2026-11-30).
 
         Raises:
-            InvalidInputError: Unknown kind.
+            InvalidInputError: Unknown kind, bad period or class.
         """
 
         if kind not in CLASS_KINDS:
             raise InvalidInputError("Tipo de clasificación desconocido")
-        values = await self.repository.stored_class_values(kind, co if kind == PRODUCT else None)
+        self._check(filters)
+        items = await self.repository.pareto_items(filters, kind)
         return Pareto(
             kind,
-            co if kind == PRODUCT else None,
-            pareto(values),
-            len(values),
+            pareto([value for _, value in items]),
+            sum(1 for _, value in items if value > 0),
+            class_shares((klass, value) for klass, value in items if value > 0),
             await self.repository.latest_class_run(),
         )
 
@@ -448,10 +461,13 @@ class ServiceLevelService:
     # --- the daily job ---
 
     async def sync(self) -> Mapping[str, Any]:
-        """Copy the lines of the orders fulfilled in the last days and classify when the month
-        changed.
+        """Copy the lines of the orders fulfilled in the last days, a few whole months of the
+        history, and classify when the month changed.
 
-        - The first run copies from the start date, a month at a time.
+        - Every run re-reads the last ``sync_days`` days, a month at a time.
+        - The months before that window are copied whole once, the most recent first, at most
+          ``backfill_months`` per run, back to the start date (2024 by default): the history
+          the area's workbooks carry reasons for.
         - The days' lines are refreshed; one no longer in the warehouse goes away, or stays
           voided (out of every figure) when it has a reason.
         - An empty read keeps the copy: a warehouse being rebuilt is not every order gone.
@@ -467,23 +483,45 @@ class ServiceLevelService:
                 None, None, skipped="El DWH aún no publica las líneas de pedido"
             ).as_dict()
         today = self.today()
-        since = self.start_date
-        if await self.repository.has_lines():
-            since = max(self.start_date, today - timedelta(days=self.sync_days - 1))
+        window_since = max(self.start_date, today - timedelta(days=self.sync_days - 1))
+        loaded = await self.repository.loaded_months()
+        pending_months = months_to_copy(self.start_date, window_since, loaded, 10_000)
+        chosen = pending_months[: self.backfill_months]
         read = upserted = removed = voided = 0
-        for start, end in month_chunks(since, today):
+        copied: list[date] = []
+        chunks = [
+            (max(month, self.start_date), min(add_months(month, 1) - timedelta(days=1), today))
+            for month in chosen
+        ]
+        chunks += month_chunks(window_since, today)
+        for index, (start, end) in enumerate(chunks):
             lines = await self.source.lines(start, end)
             read += len(lines)
             result = await self.repository.store_lines(start, end, lines, self.clock())
             upserted += result.upserted
             removed += result.removed
             voided += result.voided
+            if index < len(chosen) and lines:
+                await self.repository.mark_month(chosen[index], len(lines), self.clock())
+                copied.append(chosen[index])
         classes = None
         run = await self.repository.latest_class_run()
         window = self.class_window()
-        if run is None or (run.period_from, run.period_to) != window:
+        # A month of the ranking copied whole now changes what it read.
+        refreshed = any(window[0] <= month <= window[1] for month in copied)
+        if run is None or (run.period_from, run.period_to) != window or refreshed:
             classes = (await self._classify(None)).counts
-        return SyncReport(since, today, read, upserted, removed, voided, classes=classes).as_dict()
+        return SyncReport(
+            min(start for start, _ in chunks),
+            today,
+            read,
+            upserted,
+            removed,
+            voided,
+            classes=classes,
+            months=tuple(month.strftime("%Y-%m") for month in copied),
+            months_missing=len(pending_months) - len(copied),
+        ).as_dict()
 
 
 __all__ = [

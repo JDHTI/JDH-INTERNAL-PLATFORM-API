@@ -1,4 +1,5 @@
-"""Opt-in: Nivel de servicio on PostgreSQL, migrated to head (0095 seeds the reasons).
+"""Opt-in: Nivel de servicio on PostgreSQL, migrated to head (0095 seeds the reasons, 0100 adds
+the copied months and the uploads).
 
 Runs with ``COSTS_TEST_DATABASE_URL`` (never the shared database). The lines are dated in 2001
 and tagged, so the test only ever sees its own rows.
@@ -19,6 +20,7 @@ from app.infrastructure.database import Database
 from app.modules.identity.domain.principal import Principal
 from app.modules.service_level.application.access import ServiceLevelAccess
 from app.modules.service_level.application.service import ServiceLevelService
+from app.modules.service_level.application.uploads import ReasonUploadService
 from app.modules.service_level.domain.entities import (
     DIMENSIONS,
     GROUP_SORTS,
@@ -27,11 +29,14 @@ from app.modules.service_level.domain.entities import (
     Cuts,
     LineFilters,
 )
+from app.modules.service_level.domain.uploads import ReadWorkbook, UploadRow
 from app.modules.service_level.infrastructure.models import (
     ServiceLevelClassModel,
     ServiceLevelClassRunModel,
     ServiceLevelLineModel,
+    ServiceLevelMonthModel,
     ServiceLevelReasonModel,
+    ServiceLevelReasonUploadModel,
 )
 from app.modules.service_level.infrastructure.repository import SqlAlchemyServiceLevelRepository
 from tests.modules.service_level.fakes import FakePolicy, FakeSource, line
@@ -168,9 +173,18 @@ async def test_every_grouping_and_sort_runs(world) -> None:
         await service.lines(MAY, sort, False, 1, 10)
     suppliers = await service.breakdown(MAY, "supplier", "value", True, 1, 10)
     choices = await service.choices(MAY.since, MAY.until)
-    curve = await service.pareto("producto", "003")
+    curve = await service.pareto(
+        LineFilters(since=MAY.since, until=MAY.until, co="003"), "producto"
+    )
+    customers = await service.pareto(MAY, "cliente")
     searched = await service.lines(
         LineFilters(since=MAY.since, until=MAY.until, q=f"PV-{tag}-o2"), "date", False, 1, 10
+    )
+    one = await service.lines(
+        LineFilters(since=MAY.since, until=MAY.until, sku=f"{tag}2"), "date", False, 1, 10
+    )
+    as_d = await service.lines(
+        LineFilters(since=MAY.since, until=MAY.until, product_class="D"), "date", False, 1, 10
     )
 
     assert [(g.key, g.totals.value) for g in suppliers.items] == [
@@ -178,8 +192,13 @@ async def test_every_grouping_and_sort_runs(world) -> None:
         ("50", Decimal(300)),
     ]
     assert choices.cos == {"001": "ANTIOQUIA", "003": "CENTRO"}
-    assert curve.items >= 2 and curve.points[-1].value == 1
-    assert searched.total == 1
+    # Two products in Centro in May: the A of the ranking and the D one.
+    assert curve.items == 2 and curve.points[-1].value == 1
+    assert {(s.klass, s.items) for s in curve.classes if s.items} == {("A", 1), ("D", 1)}
+    assert sum(s.items for s in customers.classes) == customers.items
+    assert searched.total == 1 and one.total == 1
+    # The D of the ranking and the product of Antioquia the ranking never reached.
+    assert {row.line.line_key for row in as_d.items} == {f"{tag}-x2", f"{tag}-y1"}
 
 
 async def test_a_line_gone_goes_or_stays_voided_with_its_reason(world) -> None:
@@ -195,6 +214,63 @@ async def test_a_line_gone_goes_or_stays_voided_with_its_reason(world) -> None:
     assert report["removed"] >= 1 and report["voided"] >= 1
     assert [row.line.line_key for row in page.items] == [f"{tag}-x2"]
     assert await repository.lines_by_key([f"{tag}-x1"]) == {}
+
+
+async def test_the_area_workbook_gives_reasons_on_postgres(world) -> None:
+    service, repository, source, tag, _ = world
+    number = int(tag, 16) % 10**9
+    source.rows.append(
+        line(
+            f"{tag}-u1",
+            day=date(2001, 5, 7),
+            order=str(number),
+            co="001",
+            sku=f"{tag}9",
+            ordered="5",
+            dispatched="2",
+        )
+    )
+    await service.sync()
+    started: list = []
+    uploads = ReasonUploadService(
+        repository,
+        ServiceLevelAccess(FakePolicy(True), FakePolicy(read=True)),
+        lambda content: ReadWorkbook(
+            2,
+            [
+                UploadRow(2, "001", f"PV-{number}", f"{tag}9", "AGOTADO PROVEEDOR"),
+                UploadRow(3, "003", f"PV-{number}", f"{tag}9", "AGOTADO PROVEEDOR"),
+            ],
+        ),
+        max_upload_bytes=1024,
+        start=lambda upload_id, work: started.append(work),
+        clock=lambda: datetime(2026, 11, 30, tzinfo=UTC),
+    )
+
+    upload = await uploads.upload(PERSON, f"{tag}.xlsx", b"x", apply=True, overwrite=False)
+    await started.pop()
+    done = await uploads.get(upload.id)
+    await repository.mark_month(date(2001, 4, 1), 1, datetime(2026, 11, 30, tzinfo=UTC))
+
+    try:
+        assert done.status == "terminada", done.error
+        assert (done.report["assigned"], done.report["not_found"]) == (1, 1)
+        row = (await repository.lines_by_key([f"{tag}-u1"]))[f"{tag}-u1"]
+        assert row.reason.name == "AGOTADO PROVEEDOR" and row.reason_by == PERSON.email
+        assert date(2001, 4, 1) in await repository.loaded_months()
+        assert any(item.id == upload.id for item in await uploads.list())
+    finally:
+        async with repository.database.session_factory() as session, session.begin():
+            await session.execute(
+                delete(ServiceLevelReasonUploadModel).where(
+                    ServiceLevelReasonUploadModel.id == upload.id
+                )
+            )
+            await session.execute(
+                delete(ServiceLevelMonthModel).where(
+                    ServiceLevelMonthModel.period < date(2002, 1, 1)
+                )
+            )
 
 
 async def test_the_reasons_catalog_on_postgres(world) -> None:

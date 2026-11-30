@@ -8,7 +8,19 @@ from decimal import Decimal
 from typing import Any
 from uuid import UUID, uuid4
 
-from sqlalchemy import Text, and_, cast, delete, distinct, exists, func, insert, or_, select, update
+from sqlalchemy import (
+    Text,
+    and_,
+    cast,
+    delete,
+    distinct,
+    func,
+    insert,
+    or_,
+    select,
+    text,
+    update,
+)
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.orm import aliased
 
@@ -16,6 +28,7 @@ from app.core.errors import NotFoundError
 from app.infrastructure.database import Database
 from app.modules.service_level.domain.entities import (
     CUSTOMER,
+    DEFAULT_CLASS,
     NO_REASON_LABEL,
     PENDING_DIMENSIONS,
     PRODUCT,
@@ -30,12 +43,15 @@ from app.modules.service_level.domain.entities import (
     Totals,
 )
 from app.modules.service_level.domain.ports import FilterChoices, StoreResult
+from app.modules.service_level.domain.uploads import ReasonUpload
 from app.modules.service_level.infrastructure.models import (
     ServiceLevelClassModel,
     ServiceLevelClassRunModel,
     ServiceLevelLineModel,
     ServiceLevelLineReasonModel,
+    ServiceLevelMonthModel,
     ServiceLevelReasonModel,
+    ServiceLevelReasonUploadModel,
 )
 
 L = ServiceLevelLineModel
@@ -43,9 +59,14 @@ LR = ServiceLevelLineReasonModel
 R = ServiceLevelReasonModel
 K = ServiceLevelClassModel
 RUN = ServiceLevelClassRunModel
+MONTH = ServiceLevelMonthModel
+UPLOAD = ServiceLevelReasonUploadModel
 PC = aliased(K, name="product_class")
 CC = aliased(K, name="customer_class")
 _CHUNK = 1000
+_DOCUMENT_CHUNK = 5000
+# The temporary table the lines of a read are copied to before the upsert.
+_STAGE = "service_level_lines_stage"
 _PENDING = L.qty_pending > 0
 # Every column the job copies; ``line_key`` is the key.
 _LINE_FIELDS = (
@@ -99,6 +120,9 @@ _LINE_SORTS: dict[str, tuple[Any, ...]] = {
 }
 
 _REASON_KEY = cast(LR.reason_id, Text)
+# An item the last ranking did not reach is D (2026-11-30).
+_PRODUCT_CLASS = func.coalesce(PC.abcd, DEFAULT_CLASS)
+_CUSTOMER_CLASS = func.coalesce(CC.abcd, DEFAULT_CLASS)
 # Grouping → (key, name, detail key, detail name). Names come through ``max`` so the key alone
 # groups (a supplier renamed mid-period still is one row).
 _DIMENSIONS: dict[str, tuple[Any, Any, Any, Any]] = {
@@ -116,9 +140,35 @@ _DIMENSIONS: dict[str, tuple[Any, Any, Any, Any]] = {
         L.sku,
         func.max(L.description),
     ),
-    "product_class": (PC.abcd, PC.abcd, None, None),
-    "customer_class": (CC.abcd, CC.abcd, None, None),
+    "product_class": (_PRODUCT_CLASS, _PRODUCT_CLASS, None, None),
+    "customer_class": (_CUSTOMER_CLASS, _CUSTOMER_CLASS, None, None),
 }
+# A line with its reason and classes.
+_ROW_COLUMNS = (
+    L,
+    R,
+    LR.note,
+    LR.assigned_by,
+    LR.assigned_at,
+    _PRODUCT_CLASS.label("product_class"),
+    _CUSTOMER_CLASS.label("customer_class"),
+)
+
+
+def _upload(model: ServiceLevelReasonUploadModel) -> ReasonUpload:
+    return ReasonUpload(
+        id=model.id,
+        filename=model.filename,
+        size_bytes=model.size_bytes,
+        apply=model.apply,
+        overwrite=model.overwrite,
+        status=model.status,
+        report=model.report,
+        error=model.error,
+        uploaded_by=model.uploaded_by,
+        created_at=model.created_at,
+        finished_at=model.finished_at,
+    )
 
 
 def _like(text: str) -> str:
@@ -138,12 +188,6 @@ def _join(statement):
     )
 
 
-def _class_condition(column, value: str | None):
-    if value is None:
-        return None
-    return column.is_(None) if value == "none" else column == value
-
-
 def _conditions(filters: LineFilters) -> list[Any]:
     conditions: list[Any] = [
         L.voided.is_(False),
@@ -156,8 +200,11 @@ def _conditions(filters: LineFilters) -> list[Any]:
         (L.supplier_code, filters.supplier),
         (L.seller_key, filters.seller),
         (L.customer_nit, filters.customer),
+        (L.sku, filters.sku),
         (R.responsible, filters.responsible),
         (LR.reason_id, filters.reason_id),
+        (_PRODUCT_CLASS, filters.product_class),
+        (_CUSTOMER_CLASS, filters.customer_class),
     )
     conditions.extend(column == value for column, value in equal if value is not None)
     if filters.without_reason:
@@ -171,10 +218,6 @@ def _conditions(filters: LineFilters) -> list[Any]:
                 L.document.ilike(like, escape="\\"),
             )
         )
-    for column, value in ((PC.abcd, filters.product_class), (CC.abcd, filters.customer_class)):
-        condition = _class_condition(column, value)
-        if condition is not None:
-            conditions.append(condition)
     if filters.pending is True:
         conditions.append(_PENDING)
     elif filters.pending is False:
@@ -315,34 +358,44 @@ class SqlAlchemyServiceLevelRepository:
 
     # --- the copy of the warehouse ---
 
-    async def has_lines(self) -> bool:
-        async with self.database.session_factory() as session:
-            return bool(await session.scalar(select(exists().where(L.line_key.is_not(None)))))
-
     async def store_lines(
         self, since: date, until: date, lines: Sequence[OrderLine], now: datetime
     ) -> StoreResult:
         """Upsert the lines read for the days, in one transaction.
 
-        The days' lines not read again go away, or stay voided when they carry a reason. An
-        empty read touches nothing (a warehouse being rebuilt).
+        A month is about 190,000 lines: they go to a temporary table with ``COPY`` and from it
+        into the copy with one ``INSERT … ON CONFLICT`` (row by row it took minutes). The days'
+        lines not read again go away, or stay voided when they carry a reason. An empty read
+        touches nothing (a warehouse being rebuilt).
         """
 
         if not lines:
             return StoreResult(0, 0, 0)
         rows = [_values(line, now) for line in {line.line_key: line for line in lines}.values()]
-        updated = [*_LINE_FIELDS, "voided", "synced_at"]
+        columns = ["line_key", *_LINE_FIELDS, "voided", "synced_at"]
+        records = [tuple(row[name] for name in columns) for row in rows]
+        listed = ", ".join(columns)
+        updates = ", ".join(f"{name} = excluded.{name}" for name in columns[1:])
         in_days = and_(L.order_date >= since, L.order_date <= until, L.synced_at < now)
         with_reason = select(LR.line_key)
         async with self.database.session_factory() as session, session.begin():
-            for start in range(0, len(rows), _CHUNK):
-                statement = pg_insert(L).values(rows[start : start + _CHUNK])
-                await session.execute(
-                    statement.on_conflict_do_update(
-                        index_elements=[L.line_key],
-                        set_={name: statement.excluded[name] for name in updated},
-                    )
+            await session.execute(
+                text(
+                    f"CREATE TEMP TABLE {_STAGE} (LIKE {L.__tablename__} INCLUDING DEFAULTS) "
+                    "ON COMMIT DROP"
                 )
+            )
+            connection = await session.connection()
+            raw = await connection.get_raw_connection()
+            await raw.driver_connection.copy_records_to_table(  # type: ignore[union-attr]
+                _STAGE, records=records, columns=columns
+            )
+            await session.execute(
+                text(
+                    f"INSERT INTO {L.__tablename__} ({listed}) SELECT {listed} FROM {_STAGE} "
+                    f"ON CONFLICT (line_key) DO UPDATE SET {updates}"
+                )
+            )
             removed = await session.execute(
                 delete(L).where(in_days, L.line_key.not_in(with_reason))
             )
@@ -368,17 +421,7 @@ class SqlAlchemyServiceLevelRepository:
             for column in _LINE_SORTS[sort]
         ]
         statement = (
-            _join(
-                select(
-                    L,
-                    R,
-                    LR.note,
-                    LR.assigned_by,
-                    LR.assigned_at,
-                    PC.abcd.label("product_class"),
-                    CC.abcd.label("customer_class"),
-                )
-            )
+            _join(select(*_ROW_COLUMNS))
             .where(*conditions)
             .order_by(*order, L.line_key)
             .limit(size)
@@ -494,20 +537,25 @@ class SqlAlchemyServiceLevelRepository:
     # --- reasons of the lines ---
 
     async def lines_by_key(self, keys: Sequence[str]) -> dict[str, LineRow]:
-        statement = _join(
-            select(
-                L,
-                R,
-                LR.note,
-                LR.assigned_by,
-                LR.assigned_at,
-                PC.abcd.label("product_class"),
-                CC.abcd.label("customer_class"),
-            )
-        ).where(L.line_key.in_(list(keys)), L.voided.is_(False))
+        statement = _join(select(*_ROW_COLUMNS)).where(
+            L.line_key.in_(list(keys)), L.voided.is_(False)
+        )
         async with self.database.session_factory() as session:
             rows = (await session.execute(statement)).all()
         return {row[0].line_key: self._row(row) for row in rows}
+
+    async def lines_for_documents(self, documents: Sequence[str]) -> list[LineRow]:
+        """Every kept line of some order documents (``PV-37152``), in any C.O."""
+
+        unique = sorted(set(documents))
+        found: list[LineRow] = []
+        async with self.database.session_factory() as session:
+            for start in range(0, len(unique), _DOCUMENT_CHUNK):
+                statement = _join(select(*_ROW_COLUMNS)).where(
+                    L.document.in_(unique[start : start + _DOCUMENT_CHUNK]), L.voided.is_(False)
+                )
+                found.extend(self._row(row) for row in (await session.execute(statement)).all())
+        return found
 
     async def set_reasons(
         self,
@@ -517,31 +565,38 @@ class SqlAlchemyServiceLevelRepository:
         actor: str,
         now: datetime,
     ) -> int:
+        keys = list(keys)
         async with self.database.session_factory() as session, session.begin():
             if reason_id is None:
-                result = await session.execute(delete(LR).where(LR.line_key.in_(list(keys))))
-                return result.rowcount or 0
-            statement = pg_insert(LR).values(
-                [
-                    {
-                        "line_key": key,
-                        "reason_id": reason_id,
-                        "note": note,
-                        "assigned_by": actor,
-                        "assigned_at": now,
-                    }
-                    for key in keys
-                ]
-            )
-            await session.execute(
-                statement.on_conflict_do_update(
-                    index_elements=[LR.line_key],
-                    set_={
-                        name: statement.excluded[name]
-                        for name in ("reason_id", "note", "assigned_by", "assigned_at")
-                    },
+                removed = 0
+                for start in range(0, len(keys), _CHUNK):
+                    result = await session.execute(
+                        delete(LR).where(LR.line_key.in_(keys[start : start + _CHUNK]))
+                    )
+                    removed += result.rowcount or 0
+                return removed
+            for start in range(0, len(keys), _CHUNK):
+                statement = pg_insert(LR).values(
+                    [
+                        {
+                            "line_key": key,
+                            "reason_id": reason_id,
+                            "note": note,
+                            "assigned_by": actor,
+                            "assigned_at": now,
+                        }
+                        for key in keys[start : start + _CHUNK]
+                    ]
                 )
-            )
+                await session.execute(
+                    statement.on_conflict_do_update(
+                        index_elements=[LR.line_key],
+                        set_={
+                            name: statement.excluded[name]
+                            for name in ("reason_id", "note", "assigned_by", "assigned_at")
+                        },
+                    )
+                )
         return len(keys)
 
     # --- ABCD ---
@@ -600,12 +655,86 @@ class SqlAlchemyServiceLevelRepository:
             model = await session.scalar(select(RUN).order_by(RUN.computed_at.desc()).limit(1))
         return None if model is None else _run(model)
 
-    async def stored_class_values(self, kind: str, co: str | None) -> list[Decimal]:
-        statement = select(K.value).where(K.kind == kind)
-        if co is not None:
-            statement = statement.where(K.co == co)
+    async def pareto_items(self, filters: LineFilters, kind: str) -> list[tuple[str, Decimal]]:
+        """The class and the requested value of every item of the filter: each product in each
+        C.O., or each customer's NIT."""
+
+        if kind == PRODUCT:
+            keys: list[Any] = [func.coalesce(L.co, ""), L.sku]
+            klass = func.max(_PRODUCT_CLASS)
+        else:
+            keys = [func.coalesce(L.customer_nit, "")]
+            klass = func.max(_CUSTOMER_CLASS)
+        statement = (
+            _join(select(klass, func.coalesce(func.sum(L.value_ordered), 0)).select_from(L))
+            .where(*_conditions(filters))
+            .group_by(*keys)
+        )
         async with self.database.session_factory() as session:
-            return [Decimal(value) for value in await session.scalars(statement)]
+            rows = (await session.execute(statement)).all()
+        return [(row[0], Decimal(row[1])) for row in rows]
+
+    # --- the whole months copied ---
+
+    async def loaded_months(self) -> set[date]:
+        async with self.database.session_factory() as session:
+            return set(await session.scalars(select(MONTH.period)))
+
+    async def mark_month(self, period: date, lines: int, now: datetime) -> None:
+        statement = pg_insert(MONTH).values(period=period, lines=lines, loaded_at=now)
+        async with self.database.session_factory() as session, session.begin():
+            await session.execute(
+                statement.on_conflict_do_update(
+                    index_elements=[MONTH.period],
+                    set_={"lines": statement.excluded.lines, "loaded_at": now},
+                )
+            )
+
+    # --- uploads of the area's workbook ---
+
+    async def create_upload(self, upload: ReasonUpload) -> None:
+        async with self.database.session_factory() as session, session.begin():
+            session.add(
+                UPLOAD(
+                    id=upload.id,
+                    filename=upload.filename,
+                    size_bytes=upload.size_bytes,
+                    apply=upload.apply,
+                    overwrite=upload.overwrite,
+                    status=upload.status,
+                    report=None,
+                    error=None,
+                    uploaded_by=upload.uploaded_by,
+                    created_at=upload.created_at,
+                )
+            )
+
+    async def finish_upload(
+        self,
+        upload_id: UUID,
+        status: str,
+        report: Mapping[str, Any] | None,
+        error: str | None,
+        now: datetime,
+    ) -> None:
+        async with self.database.session_factory() as session, session.begin():
+            await session.execute(
+                update(UPLOAD)
+                .where(UPLOAD.id == upload_id)
+                .values(status=status, report=report, error=error, finished_at=now)
+            )
+
+    async def get_upload(self, upload_id: UUID) -> ReasonUpload | None:
+        async with self.database.session_factory() as session:
+            model = await session.get(UPLOAD, upload_id)
+        return None if model is None else _upload(model)
+
+    async def uploads(self, limit: int) -> list[ReasonUpload]:
+        async with self.database.session_factory() as session:
+            models = await session.scalars(
+                select(UPLOAD).order_by(UPLOAD.created_at.desc()).limit(limit)
+            )
+            return [_upload(model) for model in models]
 
 
 __all__ = ["SqlAlchemyServiceLevelRepository"]

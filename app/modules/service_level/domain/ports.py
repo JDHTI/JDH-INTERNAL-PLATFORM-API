@@ -6,7 +6,7 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from datetime import date, datetime
 from decimal import Decimal
-from typing import Protocol
+from typing import Any, Protocol
 from uuid import UUID
 
 from app.modules.identity.domain.principal import Principal
@@ -21,6 +21,7 @@ from app.modules.service_level.domain.entities import (
     Reason,
     Totals,
 )
+from app.modules.service_level.domain.uploads import ReasonUpload
 
 
 class ModulePolicy(Protocol):
@@ -84,8 +85,6 @@ class ServiceLevelRepository(Protocol):
 
     # --- the copy of the warehouse ---
 
-    async def has_lines(self) -> bool: ...
-
     async def store_lines(
         self, since: date, until: date, lines: Sequence[OrderLine], now: datetime
     ) -> StoreResult:
@@ -140,7 +139,34 @@ class ServiceLevelRepository(Protocol):
 
     async def latest_class_run(self) -> ClassRun | None: ...
 
-    async def stored_class_values(self, kind: str, co: str | None) -> list[Decimal]: ...
+    async def pareto_items(self, filters: LineFilters, kind: str) -> list[tuple[str, Decimal]]:
+        """The class and requested value of every item (product by C.O., or customer)."""
+        ...
+
+    # --- the whole months copied ---
+
+    async def loaded_months(self) -> set[date]: ...
+
+    async def mark_month(self, period: date, lines: int, now: datetime) -> None: ...
+
+    # --- uploads of the area's workbook ---
+
+    async def lines_for_documents(self, documents: Sequence[str]) -> list[LineRow]: ...
+
+    async def create_upload(self, upload: ReasonUpload) -> None: ...
+
+    async def finish_upload(
+        self,
+        upload_id: UUID,
+        status: str,
+        report: Mapping[str, Any] | None,
+        error: str | None,
+        now: datetime,
+    ) -> None: ...
+
+    async def get_upload(self, upload_id: UUID) -> ReasonUpload | None: ...
+
+    async def uploads(self, limit: int) -> list[ReasonUpload]: ...
 
 
 __all__ = [

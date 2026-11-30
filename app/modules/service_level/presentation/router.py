@@ -1,5 +1,5 @@
 """Endpoints of Nivel de servicio (Abastecimiento): the pending lines of the fulfilled orders, the
-reasons, the dashboard and the ABCD classes."""
+reasons (and the upload of the area's workbook), the dashboard and the ABCD classes."""
 
 from __future__ import annotations
 
@@ -9,7 +9,7 @@ from typing import Literal
 from uuid import UUID
 
 from dependency_injector.wiring import Provide, inject
-from fastapi import APIRouter, Depends, Query, status
+from fastapi import APIRouter, Depends, File, Query, UploadFile, status
 from pydantic import BaseModel, Field
 
 from app.app_container import ApplicationContainer
@@ -22,6 +22,7 @@ from app.modules.service_level.application.service import (
     MAX_PAGE_SIZE,
     ServiceLevelService,
 )
+from app.modules.service_level.application.uploads import ReasonUploadService
 from app.modules.service_level.domain.entities import (
     WITHOUT_REASON,
     ClassRun,
@@ -32,11 +33,13 @@ from app.modules.service_level.domain.entities import (
     Reason,
 )
 from app.modules.service_level.domain.modules import PENDING_ORDERS, SERVICE_LEVEL
+from app.modules.service_level.domain.uploads import ReasonUpload
 
 router = APIRouter()
 _PENDING_GATE = Depends(require_permission(PENDING_ORDERS))
 _EITHER_GATE = Depends(require_permission(PENDING_ORDERS, SERVICE_LEVEL))
 _service = Depends(Provide[ApplicationContainer.v1_container.service_level_service])
+_uploads = Depends(Provide[ApplicationContainer.v1_container.service_level_upload_service])
 _principal = Depends(get_current_principal)
 
 LineSort = Literal[
@@ -65,7 +68,7 @@ Dimension = Literal[
     "product_class",
     "customer_class",
 ]
-ClassFilter = Literal["A", "B", "C", "D", "none"]
+ClassFilter = Literal["A", "B", "C", "D"]
 ClassKind = Literal["producto", "cliente"]
 Order = Literal["asc", "desc"]
 
@@ -76,6 +79,7 @@ _WAREHOUSE = Query(default=None, max_length=40, description="Warehouse code")
 _SUPPLIER = Query(default=None, max_length=40, description="Supplier code")
 _SELLER = Query(default=None, max_length=64, description="Seller key")
 _CUSTOMER = Query(default=None, max_length=40, description="Customer NIT")
+_SKU = Query(default=None, max_length=40, description="One reference, exactly")
 _SEARCH = Query(default=None, max_length=100, description="Reference, description or order")
 _REASON = Query(default=None, description="Reason id, or «none» for the lines without one")
 _RESPONSIBLE = Query(default=None, max_length=60)
@@ -90,7 +94,8 @@ _LINE_SORT = Query(default="value_pending")
 _GROUP_SORT = Query(default="value")
 _DIMENSION = Query()
 _KIND = Query(default="producto")
-_CO = Query(default=None, max_length=20)
+_APPLY = Query(default=False, description="false: only simulate")
+_OVERWRITE = Query(default=False, description="Replace a different reason a line has")
 _INACTIVE = Query(default=False)
 
 
@@ -301,14 +306,74 @@ class ParetoPointResponse(BaseModel):
     value: Decimal
 
 
+class ClassShareResponse(BaseModel):
+    """The filter's items of one class and the value they ask for (``share`` of the total)."""
+
+    klass: str
+    items: int
+    value: Decimal
+    share: Decimal | None
+
+
 class ParetoResponse(BaseModel):
-    """The Pareto curve of the requested value: ``items`` of the items ask for ``value``."""
+    """The Pareto curve of the filter's requested value: ``items`` of the items ask for
+    ``value``; ``classes`` has the items and value of each ABCD class (A to D, always four)."""
 
     kind: str
-    co: str | None
     items: int
     points: list[ParetoPointResponse]
+    classes: list[ClassShareResponse]
     run: ClassRunResponse | None
+
+
+class UploadIssueResponse(BaseModel):
+    row: int | None
+    document: str | None
+    sku: str | None
+    co: str | None
+    reason: str | None
+    problem: str
+
+
+class UploadReportResponse(BaseModel):
+    """What the upload did (or would do, simulated).
+
+    ``assigned`` lines take the reason, ``unchanged`` already had it, ``kept`` keep another one.
+    Rows not applied: ``not_found`` (the line is not in the platform; ``months_not_copied``
+    says which months the job still has to copy), ``not_pending`` (the DWH has nothing pending
+    for it), ``unknown_reason``, ``conflicts`` (one line, two reasons) and ``invalid``.
+    """
+
+    rows: int
+    with_reason: int
+    assigned: int
+    unchanged: int
+    kept: int
+    not_found: int
+    not_pending: int
+    unknown_reason: int
+    conflicts: int
+    invalid: int
+    # ``YYYY-MM`` → {rows, matched}.
+    months: dict[str, dict[str, int]]
+    months_not_copied: list[str]
+    issues: list[UploadIssueResponse]
+    issues_total: int
+
+
+class ReasonUploadResponse(BaseModel):
+    id: UUID
+    filename: str
+    size_bytes: int
+    apply: bool
+    overwrite: bool
+    # ``procesando``, ``terminada`` or ``fallida``.
+    status: str
+    report: UploadReportResponse | None
+    error: str | None
+    uploaded_by: str
+    created_at: datetime
+    finished_at: datetime | None
 
 
 class CutsResponse(BaseModel):
@@ -448,6 +513,22 @@ def _run(item: ClassRun | None) -> ClassRunResponse | None:
     )
 
 
+def _upload(item: ReasonUpload) -> ReasonUploadResponse:
+    return ReasonUploadResponse(
+        id=item.id,
+        filename=item.filename,
+        size_bytes=item.size_bytes,
+        apply=item.apply,
+        overwrite=item.overwrite,
+        status=item.status,
+        report=None if item.report is None else UploadReportResponse(**item.report),
+        error=item.error,
+        uploaded_by=item.uploaded_by,
+        created_at=item.created_at,
+        finished_at=item.finished_at,
+    )
+
+
 def _bands(service: ServiceLevelService) -> BandsResponse:
     return BandsResponse(green_above=service.bands.green_above, amber_from=service.bands.amber_from)
 
@@ -464,6 +545,7 @@ class FilterParams:
         supplier: str | None = _SUPPLIER,
         seller: str | None = _SELLER,
         customer: str | None = _CUSTOMER,
+        sku: str | None = _SKU,
         q: str | None = _SEARCH,
         reason: str | None = _REASON,
         responsible: str | None = _RESPONSIBLE,
@@ -478,6 +560,7 @@ class FilterParams:
         self.supplier = supplier
         self.seller = seller
         self.customer = customer
+        self.sku = sku
         self.q = q
         self.reason = reason
         self.responsible = responsible
@@ -510,6 +593,7 @@ class FilterParams:
             supplier=self.supplier or None,
             seller=self.seller or None,
             customer=self.customer or None,
+            sku=(self.sku or "").strip() or None,
             q=self.q or None,
             reason_id=reason_id,
             without_reason=without_reason,
@@ -730,20 +814,75 @@ async def breakdown(
 @inject
 async def pareto(
     kind: ClassKind = _KIND,
-    co: str | None = _CO,
+    filters: FilterParams = _filters,
     service: ServiceLevelService = _service,
 ) -> ParetoResponse:
-    """The Pareto curve of the requested value of the last classification: % of the products (of
-    a C.O. or every one) or customers against % of the value."""
+    """The Pareto curve of the requested value of the filter's lines (% of the products, each
+    in its C.O., or of the customers against % of the value) and their items by ABCD class.
+    Every filter changes it; an item the last ranking did not reach is D."""
 
-    result = await service.pareto(kind, co or None)
+    result = await service.pareto(filters.build(service), kind)
     return ParetoResponse(
         kind=result.kind,
-        co=result.co,
         items=result.items,
         points=[ParetoPointResponse(items=p.items, value=p.value) for p in result.points],
+        classes=[
+            ClassShareResponse(
+                klass=item.klass, items=item.items, value=item.value, share=item.share
+            )
+            for item in result.classes
+        ],
         run=_run(result.run),
     )
+
+
+@router.post(
+    "/reasons/upload",
+    response_model=ReasonUploadResponse,
+    status_code=status.HTTP_202_ACCEPTED,
+    dependencies=[_PENDING_GATE],
+)
+@inject
+async def upload_reasons(
+    file: UploadFile = File(...),  # noqa: B008
+    apply: bool = _APPLY,
+    overwrite: bool = _OVERWRITE,
+    principal: Principal = _principal,
+    uploads: ReasonUploadService = _uploads,
+) -> ReasonUploadResponse:
+    """Take the area's workbook of pending lines («PEDIDOS 10-2026.xlsx») and give each pending
+    line the reason of its row, in the background (poll ``GET /reasons/uploads/{id}``). A
+    simulation unless ``apply=true``; a line with another reason keeps it unless ``overwrite``."""
+
+    content = await file.read(uploads.max_upload_bytes + 1)
+    upload = await uploads.upload(
+        principal, file.filename or "", content, apply=apply, overwrite=overwrite
+    )
+    return _upload(upload)
+
+
+@router.get(
+    "/reasons/uploads", response_model=list[ReasonUploadResponse], dependencies=[_PENDING_GATE]
+)
+@inject
+async def list_uploads(uploads: ReasonUploadService = _uploads) -> list[ReasonUploadResponse]:
+    """The last uploads of the workbook, the newest first."""
+
+    return [_upload(item) for item in await uploads.list()]
+
+
+@router.get(
+    "/reasons/uploads/{upload_id}",
+    response_model=ReasonUploadResponse,
+    dependencies=[_PENDING_GATE],
+)
+@inject
+async def get_upload(
+    upload_id: UUID, uploads: ReasonUploadService = _uploads
+) -> ReasonUploadResponse:
+    """One upload: ``procesando`` until it ends, then its report (or its error)."""
+
+    return _upload(await uploads.get(upload_id))
 
 
 @router.get("/classes", response_model=ClassStatusResponse, dependencies=[_EITHER_GATE])

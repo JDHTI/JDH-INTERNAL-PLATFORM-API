@@ -13,10 +13,12 @@ from app.modules.service_level.domain.entities import (
     Cuts,
     Totals,
     class_counts,
+    class_shares,
     class_window,
     classify,
     kpis,
     month_chunks,
+    months_to_copy,
     pareto,
     served_ratio,
 )
@@ -136,6 +138,30 @@ def test_the_pareto_curve_starts_at_zero_and_ends_at_one() -> None:
 def test_the_classes_read_the_closed_months() -> None:
     assert class_window(date(2026, 11, 26), 2) == (date(2026, 9, 1), date(2026, 10, 31))
     assert class_window(date(2026, 1, 3), 2) == (date(2025, 11, 1), date(2025, 12, 31))
+
+
+def test_the_months_to_copy_are_the_ones_before_the_window_newest_first() -> None:
+    loaded = {date(2026, 8, 1)}
+
+    months = months_to_copy(date(2026, 6, 15), date(2026, 10, 13), loaded, 3)
+
+    # October starts before the window, so it is copied whole too; August already was.
+    assert months == [date(2026, 10, 1), date(2026, 9, 1), date(2026, 7, 1)]
+    assert months_to_copy(date(2026, 6, 15), date(2026, 10, 13), loaded, 10)[-1] == date(2026, 6, 1)
+    assert months_to_copy(date(2026, 11, 1), date(2026, 11, 1), set(), 5) == []
+
+
+def test_class_shares_always_list_the_four_classes() -> None:
+    shares = class_shares([("A", Decimal(60)), ("D", Decimal(30)), ("X", Decimal(10))])
+
+    assert [(s.klass, s.items, s.value) for s in shares] == [
+        ("A", 1, Decimal(60)),
+        ("B", 0, Decimal(0)),
+        ("C", 0, Decimal(0)),
+        ("D", 2, Decimal(40)),
+    ]
+    assert shares[0].share == Decimal("0.6")
+    assert class_shares([])[0].share is None
 
 
 def test_the_backfill_goes_a_month_at_a_time() -> None:

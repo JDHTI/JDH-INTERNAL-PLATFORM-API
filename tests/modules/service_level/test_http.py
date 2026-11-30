@@ -3,7 +3,10 @@
 from __future__ import annotations
 
 import asyncio
+from datetime import date
+from io import BytesIO
 
+import openpyxl
 import pytest
 from fastapi.testclient import TestClient
 
@@ -14,12 +17,15 @@ from app.modules.areas.application.service import AreaService
 from app.modules.identity.presentation.principal import get_current_principal
 from app.modules.service_level.application.access import ServiceLevelAccess
 from app.modules.service_level.application.service import ServiceLevelService
+from app.modules.service_level.application.uploads import ReasonUploadService
+from app.modules.service_level.infrastructure.reason_file import read_reason_workbook
 from tests.modules.fakes import FakeAreaRepository, FakeDirectory
 from tests.modules.service_level.fakes import NOW, TODAY, FakeRepository, FakeSource, line
 
 REAL_PERMISSION_GATES = True
 BASE = "/api/v1/service-level"
 PERIOD = {"since": "2026-11-01", "until": "2026-11-26"}
+XLSX = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
 
 
 class World:
@@ -33,8 +39,9 @@ class World:
         )
         self.source = FakeSource(
             line("short", order="1", ordered="10", dispatched="6", value="1000"),
-            line("full", order="1", value="3000"),
+            line("full", order="1", value="3000", sku="2002"),
         )
+        self.started: list = []
         self.run(
             self.areas.create_area(
                 CreateAreaCommand(slug="abastecimiento", name="Abastecimiento"), self.admin
@@ -73,13 +80,25 @@ def client(world):
             bands=real.bands,
             class_months=2,
             sync_days=45,
-            start_date=real.start_date,
+            start_date=date(2026, 9, 1),
             max_range_days=real.max_range_days,
             today=lambda: TODAY,
             clock=lambda: NOW,
         )
+        uploads = ReasonUploadService(
+            world.repository,
+            real.access,
+            read_reason_workbook,
+            max_upload_bytes=1024 * 1024,
+            start=lambda upload_id, work: world.started.append(work),
+            clock=lambda: NOW,
+        )
         world.run(service.sync())
-        with v1.service_level_service.override(service), TestClient(app) as test_client:
+        with (
+            v1.service_level_service.override(service),
+            v1.service_level_upload_service.override(uploads),
+            TestClient(app) as test_client,
+        ):
             yield test_client
     app.dependency_overrides.clear()
 
@@ -155,16 +174,62 @@ def test_the_options_pareto_and_classes_answer(client, world) -> None:
     world.caller = world.member("jefe@jdh.com.co", [("nivel-servicio", "read")])
 
     options = client.get(f"{BASE}/options", params=PERIOD).json()
-    pareto = client.get(f"{BASE}/pareto", params={"kind": "cliente"})
+    pareto = client.get(f"{BASE}/pareto", params={**PERIOD, "kind": "producto"})
+    one = client.get(f"{BASE}/pareto", params={**PERIOD, "kind": "producto", "sku": "2002"})
+    elsewhere = client.get(f"{BASE}/pareto", params={**PERIOD, "kind": "cliente", "co": "001"})
     classes = client.get(f"{BASE}/classes").json()
     recompute = client.post(f"{BASE}/classes/recompute")
 
     assert options["cos"] == [{"code": "003", "name": "CENTRO"}]
     assert options["responsibles"] == ["COMERCIAL", "PROVEEDOR"]
-    assert pareto.status_code == 200 and pareto.json()["kind"] == "cliente"
+    assert pareto.status_code == 200, pareto.text
+    body = pareto.json()
+    assert body["items"] == 2 and [item["klass"] for item in body["classes"]] == list("ABCD")
+    # Nothing was ranked (no closed months in the doubles): every product is D.
+    assert body["classes"][3]["items"] == 2 and float(body["classes"][3]["value"]) == 4000
+    assert one.json()["items"] == 1 and elsewhere.json()["items"] == 0
     assert (classes["window_from"], classes["window_to"]) == ("2026-09-01", "2026-10-31")
     assert classes["cuts"] == {"a": "0.80", "b": "0.95", "c": "0.99"}
     assert recompute.status_code == 403
+
+
+def test_a_manager_uploads_the_area_workbook(client, world) -> None:
+    world.caller = world.member("analista@jdh.com.co", [("pendientes-pedidos", "manage")])
+    book = openpyxl.Workbook()
+    book.active.title = "Nivel de servicio"
+    book.active.append(("C.O.", "Fecha", "Nro documento", "Referencia", "MOTIVO", "RESPONSABLE"))
+    book.active.append(("003", "20/11/2026", "PV-0001", "1001", "AGOTADO PROVEEDOR", "PROVEEDOR"))
+    buffer = BytesIO()
+    book.save(buffer)
+    files = {"file": ("PEDIDOS 10-2026.xlsx", buffer.getvalue(), XLSX)}
+
+    accepted = client.post(f"{BASE}/reasons/upload", params={"apply": "true"}, files=files)
+    world.run(world.started.pop())
+    done = client.get(f"{BASE}/reasons/uploads/{accepted.json()['id']}")
+    listed = client.get(f"{BASE}/reasons/uploads")
+    lines = client.get(f"{BASE}/lines", params={**PERIOD, "pending": "true"}).json()
+
+    assert accepted.status_code == 202, accepted.text
+    assert accepted.json()["status"] == "procesando" and accepted.json()["apply"] is True
+    assert done.json()["status"] == "terminada"
+    assert done.json()["report"]["assigned"] == 1 and done.json()["report"]["rows"] == 1
+    assert [item["id"] for item in listed.json()] == [accepted.json()["id"]]
+    assert lines["items"][0]["reason"]["name"] == "AGOTADO PROVEEDOR"
+
+
+def test_a_reader_cannot_upload_and_filters_by_reference_and_class(client, world) -> None:
+    world.caller = world.member("lector@jdh.com.co", [("pendientes-pedidos", "read")])
+    files = {"file": ("pedidos.xlsx", b"x", XLSX)}
+
+    refused = client.post(f"{BASE}/reasons/upload", files=files)
+    by_sku = client.get(f"{BASE}/lines", params={**PERIOD, "sku": "2002"}).json()
+    as_d = client.get(f"{BASE}/lines", params={**PERIOD, "product_class": "D"}).json()
+    none = client.get(f"{BASE}/lines", params={**PERIOD, "product_class": "none"})
+
+    assert refused.status_code == 403
+    assert [item["line_key"] for item in by_sku["items"]] == ["full"]
+    assert as_d["total"] == 2 and as_d["items"][0]["product_class"] == "D"
+    assert none.status_code == 422
 
 
 def test_a_period_too_long_is_a_422(client) -> None:
@@ -183,3 +248,6 @@ def test_the_daily_job_is_wired_and_the_service_builds() -> None:
     service = v1.service_level_service()
     assert isinstance(service.access, ServiceLevelAccess)
     assert service.source.view == "pedidos_venta_lineas"
+    assert service.source.document_types == ["PV", "PVR"]
+    assert (service.start_date, service.backfill_months) == (date(2024, 1, 1), 6)
+    assert v1.service_level_upload_service().max_upload_bytes == 60 * 1024 * 1024

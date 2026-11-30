@@ -244,7 +244,13 @@ class Settings(BaseSettings):
     SERVICE_LEVEL_DWH_VIEW: str = "pedidos_venta_lineas"
     SERVICE_LEVEL_DWH_TIMEOUT_SECONDS: float = 300.0
     SERVICE_LEVEL_SYNC_DAYS: int = 45
-    SERVICE_LEVEL_START_DATE: date = date(2026, 9, 1)
+    # The history goes back to the start (the warehouse view begins in 2024), a few whole months
+    # per run; only these order documents count («OR» stays out, 2026-11-30).
+    SERVICE_LEVEL_START_DATE: date = date(2024, 1, 1)
+    SERVICE_LEVEL_BACKFILL_MONTHS: int = 6
+    SERVICE_LEVEL_DOCUMENT_TYPES: str = "PV,PVR"
+    # The area's workbook of pending lines (a month is about 22 MB).
+    SERVICE_LEVEL_MAX_UPLOAD_MB: int = 60
     SERVICE_LEVEL_MAX_RANGE_DAYS: int = 370
     SERVICE_LEVEL_ABCD_CUTS: str = "0.80,0.95,0.99"
     SERVICE_LEVEL_ABCD_MONTHS: int = 2
@@ -784,6 +790,13 @@ class Settings(BaseSettings):
                 "dwh_timeout": self.SERVICE_LEVEL_DWH_TIMEOUT_SECONDS,
                 "sync_days": self.SERVICE_LEVEL_SYNC_DAYS,
                 "start_date": self.SERVICE_LEVEL_START_DATE,
+                "backfill_months": self.SERVICE_LEVEL_BACKFILL_MONTHS,
+                "document_types": tuple(
+                    kind.strip().upper()
+                    for kind in self.SERVICE_LEVEL_DOCUMENT_TYPES.split(",")
+                    if kind.strip()
+                ),
+                "max_upload_bytes": self.SERVICE_LEVEL_MAX_UPLOAD_MB * 1024 * 1024,
                 "max_range_days": self.SERVICE_LEVEL_MAX_RANGE_DAYS,
                 "abcd_cuts": self.SERVICE_LEVEL_ABCD_CUTS,
                 "abcd_months": self.SERVICE_LEVEL_ABCD_MONTHS,

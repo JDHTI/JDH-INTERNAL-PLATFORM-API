@@ -154,9 +154,50 @@ class ServiceLevelClassRunModel(Base):
     counts: Mapped[dict[str, Any]] = mapped_column(JSONB, nullable=False)
 
 
+class ServiceLevelMonthModel(Base):
+    """A whole month copied from the warehouse once the window of the last days left it."""
+
+    __tablename__ = "service_level_months"
+
+    period: Mapped[date] = mapped_column(Date, primary_key=True)
+    lines: Mapped[int] = mapped_column(Integer, nullable=False)
+    loaded_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+
+
+class ServiceLevelReasonUploadModel(Base):
+    """An upload of the area's workbook of pending lines, with what it did.
+
+    It runs in the background; the file itself is not kept.
+    """
+
+    __tablename__ = "service_level_reason_uploads"
+    __table_args__ = (
+        CheckConstraint(
+            "status IN ('procesando','terminada','fallida')",
+            name="ck_service_level_reason_uploads_status",
+        ),
+        Index("ix_service_level_reason_uploads_created_at", "created_at"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True)
+    filename: Mapped[str] = mapped_column(String(255), nullable=False)
+    size_bytes: Mapped[int] = mapped_column(Integer, nullable=False)
+    # ``False``: a simulation that writes nothing.
+    apply: Mapped[bool] = mapped_column(Boolean, nullable=False)
+    overwrite: Mapped[bool] = mapped_column(Boolean, nullable=False)
+    status: Mapped[str] = mapped_column(String(12), nullable=False)
+    report: Mapped[dict[str, Any] | None] = mapped_column(JSONB)
+    error: Mapped[str | None] = mapped_column(Text)
+    uploaded_by: Mapped[str] = mapped_column(String(320), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
 __all__ = [
     "ServiceLevelClassModel",
     "ServiceLevelClassRunModel",
+    "ServiceLevelMonthModel",
+    "ServiceLevelReasonUploadModel",
     "ServiceLevelLineModel",
     "ServiceLevelLineReasonModel",
     "ServiceLevelReasonModel",
