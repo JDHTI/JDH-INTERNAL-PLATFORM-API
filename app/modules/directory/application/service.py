@@ -237,6 +237,18 @@ class DirectoryService:
                 found.append(employee.id)
         return found
 
+    async def hire_dates_of_users(self, user_ids: list[UUID]) -> dict[UUID, date | None]:
+        """The hire date of these platform users (the training report narrows to new hires).
+
+        Args:
+            user_ids (list[UUID]): Platform users.
+
+        Returns:
+            dict[UUID, date | None]: Per user with an employee, their hire date.
+        """
+
+        return await self.repository.hire_dates_by_user(user_ids)
+
     async def audience(self, kind: str, values: list[str]) -> list[UUID]:
         """Active employees of an audience.
 
