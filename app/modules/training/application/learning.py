@@ -1,8 +1,10 @@
 """What a person follows: their routes, a step, attendance, quiz attempts and the document.
 
 Rules:
-- Everyone has the general route. An area route is listed when it is published, the person
-  belongs to an area of its audience, and they see at least one step of it.
+- Everyone has the general route. An area route is listed when it is published and the person
+  sees at least one step of it: as a member of an area of its audience (the sections for
+  everyone and those of their role), or because it was assigned to them directly (every
+  section).
 - Platform administrators and moderators preview: every published route and every section,
   nothing locked. Their attendance and attempts are recorded like anyone else's.
 - A step that is not assigned to the person, or whose route is unpublished, answers 404. A
@@ -89,14 +91,17 @@ class TrainingLearnerService:
             [] if preview else await self.areas.memberships(principal.user_id)
         )
         general = await self.repository.general_route()
+        direct = await self.repository.routes_assigned_to(principal.user_id)
         candidates = [
             route
             for route in await self.repository.published_area_routes()
-            if preview or is_assigned(route, memberships)
+            if preview or is_assigned(route, memberships, route.id in direct)
         ]
         routes = [general, *candidates] if general else candidates
         step_ids = [
-            step.id for route in routes for _, step in visible_steps(route, memberships, preview)
+            step.id
+            for route in routes
+            for _, step in visible_steps(route, memberships, preview, route.id in direct)
         ]
         attendance = await self.repository.attendance_of(principal.user_id, step_ids)
         attempts: dict[UUID, list[Attempt]] = defaultdict(list)
@@ -105,14 +110,22 @@ class TrainingLearnerService:
         names = {area.id: area for area in await self.areas.areas()}
 
         def follow(route: Route, locked: bool) -> RouteProgress:
+            assigned_directly = route.id in direct
             steps = progress(
-                route, memberships, attendance, attempts, preview=preview, route_locked=locked
+                route,
+                memberships,
+                attendance,
+                attempts,
+                preview=preview,
+                route_locked=locked,
+                direct=assigned_directly,
             )
             return RouteProgress(
                 route=route,
                 owner_area=names.get(route.owner_area_id) if route.owner_area_id else None,
                 locked=locked and not preview,
                 steps=steps,
+                assigned_directly=assigned_directly,
             )
 
         general_progress = follow(general, False) if general else None

@@ -8,12 +8,14 @@ from uuid import UUID
 
 from app.core.errors import NotFoundError
 from app.modules.areas.domain.ports import AreaRepository, UserDirectory
+from app.modules.documents.application.dto import SearchQuery
 from app.modules.documents.application.service import DocumentService
 from app.modules.identity.domain.principal import Principal
 from app.modules.training.domain.entities import Membership
 from app.modules.training.domain.ports import (
     AreaInfo,
     DocumentRef,
+    DocumentSearchPage,
     DownloadLink,
     Member,
     Person,
@@ -158,6 +160,33 @@ class DocumentManagerFiles:
         link = await self.documents.download_link(document_id, principal)
         return DownloadLink(url=link.url, filename=link.filename, expires_in=link.expires_in)
 
+    async def search(
+        self, area_slug: str, text: str | None, page: int, size: int, principal: Principal
+    ) -> DocumentSearchPage:
+        """The documents of one area, as ``/documents/search`` pages them.
+
+        Args:
+            area_slug (str): The area whose repository is searched.
+            text (str | None): Text in the name, file name or description.
+            page (int): 1-based page.
+            size (int): Page size, up to 100.
+            principal (Principal): The caller.
+
+        Returns:
+            DocumentSearchPage: The documents, newest first.
+        """
+
+        found = await self.documents.search(
+            SearchQuery(area_slug=area_slug, text=text, page=page, size=size), principal
+        )
+        return DocumentSearchPage(
+            items=list(found.items),
+            total=found.total,
+            page=found.page,
+            size=found.size,
+            pages=found.pages,
+        )
+
 
 class PlatformPeople:
     """Users from the identity module and their hire date from the employee directory."""
@@ -200,3 +229,19 @@ class PlatformPeople:
         """
 
         return await self.directory.hire_dates_of_users(user_ids)
+
+    async def search(self, query: str, limit: int) -> list[Person]:
+        """Active users whose name or email contains the text.
+
+        Args:
+            query (str): Text to look for.
+            limit (int): Most users to return.
+
+        Returns:
+            list[Person]: Matching active users by name.
+        """
+
+        return [
+            Person(u.id, u.email, u.display_name, u.is_active)
+            for u in await self.users.search_users(query, limit)
+        ]

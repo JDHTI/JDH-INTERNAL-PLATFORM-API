@@ -9,8 +9,12 @@ Rules:
 - A step is a document of the owner area or an http(s) link. Its quiz is replaced whole and
   earlier attempts are kept.
 - Something with attendance is not deleted (409): unpublish the route instead.
+- ``manage`` also assigns a route to particular people, whatever their area: they see every
+  section. Removing the assignment keeps their attendance and attempts.
+- The general manager (``gestion-formacion`` in any area where it is on, TI by default) does all
+  of this on every area's routes: every use case takes ``slug=None`` for that scope.
 - The report has one row per active member of the audience areas, including people with no
-  step assigned yet.
+  step assigned yet, and per person the route is assigned to directly.
 """
 
 from __future__ import annotations
@@ -20,10 +24,11 @@ from datetime import datetime
 from typing import Protocol
 from uuid import UUID
 
-from app.core.errors import ConflictError, InvalidInputError, NotFoundError
+from app.core.errors import ConflictError, ForbiddenError, InvalidInputError, NotFoundError
 from app.modules.identity.domain.principal import Principal
 from app.modules.training.application.dto import (
     AreaOption,
+    AssigneeView,
     QuizCommand,
     ReportCell,
     ReportPerson,
@@ -54,7 +59,9 @@ from app.modules.training.domain.ports import (
     AreaAccess,
     AreaDirectory,
     AreaInfo,
+    DocumentSearchPage,
     People,
+    Person,
     StepFields,
     TrainingDocuments,
     TrainingRepository,
@@ -64,6 +71,11 @@ from app.modules.training.domain.ports import (
 MODULE = "rutas-formacion"
 READ = "read"
 MANAGE = "manage"
+
+# The general manager (2026-11-30): every area's routes, on by default only in TI.
+ADMIN_MODULE = "gestion-formacion"
+
+PEOPLE_LIMIT = 20
 
 _NO_ROUTE = "Ruta de formación no encontrada en esta área"
 _NO_SECTION = "Tramo no encontrado en esta área"
@@ -105,27 +117,50 @@ class TrainingManagementService:
 
     # --- Helpers ---
 
-    async def _area(self, slug: str, principal: Principal, action: str) -> AreaInfo:
+    async def _area(self, slug: str | None, principal: Principal, action: str) -> AreaInfo | None:
+        """The scope of the call: the owner area, or ``None`` for the general manager.
+
+        A slug asks for ``action`` on ``rutas-formacion`` in that area. ``None`` asks for it on
+        ``gestion-formacion`` in any area where that module is on, and covers every area.
+        """
+
+        if slug is None:
+            if not await self.access.allows(principal, None, ADMIN_MODULE, action):
+                verb = "gestionar" if action == MANAGE else "consultar"
+                raise ForbiddenError(f"No tienes permiso para {verb} {ADMIN_MODULE}")
+            return None
         area: _AreaLike = await self.access.authorize(slug, principal, MODULE, action)
         return AreaInfo(area.id, area.slug, area.name)
 
     async def _route(
-        self, area: AreaInfo, route_id: UUID | None, missing: str = _NO_ROUTE
+        self, area: AreaInfo | None, route_id: UUID | None, missing: str = _NO_ROUTE
     ) -> Route:
         route = await self.repository.get_route(route_id) if route_id else None
-        if route is None or route.is_general or route.owner_area_id != area.id:
+        if route is None or route.is_general:
+            raise NotFoundError(missing)
+        if area is not None and route.owner_area_id != area.id:
             raise NotFoundError(missing)
         return route
 
-    async def _route_of_section(self, area: AreaInfo, section_id: UUID) -> Route:
+    async def _route_of_section(self, area: AreaInfo | None, section_id: UUID) -> Route:
         return await self._route(
             area, await self.repository.route_of_section(section_id), _NO_SECTION
         )
 
-    async def _route_of_step(self, area: AreaInfo, step_id: UUID) -> Route:
+    async def _route_of_step(self, area: AreaInfo | None, step_id: UUID) -> Route:
         return await self._route(area, await self.repository.route_of_step(step_id), _NO_STEP)
 
-    async def _view(self, route: Route, principal: Principal, *, detail: bool) -> RouteAdminView:
+    async def _view(
+        self,
+        route: Route,
+        principal: Principal,
+        *,
+        detail: bool,
+        assignee_count: int | None = None,
+    ) -> RouteAdminView:
+        if assignee_count is None:
+            counts = await self.repository.assignment_counts([route.id])
+            assignee_count = counts.get(route.id, 0)
         areas = {a.id: a for a in await self.areas.areas()}
         audience = sorted(
             (areas[i] for i in route.audience_area_ids if i in areas), key=lambda a: a.name
@@ -146,7 +181,15 @@ class TrainingManagementService:
                     if found:
                         documents[found.id] = found
             attendance = await self.repository.attendance_counts(s.id for _, s in route.steps())
-        return RouteAdminView(route, audience, roles, documents, attendance)
+        return RouteAdminView(
+            route,
+            audience,
+            roles,
+            documents,
+            attendance,
+            assignee_count,
+            areas.get(route.owner_area_id) if route.owner_area_id else None,
+        )
 
     async def _detail(self, route_id: UUID, principal: Principal) -> RouteAdminView:
         route = await self.repository.get_route(route_id)
@@ -154,12 +197,12 @@ class TrainingManagementService:
             raise NotFoundError(_NO_ROUTE)
         return await self._view(route, principal, detail=True)
 
-    async def _audience(self, owner: AreaInfo, slugs: list[str]) -> list[UUID]:
+    async def _audience(self, owner_id: UUID, slugs: list[str]) -> list[UUID]:
         by_slug = {a.slug: a for a in await self.areas.areas()}
         unknown = sorted({s for s in slugs if s not in by_slug})
         if unknown:
             raise InvalidInputError(f"Áreas desconocidas: {', '.join(unknown)}")
-        return list(dict.fromkeys([owner.id, *(by_slug[s].id for s in slugs)]))
+        return list(dict.fromkeys([owner_id, *(by_slug[s].id for s in slugs)]))
 
     async def _check_roles(self, role_ids: list[UUID], audience: list[UUID]) -> list[UUID]:
         if not role_ids:
@@ -176,7 +219,7 @@ class TrainingManagementService:
             raise ConflictError(message)
 
     async def _step_fields(
-        self, area: AreaInfo, command: StepCommand, principal: Principal, current=None
+        self, owner_area_id: UUID, command: StepCommand, principal: Principal, current=None
     ) -> StepFields:
         def pick(name: str):
             if name in command.fields or current is None:
@@ -193,7 +236,7 @@ class TrainingManagementService:
             if document_id is None:
                 raise InvalidInputError("Elige un documento del repositorio del área")
             document = await self.documents.get(document_id, principal)
-            if document is None or document.area_id != area.id:
+            if document is None or document.area_id != owner_area_id:
                 raise InvalidInputError("El documento debe ser del repositorio del área dueña")
             return StepFields(DOCUMENTO, title, description, document_id, None)
         return StepFields(ENLACE, title, description, None, clean_url(pick("url")))
@@ -208,11 +251,11 @@ class TrainingManagementService:
 
     # --- Permissions and options ---
 
-    async def permissions(self, slug: str, principal: Principal) -> tuple[bool, bool]:
-        """What the caller may do with the module in the area.
+    async def permissions(self, slug: str | None, principal: Principal) -> tuple[bool, bool]:
+        """What the caller may do with the module in the area, or as the general manager.
 
         Args:
-            slug (str): Area slug.
+            slug (str | None): Area slug; ``None`` asks for ``gestion-formacion``.
             principal (Principal): The caller.
 
         Returns:
@@ -220,16 +263,17 @@ class TrainingManagementService:
                 permission.
         """
 
+        module = MODULE if slug is not None else ADMIN_MODULE
         return (
-            await self.access.allows(principal, slug, MODULE, READ),
-            await self.access.allows(principal, slug, MODULE, MANAGE),
+            await self.access.allows(principal, slug, module, READ),
+            await self.access.allows(principal, slug, module, MANAGE),
         )
 
-    async def options(self, slug: str, principal: Principal) -> list[AreaOption]:
+    async def options(self, slug: str | None, principal: Principal) -> list[AreaOption]:
         """Every area with its roles, for the audience and section pickers.
 
         Args:
-            slug (str): Area slug.
+            slug (str | None): Area slug; ``None`` for the general manager.
             principal (Principal): The caller.
 
         Returns:
@@ -247,11 +291,11 @@ class TrainingManagementService:
 
     # --- Routes ---
 
-    async def list_routes(self, slug: str, principal: Principal) -> list[RouteAdminView]:
+    async def list_routes(self, slug: str | None, principal: Principal) -> list[RouteAdminView]:
         """The routes the area owns.
 
         Args:
-            slug (str): Area slug.
+            slug (str | None): Area slug; ``None`` for the general manager.
             principal (Principal): The caller.
 
         Returns:
@@ -259,17 +303,159 @@ class TrainingManagementService:
         """
 
         area = await self._area(slug, principal, READ)
+        found = (
+            await self.repository.area_routes()
+            if area is None
+            else await self.repository.routes_of_area(area.id)
+        )
+        routes = [r for r in found if not r.is_general]
+        counts = await self.repository.assignment_counts(r.id for r in routes)
         return [
-            await self._view(route, principal, detail=False)
-            for route in await self.repository.routes_of_area(area.id)
-            if not route.is_general
+            await self._view(route, principal, detail=False, assignee_count=counts.get(route.id, 0))
+            for route in routes
         ]
 
-    async def get_route(self, slug: str, route_id: UUID, principal: Principal) -> RouteAdminView:
+    # --- Direct assignments ---
+
+    async def _assignees(self, route_id: UUID) -> list[AssigneeView]:
+        assignments = await self.repository.assignments(route_id)
+        users = await self.people.get_users(a.user_id for a in assignments)
+        views = [
+            AssigneeView(
+                user_id=a.user_id,
+                name=(users[a.user_id].display_name or users[a.user_id].email or str(a.user_id))
+                if a.user_id in users
+                else str(a.user_id),
+                email=users[a.user_id].email if a.user_id in users else None,
+                assigned_by=a.assigned_by,
+                assigned_at=a.assigned_at,
+            )
+            for a in assignments
+        ]
+        return sorted(views, key=lambda v: v.name.casefold())
+
+    async def assignees(
+        self, slug: str | None, route_id: UUID, principal: Principal
+    ) -> list[AssigneeView]:
+        """The people a route is assigned to directly.
+
+        Args:
+            slug (str | None): Area slug; ``None`` for the general manager.
+            route_id (UUID): The route.
+            principal (Principal): The caller; needs ``manage``.
+
+        Returns:
+            list[AssigneeView]: By name.
+        """
+
+        area = await self._area(slug, principal, MANAGE)
+        route = await self._route(area, route_id)
+        return await self._assignees(route.id)
+
+    async def assign(
+        self, slug: str | None, route_id: UUID, user_ids: list[UUID], principal: Principal
+    ) -> list[AssigneeView]:
+        """Assign a route to particular people, whatever their area: they see every section.
+
+        Args:
+            slug (str | None): Area slug; ``None`` for the general manager.
+            route_id (UUID): The route.
+            user_ids (list[UUID]): Active platform users; someone already assigned is fine.
+            principal (Principal): The caller; needs ``manage``.
+
+        Returns:
+            list[AssigneeView]: Every person the route is assigned to, by name.
+        """
+
+        area = await self._area(slug, principal, MANAGE)
+        route = await self._route(area, route_id)
+        wanted = list(dict.fromkeys(user_ids))
+        users = await self.people.get_users(wanted)
+        unknown = [u for u in wanted if u not in users or not users[u].is_active]
+        if unknown:
+            raise InvalidInputError("Cada persona debe ser un usuario activo de la plataforma")
+        await self.repository.assign(route.id, wanted, principal.email)
+        return await self._assignees(route.id)
+
+    async def unassign(
+        self, slug: str | None, route_id: UUID, user_id: UUID, principal: Principal
+    ) -> None:
+        """Remove a direct assignment; the person's attendance and attempts stay.
+
+        Args:
+            slug (str | None): Area slug; ``None`` for the general manager.
+            route_id (UUID): The route.
+            user_id (UUID): The person; succeeds when the route was not assigned to them.
+            principal (Principal): The caller; needs ``manage``.
+
+        Returns:
+            None
+        """
+
+        area = await self._area(slug, principal, MANAGE)
+        route = await self._route(area, route_id)
+        await self.repository.unassign(route.id, user_id)
+
+    async def search_people(
+        self, slug: str | None, query: str | None, principal: Principal
+    ) -> list[Person]:
+        """Active platform users by name or email, for the assignment picker.
+
+        Args:
+            slug (str | None): Area slug; ``None`` for the general manager.
+            query (str | None): Text to look for; blank finds nobody.
+            principal (Principal): The caller; needs ``manage``.
+
+        Returns:
+            list[Person]: At most 20 users, by name.
+        """
+
+        await self._area(slug, principal, MANAGE)
+        text = (query or "").strip()
+        if not text:
+            return []
+        return await self.people.search(text, PEOPLE_LIMIT)
+
+    async def route_documents(
+        self,
+        slug: str | None,
+        route_id: UUID,
+        query: str | None,
+        page: int,
+        size: int,
+        principal: Principal,
+    ) -> DocumentSearchPage:
+        """Documents of the route's owner area, for a step's document picker.
+
+        The caller does not need ``documentos`` in that area: TI's general manager picks a
+        document of Comercial without access to Comercial's document manager.
+
+        Args:
+            slug (str | None): Area slug; ``None`` for the general manager.
+            route_id (UUID): The route.
+            query (str | None): Text in the name, file name or description.
+            page (int): 1-based page.
+            size (int): Page size, up to 100.
+            principal (Principal): The caller; needs ``manage``.
+
+        Returns:
+            DocumentSearchPage: The same page as ``/documents/search``, newest first.
+        """
+
+        area = await self._area(slug, principal, MANAGE)
+        route = await self._route(area, route_id)
+        owner = next((a for a in await self.areas.areas() if a.id == route.owner_area_id), None)
+        if owner is None:
+            raise NotFoundError(_NO_ROUTE)
+        return await self.documents.search(owner.slug, query, page, size, principal)
+
+    async def get_route(
+        self, slug: str | None, route_id: UUID, principal: Principal
+    ) -> RouteAdminView:
         """One route of the area with its sections, steps and quizzes.
 
         Args:
-            slug (str): Area slug.
+            slug (str | None): Area slug; ``None`` for the general manager.
             route_id (UUID): The route.
             principal (Principal): The caller.
 
@@ -281,12 +467,13 @@ class TrainingManagementService:
         return await self._view(await self._route(area, route_id), principal, detail=True)
 
     async def create_route(
-        self, slug: str, command: RouteCommand, principal: Principal
+        self, slug: str | None, command: RouteCommand, principal: Principal
     ) -> RouteAdminView:
         """Create an unpublished route; the owner area joins the audience.
 
         Args:
-            slug (str): Area slug (the owner).
+            slug (str | None): Area slug (the owner); ``None`` for the general manager, who
+                names the owner in ``command.owner_area_slug``.
             command (RouteCommand): Title, description and audience.
             principal (Principal): The caller.
 
@@ -295,8 +482,13 @@ class TrainingManagementService:
         """
 
         area = await self._area(slug, principal, MANAGE)
+        if area is None:
+            owner_slug = (command.owner_area_slug or "").strip()
+            area = await self.areas.area_by_slug(owner_slug) if owner_slug else None
+            if area is None:
+                raise InvalidInputError("Elige un área dueña que exista")
         title = clean_title(command.title or "")
-        audience = await self._audience(area, command.audience_area_slugs or [])
+        audience = await self._audience(area.id, command.audience_area_slugs or [])
         route_id = await self.repository.create_route(
             await self._unique_slug(title),
             title,
@@ -308,12 +500,12 @@ class TrainingManagementService:
         return await self._detail(route_id, principal)
 
     async def update_route(
-        self, slug: str, route_id: UUID, command: RouteCommand, principal: Principal
+        self, slug: str | None, route_id: UUID, command: RouteCommand, principal: Principal
     ) -> RouteAdminView:
         """Change the title, description, audience or publication of a route.
 
         Args:
-            slug (str): Area slug.
+            slug (str | None): Area slug; ``None`` for the general manager.
             route_id (UUID): The route.
             command (RouteCommand): The fields to change.
             principal (Principal): The caller.
@@ -336,7 +528,7 @@ class TrainingManagementService:
         audience = route.audience_area_ids
         section_roles: dict[UUID, list[UUID]] = {}
         if "audience_area_slugs" in command.fields and command.audience_area_slugs is not None:
-            audience = await self._audience(area, command.audience_area_slugs)
+            audience = await self._audience(route.owner_area_id, command.audience_area_slugs)
             kept = set(audience)
             roles = {r.id: r.area_id for r in await self.areas.roles()}
             for section in route.sections:
@@ -348,11 +540,11 @@ class TrainingManagementService:
         )
         return await self._detail(route.id, principal)
 
-    async def delete_route(self, slug: str, route_id: UUID, principal: Principal) -> None:
+    async def delete_route(self, slug: str | None, route_id: UUID, principal: Principal) -> None:
         """Delete a route nobody has attended.
 
         Args:
-            slug (str): Area slug.
+            slug (str | None): Area slug; ``None`` for the general manager.
             route_id (UUID): The route.
             principal (Principal): The caller.
 
@@ -371,12 +563,12 @@ class TrainingManagementService:
     # --- Sections ---
 
     async def add_section(
-        self, slug: str, route_id: UUID, command: SectionCommand, principal: Principal
+        self, slug: str | None, route_id: UUID, command: SectionCommand, principal: Principal
     ) -> RouteAdminView:
         """Append a section to a route.
 
         Args:
-            slug (str): Area slug.
+            slug (str | None): Area slug; ``None`` for the general manager.
             route_id (UUID): The route.
             command (SectionCommand): Title, ``for_everyone`` and roles.
             principal (Principal): The caller.
@@ -394,12 +586,12 @@ class TrainingManagementService:
         return await self._detail(route.id, principal)
 
     async def update_section(
-        self, slug: str, section_id: UUID, command: SectionCommand, principal: Principal
+        self, slug: str | None, section_id: UUID, command: SectionCommand, principal: Principal
     ) -> RouteAdminView:
         """Change a section's title, ``for_everyone`` or roles.
 
         Args:
-            slug (str): Area slug.
+            slug (str | None): Area slug; ``None`` for the general manager.
             section_id (UUID): The section.
             command (SectionCommand): The fields to change.
             principal (Principal): The caller.
@@ -424,12 +616,12 @@ class TrainingManagementService:
         return await self._detail(route.id, principal)
 
     async def delete_section(
-        self, slug: str, section_id: UUID, principal: Principal
+        self, slug: str | None, section_id: UUID, principal: Principal
     ) -> RouteAdminView:
         """Delete a section whose steps nobody has attended.
 
         Args:
-            slug (str): Area slug.
+            slug (str | None): Area slug; ``None`` for the general manager.
             section_id (UUID): The section.
             principal (Principal): The caller.
 
@@ -447,12 +639,12 @@ class TrainingManagementService:
         return await self._detail(route.id, principal)
 
     async def order_sections(
-        self, slug: str, route_id: UUID, ids: list[UUID], principal: Principal
+        self, slug: str | None, route_id: UUID, ids: list[UUID], principal: Principal
     ) -> RouteAdminView:
         """Reorder the sections of a route.
 
         Args:
-            slug (str): Area slug.
+            slug (str | None): Area slug; ``None`` for the general manager.
             route_id (UUID): The route.
             ids (list[UUID]): Every section of the route, in the new order.
             principal (Principal): The caller.
@@ -470,12 +662,12 @@ class TrainingManagementService:
     # --- Steps ---
 
     async def add_step(
-        self, slug: str, section_id: UUID, command: StepCommand, principal: Principal
+        self, slug: str | None, section_id: UUID, command: StepCommand, principal: Principal
     ) -> RouteAdminView:
         """Append a step (a document of the area or a link) to a section.
 
         Args:
-            slug (str): Area slug.
+            slug (str | None): Area slug; ``None`` for the general manager.
             section_id (UUID): The section.
             command (StepCommand): Kind, title, description, document or link.
             principal (Principal): The caller.
@@ -486,17 +678,17 @@ class TrainingManagementService:
 
         area = await self._area(slug, principal, MANAGE)
         route = await self._route_of_section(area, section_id)
-        fields = await self._step_fields(area, command, principal)
+        fields = await self._step_fields(route.owner_area_id, command, principal)
         await self.repository.add_step(section_id, fields)
         return await self._detail(route.id, principal)
 
     async def update_step(
-        self, slug: str, step_id: UUID, command: StepCommand, principal: Principal
+        self, slug: str | None, step_id: UUID, command: StepCommand, principal: Principal
     ) -> RouteAdminView:
         """Change a step's fields; the result must still be a valid document or link.
 
         Args:
-            slug (str): Area slug.
+            slug (str | None): Area slug; ``None`` for the general manager.
             step_id (UUID): The step.
             command (StepCommand): The fields to change.
             principal (Principal): The caller.
@@ -508,15 +700,17 @@ class TrainingManagementService:
         area = await self._area(slug, principal, MANAGE)
         route = await self._route_of_step(area, step_id)
         _, step = route.step(step_id)
-        fields = await self._step_fields(area, command, principal, current=step)
+        fields = await self._step_fields(route.owner_area_id, command, principal, current=step)
         await self.repository.update_step(step.id, fields)
         return await self._detail(route.id, principal)
 
-    async def delete_step(self, slug: str, step_id: UUID, principal: Principal) -> RouteAdminView:
+    async def delete_step(
+        self, slug: str | None, step_id: UUID, principal: Principal
+    ) -> RouteAdminView:
         """Delete a step nobody has attended.
 
         Args:
-            slug (str): Area slug.
+            slug (str | None): Area slug; ``None`` for the general manager.
             step_id (UUID): The step.
             principal (Principal): The caller.
 
@@ -531,12 +725,12 @@ class TrainingManagementService:
         return await self._detail(route.id, principal)
 
     async def order_steps(
-        self, slug: str, section_id: UUID, ids: list[UUID], principal: Principal
+        self, slug: str | None, section_id: UUID, ids: list[UUID], principal: Principal
     ) -> RouteAdminView:
         """Reorder the steps of a section.
 
         Args:
-            slug (str): Area slug.
+            slug (str | None): Area slug; ``None`` for the general manager.
             section_id (UUID): The section.
             ids (list[UUID]): Every step of the section, in the new order.
             principal (Principal): The caller.
@@ -553,12 +747,12 @@ class TrainingManagementService:
         return await self._detail(route.id, principal)
 
     async def replace_quiz(
-        self, slug: str, step_id: UUID, command: QuizCommand, principal: Principal
+        self, slug: str | None, step_id: UUID, command: QuizCommand, principal: Principal
     ) -> RouteAdminView:
         """Replace the whole quiz of a step; ``None`` with no questions removes it.
 
         Args:
-            slug (str): Area slug.
+            slug (str | None): Area slug; ``None`` for the general manager.
             step_id (UUID): The step.
             command (QuizCommand): Passing score and questions.
             principal (Principal): The caller.
@@ -575,17 +769,18 @@ class TrainingManagementService:
 
     # --- Report ---
 
-    async def report(self, slug: str, route_id: UUID, principal: Principal) -> RouteReport:
+    async def report(self, slug: str | None, route_id: UUID, principal: Principal) -> RouteReport:
         """Attendance and evaluation of each member of the audience on each step.
 
         Args:
-            slug (str): Area slug.
+            slug (str | None): Area slug; ``None`` for the general manager.
             route_id (UUID): The route.
             principal (Principal): The caller; needs ``manage``.
 
         Returns:
             RouteReport: The steps of the route in order and one row per active member of the
-                audience areas, by name. A person in two audience areas has one row.
+                audience areas or person it is assigned to directly, by name. A person in two
+                audience areas has one row; a direct assignment has every step assigned.
         """
 
         area = await self._area(slug, principal, MANAGE)
@@ -598,9 +793,12 @@ class TrainingManagementService:
         memberships: dict[UUID, list[Membership]] = defaultdict(list)
         for member in await self.areas.members(route.audience_area_ids):
             memberships[member.user_id].append(Membership(member.area_id, member.role_id))
+        direct = {a.user_id for a in await self.repository.assignments(route.id)}
         users = {
             user_id: user
-            for user_id, user in (await self.people.get_users(memberships)).items()
+            for user_id, user in (
+                await self.people.get_users(dict.fromkeys([*memberships, *direct]))
+            ).items()
             if user.is_active
         }
         hire_dates = await self.people.hire_dates(list(users))
@@ -615,10 +813,11 @@ class TrainingManagementService:
         people: list[ReportPerson] = []
         for user_id, user in users.items():
             mine = sorted(
-                memberships[user_id],
+                memberships.get(user_id, []),
                 key=lambda m: areas[m.area_id].name if m.area_id in areas else "",
             )
-            assigned = {s.id for _, s in visible_steps(route, mine)}
+            assigned_directly = user_id in direct
+            assigned = {s.id for _, s in visible_steps(route, mine, direct=assigned_directly)}
             cells: list[ReportCell] = []
             completed = 0
             for _, step in steps:
@@ -643,11 +842,17 @@ class TrainingManagementService:
                     name=user.display_name or user.email or str(user_id),
                     email=user.email,
                     area_name=", ".join(areas[m.area_id].name for m in mine if m.area_id in areas),
-                    role_name=", ".join(roles[m.role_id].name for m in mine if m.role_id in roles),
+                    role_name=(
+                        ", ".join(roles[m.role_id].name for m in mine if m.role_id in roles)
+                        if mine
+                        else None
+                    ),
                     hire_date=hire_dates.get(user_id),
                     completed_steps=completed,
                     total_steps=len(assigned),
                     cells=cells,
+                    assigned_directly=assigned_directly,
+                    in_audience=bool(mine),
                 )
             )
         people.sort(key=lambda p: p.name.casefold())

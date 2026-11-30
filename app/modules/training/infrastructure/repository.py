@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import uuid
 from collections import defaultdict
 from collections.abc import Iterable, Sequence
 from datetime import datetime
@@ -22,13 +23,14 @@ from app.modules.training.domain.entities import (
     Section,
     Step,
 )
-from app.modules.training.domain.ports import StepFields
+from app.modules.training.domain.ports import Assignment, StepFields
 from app.modules.training.infrastructure.models import (
     TrainingAttemptModel,
     TrainingAttendanceModel,
     TrainingQuestionModel,
     TrainingRouteAreaModel,
     TrainingRouteModel,
+    TrainingRouteUserModel,
     TrainingSectionModel,
     TrainingSectionRoleModel,
     TrainingStepModel,
@@ -221,6 +223,16 @@ class SqlAlchemyTrainingRepository:
 
         async with self.database.session_factory() as session:
             return await self._routes(session, TrainingRouteModel.owner_area_id == owner_area_id)
+
+    async def area_routes(self) -> list[Route]:
+        """Every route that is not the general one, published or not.
+
+        Returns:
+            list[Route]: Routes ordered by title.
+        """
+
+        async with self.database.session_factory() as session:
+            return await self._routes(session, TrainingRouteModel.is_general.is_(False))
 
     async def get_route(self, route_id: UUID) -> Route | None:
         """One route with its audience, sections, steps and questions.
@@ -884,3 +896,117 @@ class SqlAlchemyTrainingRepository:
                 .order_by(TrainingAttemptModel.created_at, TrainingAttemptModel.id)
             )
             return [_attempt(m) for m in models]
+
+    # --- Direct assignments ---
+
+    async def routes_assigned_to(self, user_id: UUID) -> set[UUID]:
+        """The routes assigned to the user directly.
+
+        Args:
+            user_id (UUID): The person.
+
+        Returns:
+            set[UUID]: Route identifiers.
+        """
+
+        async with self.database.session_factory() as session:
+            ids = await session.scalars(
+                select(TrainingRouteUserModel.route_id).where(
+                    TrainingRouteUserModel.user_id == user_id
+                )
+            )
+            return set(ids)
+
+    async def assignments(self, route_id: UUID) -> list[Assignment]:
+        """The people a route is assigned to directly.
+
+        Args:
+            route_id (UUID): The route.
+
+        Returns:
+            list[Assignment]: Oldest first.
+        """
+
+        async with self.database.session_factory() as session:
+            models = await session.scalars(
+                select(TrainingRouteUserModel)
+                .where(TrainingRouteUserModel.route_id == route_id)
+                .order_by(TrainingRouteUserModel.assigned_at, TrainingRouteUserModel.id)
+            )
+            return [Assignment(m.route_id, m.user_id, m.assigned_by, m.assigned_at) for m in models]
+
+    async def assignment_counts(self, route_ids: Iterable[UUID]) -> dict[UUID, int]:
+        """How many people each route is assigned to directly.
+
+        Args:
+            route_ids (Iterable[UUID]): The routes.
+
+        Returns:
+            dict[UUID, int]: Route -> count; routes without assignments are left out.
+        """
+
+        ids = list(route_ids)
+        if not ids:
+            return {}
+        async with self.database.session_factory() as session:
+            rows = await session.execute(
+                select(TrainingRouteUserModel.route_id, func.count())
+                .where(TrainingRouteUserModel.route_id.in_(ids))
+                .group_by(TrainingRouteUserModel.route_id)
+            )
+            return {route_id: int(n) for route_id, n in rows.all()}
+
+    async def assign(self, route_id: UUID, user_ids: Sequence[UUID], assigned_by: str) -> None:
+        """Assign the route to these people; someone already assigned keeps their assignment.
+
+        Args:
+            route_id (UUID): The route.
+            user_ids (Sequence[UUID]): The people.
+            assigned_by (str): Email of whoever assigns.
+
+        Returns:
+            None
+        """
+
+        ids = list(dict.fromkeys(user_ids))
+        if not ids:
+            return
+        async with self.database.session_factory() as session:
+            await session.execute(
+                insert(TrainingRouteUserModel)
+                .values(
+                    [
+                        {
+                            "id": uuid.uuid4(),
+                            "route_id": route_id,
+                            "user_id": user_id,
+                            "assigned_by": assigned_by,
+                        }
+                        for user_id in ids
+                    ]
+                )
+                .on_conflict_do_nothing(constraint="uq_training_route_users_route_user")
+            )
+            await self._touch(session, route_id)
+            await session.commit()
+
+    async def unassign(self, route_id: UUID, user_id: UUID) -> None:
+        """Remove a direct assignment; attendance and attempts stay.
+
+        Args:
+            route_id (UUID): The route.
+            user_id (UUID): The person.
+
+        Returns:
+            None
+        """
+
+        async with self.database.session_factory() as session:
+            await session.execute(
+                delete(TrainingRouteUserModel).where(
+                    TrainingRouteUserModel.route_id == route_id,
+                    TrainingRouteUserModel.user_id == user_id,
+                )
+            )
+            await self._touch(session, route_id)
+            await session.commit()

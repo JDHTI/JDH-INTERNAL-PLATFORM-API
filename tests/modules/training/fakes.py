@@ -7,6 +7,7 @@ from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 
 from app.core.errors import ConflictError, NotFoundError
+from app.modules.documents.domain.entities import Document
 from app.modules.training.domain.entities import (
     SIG,
     Attempt,
@@ -15,7 +16,13 @@ from app.modules.training.domain.entities import (
     Section,
     Step,
 )
-from app.modules.training.domain.ports import DocumentRef, DownloadLink, Person
+from app.modules.training.domain.ports import (
+    Assignment,
+    DocumentRef,
+    DocumentSearchPage,
+    DownloadLink,
+    Person,
+)
 
 START = datetime(2026, 11, 30, 8, tzinfo=UTC)
 
@@ -68,8 +75,35 @@ class FakeTrainingRepository:
         self.routes: dict[uuid.UUID, Route] = {}
         self.attendance: dict[tuple[uuid.UUID, uuid.UUID], datetime] = {}
         self.attempts: list[Attempt] = []
+        # (route, user) -> assignment, in insertion order.
+        self.assigned: dict[tuple[uuid.UUID, uuid.UUID], Assignment] = {}
         general = general_route()
         self.routes[general.id] = general
+
+    # --- Direct assignments ---
+
+    async def routes_assigned_to(self, user_id):
+        return {r for r, u in self.assigned if u == user_id}
+
+    async def assignments(self, route_id):
+        return [a for (r, _), a in self.assigned.items() if r == route_id]
+
+    async def assignment_counts(self, route_ids):
+        wanted = set(route_ids)
+        counts: dict[uuid.UUID, int] = {}
+        for r, _ in self.assigned:
+            if r in wanted:
+                counts[r] = counts.get(r, 0) + 1
+        return counts
+
+    async def assign(self, route_id, user_ids, assigned_by):
+        for user_id in user_ids:
+            self.assigned.setdefault(
+                (route_id, user_id), Assignment(route_id, user_id, assigned_by, self.clock())
+            )
+
+    async def unassign(self, route_id, user_id):
+        self.assigned.pop((route_id, user_id), None)
 
     # --- Helpers ---
 
@@ -121,6 +155,10 @@ class FakeTrainingRepository:
 
     async def routes_of_area(self, owner_area_id):
         routes = [r for r in self.routes.values() if r.owner_area_id == owner_area_id]
+        return [self._copy(r) for r in sorted(routes, key=lambda r: r.title.lower())]
+
+    async def area_routes(self):
+        routes = [r for r in self.routes.values() if not r.is_general]
         return [self._copy(r) for r in sorted(routes, key=lambda r: r.title.lower())]
 
     async def get_route(self, route_id):
@@ -306,10 +344,36 @@ class FakeTrainingRepository:
 
 
 class FakeDocuments:
-    """Documents of the Documentos module, keyed by id."""
+    """Documents of the Documentos module, keyed by id; ``slugs`` maps area slug -> id."""
 
     def __init__(self) -> None:
         self.documents: dict[uuid.UUID, DocumentRef] = {}
+        self.slugs: dict[str, uuid.UUID] = {}
+
+    async def search(self, area_slug, text, page, size, principal):
+        area_id = self.slugs[area_slug]
+        items = [
+            Document(
+                id=d.id,
+                area_id=d.area_id,
+                folder_id=uuid.uuid4(),
+                name=d.name,
+                original_filename=d.name,
+                extension=d.extension,
+                content_type="application/pdf",
+                size_bytes=d.size_bytes,
+                checksum_sha256="0" * 64,
+                storage_key=f"k/{d.id}",
+                description=None,
+                tags=[],
+                uploaded_by="t",
+                created_at=START,
+                updated_at=START,
+            )
+            for d in self.documents.values()
+            if d.area_id == area_id and (not text or text.lower() in d.name.lower())
+        ]
+        return DocumentSearchPage(items, len(items), page, size, 1 if items else 0)
 
     def add(self, area_id, name="Política.pdf") -> DocumentRef:
         stem, _, extension = name.rpartition(".")
@@ -339,3 +403,9 @@ class FakePeople:
 
     async def hire_dates(self, user_ids):
         return {i: self.hired[i] for i in user_ids if i in self.hired}
+
+    async def search(self, query, limit):
+        return [
+            Person(u.id, u.email, u.display_name, u.is_active)
+            for u in await self.directory.search_users(query, limit)
+        ]

@@ -203,3 +203,26 @@ async def test_hire_dates_leave_out_users_without_an_employee(world) -> None:
 
     assert await directory.hire_dates_by_user([world["user"]]) == {}
     assert await directory.hire_dates_by_user([]) == {}
+
+
+async def test_direct_assignments_are_idempotent_and_counted(world) -> None:
+    repository, tag, user = world["repository"], world["tag"], world["user"]
+    route_id = await repository.create_route(
+        f"prueba-{tag}-directa", "Prueba directa", None, world["comercial"], [], "t"
+    )
+
+    await repository.assign(route_id, [user, user], "jefe@jdh.com.co")
+    await repository.assign(route_id, [user], "otro@jdh.com.co")
+
+    assignments = await repository.assignments(route_id)
+    assert [(a.user_id, a.assigned_by) for a in assignments] == [(user, "jefe@jdh.com.co")]
+    assert await repository.routes_assigned_to(user) == {route_id}
+    assert await repository.assignment_counts([route_id]) == {route_id: 1}
+    await repository.unassign(route_id, user)
+    await repository.unassign(route_id, user)
+    assert await repository.assignments(route_id) == []
+    assert await repository.assignment_counts([route_id]) == {}
+    await repository.assign(route_id, [user], "jefe@jdh.com.co")
+    # Deleting the route takes its assignments with it.
+    await repository.delete_route(route_id)
+    assert await repository.routes_assigned_to(user) == set()

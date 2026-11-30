@@ -4,6 +4,8 @@
   route (the SIG) has no owner, everyone has it, and nobody edits it.
 - A section is seen by everyone in the audience when it is ``for_everyone``; otherwise only by
   the members whose area role is listed for it.
+- A route can also be assigned to a person directly, whatever their area: they see the whole
+  route, every section (2026-11-30).
 - Inside a route the steps unlock in order. A step is complete when the person confirmed
   attendance and, if it has a quiz, passed one attempt. The area routes stay locked until the
   general route is complete.
@@ -173,17 +175,26 @@ class StepProgress:
 # --- Who sees what ---
 
 
-def is_assigned(route: Route, memberships: Iterable[Membership]) -> bool:
-    """Whether the person belongs to the route's audience (everyone has the general route)."""
+def in_audience(route: Route, memberships: Iterable[Membership]) -> bool:
+    """Whether the person is a member of an area of the route's audience."""
 
-    if route.is_general:
-        return True
     audience = set(route.audience_area_ids)
     return any(m.area_id in audience for m in memberships)
 
 
+def is_assigned(route: Route, memberships: Iterable[Membership], direct: bool = False) -> bool:
+    """Whether the person has the route: everyone has the general route; otherwise a member
+    of an audience area, or someone it was assigned to directly."""
+
+    return route.is_general or direct or in_audience(route, memberships)
+
+
 def sees_section(
-    route: Route, section: Section, memberships: Iterable[Membership], preview: bool = False
+    route: Route,
+    section: Section,
+    memberships: Iterable[Membership],
+    preview: bool = False,
+    direct: bool = False,
 ) -> bool:
     """Whether the person sees a section of the route.
 
@@ -192,13 +203,15 @@ def sees_section(
         section (Section): One of its sections.
         memberships (Iterable[Membership]): The person's areas and roles.
         preview (bool): Platform administrator or moderator: every section.
+        direct (bool): The route was assigned to the person directly: every section, whatever
+            their areas and roles (it wins over the assignment by area).
 
     Returns:
         bool: Everyone sees the general route; otherwise a member of an audience area sees a
             ``for_everyone`` section, or one that lists their role in that area.
     """
 
-    if preview or route.is_general:
+    if preview or direct or route.is_general:
         return True
     audience = set(route.audience_area_ids)
     mine = [m for m in memberships if m.area_id in audience]
@@ -208,7 +221,7 @@ def sees_section(
 
 
 def visible_steps(
-    route: Route, memberships: Iterable[Membership], preview: bool = False
+    route: Route, memberships: Iterable[Membership], preview: bool = False, direct: bool = False
 ) -> list[tuple[Section, Step]]:
     """The steps the person sees in the route, in order."""
 
@@ -216,7 +229,7 @@ def visible_steps(
     return [
         (section, step)
         for section in route.sections
-        if sees_section(route, section, memberships, preview)
+        if sees_section(route, section, memberships, preview, direct)
         for step in section.steps
     ]
 
@@ -245,6 +258,7 @@ def progress(
     *,
     preview: bool = False,
     route_locked: bool = False,
+    direct: bool = False,
 ) -> list[StepProgress]:
     """Where the person is on each step they see, in order.
 
@@ -255,6 +269,7 @@ def progress(
         attempts (Mapping[UUID, Sequence[Attempt]]): Step -> the person's attempts.
         preview (bool): Administrator or moderator: nothing is locked.
         route_locked (bool): The whole route waits for another (the general one).
+        direct (bool): Assigned to the person directly: they see every section.
 
     Returns:
         list[StepProgress]: A complete step is ``completed``. Any other step is ``locked`` while
@@ -264,7 +279,7 @@ def progress(
 
     blocked = route_locked and not preview
     result: list[StepProgress] = []
-    for section, step in visible_steps(route, memberships, preview):
+    for section, step in visible_steps(route, memberships, preview, direct):
         attended = attendance.get(step.id)
         tries = attempts.get(step.id, ())
         done = completed_at(step, attended, tries)

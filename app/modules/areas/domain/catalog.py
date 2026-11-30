@@ -114,6 +114,15 @@ MODULES: tuple[Module, ...] = (
         (EVERY_AREA,),
         "Rutas de formación del área por rol, con asistencia y evaluación",
     ),
+    # The general manager of the training routes (2026-11-30): every area's routes, their
+    # assignments and reports. On only in TI at first; an administrator switches it on in
+    # another area (Gestión Humana, for instance) from the panel.
+    Module(
+        "gestion-formacion",
+        "Gestión de formación",
+        ("ti",),
+        "Rutas de formación de todas las áreas: crear, editar, asignar y reporte",
+    ),
     Module("proyectos", "Proyectos", ("ti",), "Proyectos, épicas y tareas"),
     Module("monitoreo", "Tablero general y aplicativos", ("ti",), "Estado de los aplicativos"),
     Module("datawarehouse", "Datawarehouse", ("ti",), "Cargas y frescura del DWH"),
