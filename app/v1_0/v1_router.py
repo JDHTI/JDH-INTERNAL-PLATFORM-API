@@ -73,6 +73,7 @@ from app.modules.support_settlements.presentation.router import (
 from app.modules.territory.presentation.prospects_router import router as territory_router
 from app.modules.territory.presentation.routes_router import router as territory_routes_router
 from app.modules.territory.presentation.zones_router import router as territory_zones_router
+from app.modules.training.presentation.router import admin_router as training_admin_router
 from app.modules.training.presentation.router import area_router as area_training_router
 from app.modules.training.presentation.router import router as training_router
 
@@ -89,6 +90,7 @@ v1_router.include_router(area_documents_router, prefix="/areas", tags=["document
 v1_router.include_router(documents_router, prefix="/documents", tags=["documents"])
 v1_router.include_router(area_projects_router, prefix="/areas", tags=["projects"])
 v1_router.include_router(area_training_router, prefix="/areas", tags=["training"])
+v1_router.include_router(training_admin_router, prefix="/training", tags=["training"])
 v1_router.include_router(training_router, prefix="/training", tags=["training"])
 v1_router.include_router(sites_router, prefix="/sites", tags=["sites"])
 v1_router.include_router(directory_router, prefix="/directory", tags=["directory"])

@@ -55,6 +55,7 @@ desactiva en cualquier área desde el panel (ver "Módulos por área").
 | Área | Módulo | `read` | `manage` |
 | --- | --- | --- | --- |
 | todas | `documentos` | carpetas, búsqueda, descarga | crear, editar, borrar, colores de etiqueta |
+| ti | `gestion-formacion` | todas las rutas de formación de todas las áreas, con su detalle (`/training/admin`) | crear rutas para cualquier área, editarlas, asignar personas, reporte y CSV |
 | todas | `rutas-formacion` | las rutas de formación que el área es dueña, opciones de áreas y roles (`/areas/{slug}/training`) | crear, editar, publicar y borrar rutas, tramos, pasos y evaluaciones; reporte y CSV. Seguir la propia ruta (`/training`) no pide permiso |
 | ti | `proyectos` | proyectos, épicas, tareas, tablero en vivo | crear, editar, archivar. El borrado sigue siendo del creador, del responsable o de un admin |
 | ti | `monitoreo` | tablero general y aplicativos | registrar, editar, borrar, chequear |

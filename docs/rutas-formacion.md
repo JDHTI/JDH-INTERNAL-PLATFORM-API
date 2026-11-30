@@ -6,7 +6,9 @@ evaluación.
 
 - Módulo: `app/modules/training`. Migraciones `0098_training_routes` y
   `0099_training_route_users` (asignación directa, 2026-11-30).
-- Clave del catálogo: `rutas-formacion`. Está encendida en todas las áreas y no es bloqueada.
+- Claves del catálogo:
+  - `rutas-formacion`: cada área gestiona sus rutas. Está encendida en todas las áreas y no es bloqueada.
+  - `gestion-formacion` («Gestión de formación», 2026-11-30): el encargado general gestiona las rutas de todas las áreas. Al principio solo está encendida en TI. No es bloqueada, así que un administrador puede encenderla en otra área, por ejemplo Gestión Humana.
 - UI:
   - quien aprende entra en `/induccion`, en la vista general;
   - el área dueña gestiona en «Rutas de formación», en `/[area]/formacion`.
@@ -105,6 +107,9 @@ Todo vive bajo `/areas/{slug}/training`.
   - `DELETE /routes/{id}/assignees/{user_id}` responde 204, también si la persona no estaba asignada.
   - `GET /people?q=` devuelve hasta 20 usuarios activos por nombre o correo, como `[{ id, display_name, email }]`. Con `q` vacío devuelve `[]`.
   - `RouteAdmin` lleva `assignee_count`.
+- **Selector de documentos (`GET /routes/{id}/documents?q=&page=&size=`).**
+  - Busca en el repositorio del área dueña de la ruta, con la misma forma de `/documents/search`: `{ items, total, page, size, pages }`.
+  - No pide el permiso `documentos` de esa área, pero sí `manage` sobre las rutas.
 - **Borrado.** Una ruta, un tramo o un paso con asistencia responde 409. En ese caso se despublica la ruta.
 - **Orden.** `PUT …/order` recibe todos los tramos o pasos, cada uno una vez (si no, 422).
 - **Reporte (`GET /routes/{id}/report`).**
@@ -118,6 +123,20 @@ Todo vive bajo `/areas/{slug}/training`.
   - Separado por `;`, en UTF-8 con BOM.
   - Tiene una fila por paso asignado y por intento; un paso sin intentos tiene una fila.
   - Columnas: nombre, correo, área, rol, asignación (`área`, `directa` o `área y directa`), fecha de ingreso, tramo, paso, asistencia, número y fecha del intento, puntaje, correctas, preguntas y aprobado.
+
+## Encargado general (`/training/admin`)
+
+- Son los mismos endpoints de gestión, con las mismas respuestas, sobre las rutas de todas las áreas.
+  - Usa el permiso `gestion-formacion` en cualquier área donde esté encendido: `read` para ver y `manage` para escribir, asignar y ver el reporte.
+  - Tener `rutas-formacion` no da este alcance, ni `gestion-formacion` da el de `/areas/{slug}/training`.
+- **Crear.** `POST /training/admin/routes` recibe `{ owner_area_slug, title, description?, audience_area_slugs }`. Sin un área dueña que exista, responde 422.
+- **`RouteAdmin.owner_area`.** Lleva `{ slug, name }` en los dos alcances.
+- **Reglas.** Aplican todas, igual que por área:
+  - el documento de un paso debe ser del área dueña de la ruta;
+  - lo que tiene asistencia responde 409;
+  - sacar un área de la audiencia quita sus roles;
+  - la ruta general no aparece.
+- **Implementación.** Es el mismo servicio (`TrainingManagementService`), que recibe `slug=None` para este alcance. Los endpoints salen de una sola fábrica (`_management_router`) montada en los dos prefijos.
 
 ## Desarrollo
 

@@ -224,6 +224,16 @@ class SqlAlchemyTrainingRepository:
         async with self.database.session_factory() as session:
             return await self._routes(session, TrainingRouteModel.owner_area_id == owner_area_id)
 
+    async def area_routes(self) -> list[Route]:
+        """Every route that is not the general one, published or not.
+
+        Returns:
+            list[Route]: Routes ordered by title.
+        """
+
+        async with self.database.session_factory() as session:
+            return await self._routes(session, TrainingRouteModel.is_general.is_(False))
+
     async def get_route(self, route_id: UUID) -> Route | None:
         """One route with its audience, sections, steps and questions.
 

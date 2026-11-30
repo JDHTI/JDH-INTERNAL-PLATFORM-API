@@ -5,7 +5,7 @@ from __future__ import annotations
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 from datetime import date, datetime
-from typing import Protocol
+from typing import Any, Protocol
 from uuid import UUID
 
 from app.modules.identity.domain.principal import Principal
@@ -57,6 +57,17 @@ class DownloadLink:
     url: str
     filename: str
     expires_in: int
+
+
+@dataclass(frozen=True)
+class DocumentSearchPage:
+    """A page of documents of the Documentos module (their own entities, shown as they are)."""
+
+    items: list[Any]
+    total: int
+    page: int
+    size: int
+    pages: int
 
 
 @dataclass(frozen=True)
@@ -142,6 +153,12 @@ class TrainingDocuments(Protocol):
         """The same signed link as ``/documents/{id}/download-url``."""
         ...
 
+    async def search(
+        self, area_slug: str, text: str | None, page: int, size: int, principal: Principal
+    ) -> DocumentSearchPage:
+        """The documents of one area, as ``/documents/search`` pages them."""
+        ...
+
 
 class People(Protocol):
     """Users of the platform and their hire date in the employee directory."""
@@ -172,6 +189,10 @@ class TrainingRepository(Protocol):
 
     async def routes_of_area(self, owner_area_id: UUID) -> list[Route]:
         """The routes an area owns, ordered by title."""
+        ...
+
+    async def area_routes(self) -> list[Route]:
+        """Every route that is not the general one, published or not, ordered by title."""
         ...
 
     async def get_route(self, route_id: UUID) -> Route | None:

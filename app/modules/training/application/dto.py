@@ -87,6 +87,8 @@ class RouteCommand:
     description: str | None = None
     audience_area_slugs: list[str] | None = None
     published: bool | None = None
+    # Only the general manager names the owner area when creating a route.
+    owner_area_slug: str | None = None
 
 
 @dataclass(frozen=True)
@@ -138,6 +140,7 @@ class RouteAdminView:
     attendance: dict[UUID, int]
     # People the route is assigned to directly.
     assignee_count: int = 0
+    owner_area: AreaInfo | None = None
 
     @property
     def section_count(self) -> int:

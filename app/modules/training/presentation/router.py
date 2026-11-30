@@ -4,6 +4,8 @@
 ``area_router`` is mounted under ``/areas``: the owner area's management, at
 ``/areas/{slug}/training``. Its ``GET /permissions`` answers ``false`` instead of 403; every
 other endpoint needs ``read`` on ``rutas-formacion`` and the service checks the area.
+``admin_router`` is mounted under ``/training``: the same endpoints at ``/training/admin`` for
+the general manager (``gestion-formacion``), over every area's routes.
 """
 
 from __future__ import annotations
@@ -16,11 +18,14 @@ from urllib.parse import quote
 from uuid import UUID
 
 from dependency_injector.wiring import Provide, inject
-from fastapi import APIRouter, Depends, Query, Response, status
+from fastapi import APIRouter, Depends, Query, Request, Response, status
 from pydantic import BaseModel, Field
 
 from app.app_container import ApplicationContainer
 from app.modules.areas.presentation.dependencies import require_permission
+
+# The page of ``/documents/search``, so a step's document picker reads the same shape.
+from app.modules.documents.presentation.router import DocumentPageResponse, DocumentResponse
 from app.modules.identity.domain.principal import Principal
 from app.modules.identity.presentation.principal import get_current_principal
 from app.modules.training.application.dto import (
@@ -37,7 +42,11 @@ from app.modules.training.application.dto import (
     StepDetail,
 )
 from app.modules.training.application.learning import TrainingLearnerService
-from app.modules.training.application.management import MODULE, TrainingManagementService
+from app.modules.training.application.management import (
+    ADMIN_MODULE,
+    MODULE,
+    TrainingManagementService,
+)
 from app.modules.training.domain.entities import (
     DESCRIPTION_MAX,
     ENLACE,
@@ -54,11 +63,10 @@ from app.modules.training.domain.entities import (
 
 router = APIRouter()
 area_router = APIRouter()
+admin_router = APIRouter()
 
 _principal = Depends(get_current_principal)
-_gate = Depends(require_permission(MODULE))
 _learner = Depends(Provide[ApplicationContainer.v1_container.training_learner_service])
-_manager = Depends(Provide[ApplicationContainer.v1_container.training_management_service])
 
 
 # --- Learner schemas ---
@@ -344,6 +352,7 @@ class RouteAdminResponse(BaseModel):
     title: str
     description: str | None
     published: bool
+    owner_area: AreaRefResponse | None
     audience: list[AreaRefResponse]
     section_count: int
     step_count: int
@@ -416,6 +425,8 @@ class RouteAdminDetailResponse(RouteAdminResponse):
 
 
 class RouteCreateRequest(BaseModel):
+    # Only the general manager names it; the area endpoints use the area of the path.
+    owner_area_slug: str | None = Field(default=None, max_length=50)
     title: str = Field(min_length=1, max_length=TITLE_MAX)
     description: str | None = Field(default=None, max_length=DESCRIPTION_MAX)
     audience_area_slugs: list[str] = Field(default_factory=list)
@@ -513,6 +524,11 @@ def _route_admin(view: RouteAdminView) -> dict:
         "title": route.title,
         "description": route.description,
         "published": route.published,
+        "owner_area": (
+            AreaRefResponse(slug=view.owner_area.slug, name=view.owner_area.name)
+            if view.owner_area
+            else None
+        ),
         "audience": [AreaRefResponse(slug=a.slug, name=a.name) for a in view.audience],
         "section_count": view.section_count,
         "step_count": view.step_count,
@@ -695,304 +711,15 @@ def _step_command(payload: BaseModel) -> StepCommand:
 
 
 # --- Management endpoints ---
+#
+# One set of endpoints in two scopes: the owner area (``/areas/{slug}/training``, gated by
+# ``rutas-formacion``) and the general manager (``/training/admin``, gated by
+# ``gestion-formacion``). The service is resolved from the request's container instead of
+# ``Provide``: these endpoints are built by a factory, and a closure is not wired.
 
 
-@area_router.get(
-    "/{slug}/training/permissions",
-    response_model=PermissionsResponse,
-    summary="What the caller may do with the training routes of the area",
-)
-@inject
-async def training_permissions(
-    slug: str, principal: Principal = _principal, service: TrainingManagementService = _manager
-) -> PermissionsResponse:
-    can_read, can_manage = await service.permissions(slug, principal)
-    return PermissionsResponse(can_read=can_read, can_manage=can_manage)
-
-
-@area_router.get(
-    "/{slug}/training/options",
-    response_model=OptionsResponse,
-    summary="Every area with its roles, for the audience and section pickers",
-)
-@inject
-async def training_options(
-    slug: str, principal: Principal = _gate, service: TrainingManagementService = _manager
-) -> OptionsResponse:
-    return OptionsResponse(
-        areas=[
-            AreaOptionResponse(
-                slug=o.area.slug,
-                name=o.area.name,
-                roles=[RoleOptionResponse(id=r.id, name=r.name) for r in o.roles],
-            )
-            for o in await service.options(slug, principal)
-        ]
-    )
-
-
-@area_router.get(
-    "/{slug}/training/routes", response_model=list[RouteAdminResponse], summary="Routes of the area"
-)
-@inject
-async def list_routes(
-    slug: str, principal: Principal = _gate, service: TrainingManagementService = _manager
-) -> list[RouteAdminResponse]:
-    return [
-        RouteAdminResponse(**_route_admin(v)) for v in await service.list_routes(slug, principal)
-    ]
-
-
-@area_router.post(
-    "/{slug}/training/routes",
-    response_model=RouteAdminDetailResponse,
-    status_code=status.HTTP_201_CREATED,
-    summary="Create route",
-    description="Unpublished; the owner area joins the audience.",
-)
-@inject
-async def create_route(
-    slug: str,
-    payload: RouteCreateRequest,
-    principal: Principal = _gate,
-    service: TrainingManagementService = _manager,
-) -> RouteAdminDetailResponse:
-    return _route_detail(await service.create_route(slug, _route_command(payload), principal))
-
-
-@area_router.get(
-    "/{slug}/training/routes/{route_id}",
-    response_model=RouteAdminDetailResponse,
-    summary="Route detail",
-)
-@inject
-async def get_route(
-    slug: str,
-    route_id: UUID,
-    principal: Principal = _gate,
-    service: TrainingManagementService = _manager,
-) -> RouteAdminDetailResponse:
-    return _route_detail(await service.get_route(slug, route_id, principal))
-
-
-@area_router.patch(
-    "/{slug}/training/routes/{route_id}",
-    response_model=RouteAdminDetailResponse,
-    summary="Update route",
-)
-@inject
-async def update_route(
-    slug: str,
-    route_id: UUID,
-    payload: RouteUpdateRequest,
-    principal: Principal = _gate,
-    service: TrainingManagementService = _manager,
-) -> RouteAdminDetailResponse:
-    view = await service.update_route(slug, route_id, _route_command(payload), principal)
-    return _route_detail(view)
-
-
-@area_router.delete(
-    "/{slug}/training/routes/{route_id}",
-    status_code=status.HTTP_204_NO_CONTENT,
-    summary="Delete route",
-    description="409 when someone already confirmed attendance: unpublish it instead.",
-)
-@inject
-async def delete_route(
-    slug: str,
-    route_id: UUID,
-    principal: Principal = _gate,
-    service: TrainingManagementService = _manager,
-) -> None:
-    await service.delete_route(slug, route_id, principal)
-
-
-@area_router.post(
-    "/{slug}/training/routes/{route_id}/sections",
-    response_model=RouteAdminDetailResponse,
-    status_code=status.HTTP_201_CREATED,
-    summary="Add section",
-)
-@inject
-async def add_section(
-    slug: str,
-    route_id: UUID,
-    payload: SectionRequest,
-    principal: Principal = _gate,
-    service: TrainingManagementService = _manager,
-) -> RouteAdminDetailResponse:
-    view = await service.add_section(slug, route_id, _section_command(payload), principal)
-    return _route_detail(view)
-
-
-@area_router.put(
-    "/{slug}/training/routes/{route_id}/sections/order",
-    response_model=RouteAdminDetailResponse,
-    summary="Reorder sections",
-)
-@inject
-async def order_sections(
-    slug: str,
-    route_id: UUID,
-    payload: OrderRequest,
-    principal: Principal = _gate,
-    service: TrainingManagementService = _manager,
-) -> RouteAdminDetailResponse:
-    return _route_detail(await service.order_sections(slug, route_id, payload.ids, principal))
-
-
-@area_router.patch(
-    "/{slug}/training/sections/{section_id}",
-    response_model=RouteAdminDetailResponse,
-    summary="Update section",
-)
-@inject
-async def update_section(
-    slug: str,
-    section_id: UUID,
-    payload: SectionUpdateRequest,
-    principal: Principal = _gate,
-    service: TrainingManagementService = _manager,
-) -> RouteAdminDetailResponse:
-    view = await service.update_section(slug, section_id, _section_command(payload), principal)
-    return _route_detail(view)
-
-
-@area_router.delete(
-    "/{slug}/training/sections/{section_id}",
-    response_model=RouteAdminDetailResponse,
-    summary="Delete section",
-    description="409 when one of its steps has attendance.",
-)
-@inject
-async def delete_section(
-    slug: str,
-    section_id: UUID,
-    principal: Principal = _gate,
-    service: TrainingManagementService = _manager,
-) -> RouteAdminDetailResponse:
-    return _route_detail(await service.delete_section(slug, section_id, principal))
-
-
-@area_router.post(
-    "/{slug}/training/sections/{section_id}/steps",
-    response_model=RouteAdminDetailResponse,
-    status_code=status.HTTP_201_CREATED,
-    summary="Add step",
-)
-@inject
-async def add_step(
-    slug: str,
-    section_id: UUID,
-    payload: StepRequest,
-    principal: Principal = _gate,
-    service: TrainingManagementService = _manager,
-) -> RouteAdminDetailResponse:
-    view = await service.add_step(slug, section_id, _step_command(payload), principal)
-    return _route_detail(view)
-
-
-@area_router.put(
-    "/{slug}/training/sections/{section_id}/steps/order",
-    response_model=RouteAdminDetailResponse,
-    summary="Reorder steps",
-)
-@inject
-async def order_steps(
-    slug: str,
-    section_id: UUID,
-    payload: OrderRequest,
-    principal: Principal = _gate,
-    service: TrainingManagementService = _manager,
-) -> RouteAdminDetailResponse:
-    return _route_detail(await service.order_steps(slug, section_id, payload.ids, principal))
-
-
-@area_router.patch(
-    "/{slug}/training/steps/{step_id}",
-    response_model=RouteAdminDetailResponse,
-    summary="Update step",
-)
-@inject
-async def update_step(
-    slug: str,
-    step_id: UUID,
-    payload: StepUpdateRequest,
-    principal: Principal = _gate,
-    service: TrainingManagementService = _manager,
-) -> RouteAdminDetailResponse:
-    view = await service.update_step(slug, step_id, _step_command(payload), principal)
-    return _route_detail(view)
-
-
-@area_router.delete(
-    "/{slug}/training/steps/{step_id}",
-    response_model=RouteAdminDetailResponse,
-    summary="Delete step",
-    description="409 when it has attendance.",
-)
-@inject
-async def delete_step(
-    slug: str,
-    step_id: UUID,
-    principal: Principal = _gate,
-    service: TrainingManagementService = _manager,
-) -> RouteAdminDetailResponse:
-    return _route_detail(await service.delete_step(slug, step_id, principal))
-
-
-@area_router.put(
-    "/{slug}/training/steps/{step_id}/quiz",
-    response_model=RouteAdminDetailResponse,
-    summary="Replace the step's quiz",
-    description="Replaces the whole quiz; `null` with `[]` removes it. Earlier attempts are kept.",
-)
-@inject
-async def replace_quiz(
-    slug: str,
-    step_id: UUID,
-    payload: QuizRequest,
-    principal: Principal = _gate,
-    service: TrainingManagementService = _manager,
-) -> RouteAdminDetailResponse:
-    command = QuizCommand(
-        passing_score=payload.passing_score,
-        questions=[
-            QuizQuestion(text=q.text, options=list(q.options), correct_index=q.correct_index)
-            for q in payload.questions
-        ],
-    )
-    return _route_detail(await service.replace_quiz(slug, step_id, command, principal))
-
-
-@area_router.get(
-    "/{slug}/training/routes/{route_id}/report",
-    response_model=RouteReportResponse,
-    summary="Attendance and evaluation report",
-    description="`?format=csv` downloads every attempt as `text/csv` (`;`, UTF-8 with BOM).",
-    responses={200: {"content": {"text/csv": {}}}},
-)
-@inject
-async def route_report(
-    slug: str,
-    route_id: UUID,
-    format_: Literal["json", "csv"] = Query(default="json", alias="format"),
-    principal: Principal = _gate,
-    service: TrainingManagementService = _manager,
-):
-    report = await service.report(slug, route_id, principal)
-    if format_ == "json":
-        return _report(report)
-    filename = f"formacion-{report.route.slug}-{date.today().isoformat()}.csv"
-    return Response(
-        content=_report_csv(report),
-        media_type="text/csv; charset=utf-8",
-        headers={
-            "Content-Disposition": f"attachment; filename*=UTF-8''{quote(filename)}",
-            "Cache-Control": "no-store",
-        },
-    )
+def _management(request: Request) -> TrainingManagementService:
+    return request.app.state.container.v1_container.training_management_service()
 
 
 def _assignee(view: AssigneeView) -> AssigneeResponse:
@@ -1005,77 +732,408 @@ def _assignee(view: AssigneeView) -> AssigneeResponse:
     )
 
 
-@area_router.get(
-    "/{slug}/training/routes/{route_id}/assignees",
-    response_model=list[AssigneeResponse],
-    summary="People the route is assigned to directly",
+def _document(document) -> DocumentResponse:
+    return DocumentResponse.model_validate(document, from_attributes=True)
+
+
+def _management_router(prefix: str, scope, gate) -> APIRouter:
+    """The management endpoints under ``prefix``.
+
+    Args:
+        prefix (str): ``/{slug}/training`` for the owner area, ``/admin`` for the manager.
+        scope: Dependency that gives the area slug, or ``None`` for every area.
+        gate: Read gate of the scope's module.
+
+    Returns:
+        APIRouter: The endpoints.
+    """
+
+    api = APIRouter()
+    _scope = Depends(scope)
+    _gated = Depends(gate)
+    _service = Depends(_management)
+
+    @api.get(
+        f"{prefix}/permissions",
+        response_model=PermissionsResponse,
+        summary="What the caller may do with the training routes",
+    )
+    async def training_permissions(
+        slug: str | None = _scope,
+        principal: Principal = _principal,
+        service: TrainingManagementService = _service,
+    ) -> PermissionsResponse:
+        can_read, can_manage = await service.permissions(slug, principal)
+        return PermissionsResponse(can_read=can_read, can_manage=can_manage)
+
+    @api.get(
+        f"{prefix}/options",
+        response_model=OptionsResponse,
+        summary="Every area with its roles, for the audience and section pickers",
+    )
+    async def training_options(
+        slug: str | None = _scope,
+        principal: Principal = _gated,
+        service: TrainingManagementService = _service,
+    ) -> OptionsResponse:
+        return OptionsResponse(
+            areas=[
+                AreaOptionResponse(
+                    slug=o.area.slug,
+                    name=o.area.name,
+                    roles=[RoleOptionResponse(id=r.id, name=r.name) for r in o.roles],
+                )
+                for o in await service.options(slug, principal)
+            ]
+        )
+
+    @api.get(f"{prefix}/routes", response_model=list[RouteAdminResponse], summary="Routes")
+    async def list_routes(
+        slug: str | None = _scope,
+        principal: Principal = _gated,
+        service: TrainingManagementService = _service,
+    ) -> list[RouteAdminResponse]:
+        return [
+            RouteAdminResponse(**_route_admin(v))
+            for v in await service.list_routes(slug, principal)
+        ]
+
+    @api.post(
+        f"{prefix}/routes",
+        response_model=RouteAdminDetailResponse,
+        status_code=status.HTTP_201_CREATED,
+        summary="Create route",
+        description=(
+            "Unpublished; the owner area joins the audience. The general manager names the "
+            "owner in `owner_area_slug`."
+        ),
+    )
+    async def create_route(
+        payload: RouteCreateRequest,
+        slug: str | None = _scope,
+        principal: Principal = _gated,
+        service: TrainingManagementService = _service,
+    ) -> RouteAdminDetailResponse:
+        return _route_detail(await service.create_route(slug, _route_command(payload), principal))
+
+    @api.get(
+        f"{prefix}/routes/{{route_id}}",
+        response_model=RouteAdminDetailResponse,
+        summary="Route detail",
+    )
+    async def get_route(
+        route_id: UUID,
+        slug: str | None = _scope,
+        principal: Principal = _gated,
+        service: TrainingManagementService = _service,
+    ) -> RouteAdminDetailResponse:
+        return _route_detail(await service.get_route(slug, route_id, principal))
+
+    @api.patch(
+        f"{prefix}/routes/{{route_id}}",
+        response_model=RouteAdminDetailResponse,
+        summary="Update route",
+    )
+    async def update_route(
+        route_id: UUID,
+        payload: RouteUpdateRequest,
+        slug: str | None = _scope,
+        principal: Principal = _gated,
+        service: TrainingManagementService = _service,
+    ) -> RouteAdminDetailResponse:
+        view = await service.update_route(slug, route_id, _route_command(payload), principal)
+        return _route_detail(view)
+
+    @api.delete(
+        f"{prefix}/routes/{{route_id}}",
+        status_code=status.HTTP_204_NO_CONTENT,
+        summary="Delete route",
+        description="409 when someone already confirmed attendance: unpublish it instead.",
+    )
+    async def delete_route(
+        route_id: UUID,
+        slug: str | None = _scope,
+        principal: Principal = _gated,
+        service: TrainingManagementService = _service,
+    ) -> None:
+        await service.delete_route(slug, route_id, principal)
+
+    @api.post(
+        f"{prefix}/routes/{{route_id}}/sections",
+        response_model=RouteAdminDetailResponse,
+        status_code=status.HTTP_201_CREATED,
+        summary="Add section",
+    )
+    async def add_section(
+        route_id: UUID,
+        payload: SectionRequest,
+        slug: str | None = _scope,
+        principal: Principal = _gated,
+        service: TrainingManagementService = _service,
+    ) -> RouteAdminDetailResponse:
+        view = await service.add_section(slug, route_id, _section_command(payload), principal)
+        return _route_detail(view)
+
+    @api.put(
+        f"{prefix}/routes/{{route_id}}/sections/order",
+        response_model=RouteAdminDetailResponse,
+        summary="Reorder sections",
+    )
+    async def order_sections(
+        route_id: UUID,
+        payload: OrderRequest,
+        slug: str | None = _scope,
+        principal: Principal = _gated,
+        service: TrainingManagementService = _service,
+    ) -> RouteAdminDetailResponse:
+        return _route_detail(await service.order_sections(slug, route_id, payload.ids, principal))
+
+    @api.patch(
+        f"{prefix}/sections/{{section_id}}",
+        response_model=RouteAdminDetailResponse,
+        summary="Update section",
+    )
+    async def update_section(
+        section_id: UUID,
+        payload: SectionUpdateRequest,
+        slug: str | None = _scope,
+        principal: Principal = _gated,
+        service: TrainingManagementService = _service,
+    ) -> RouteAdminDetailResponse:
+        view = await service.update_section(slug, section_id, _section_command(payload), principal)
+        return _route_detail(view)
+
+    @api.delete(
+        f"{prefix}/sections/{{section_id}}",
+        response_model=RouteAdminDetailResponse,
+        summary="Delete section",
+        description="409 when one of its steps has attendance.",
+    )
+    async def delete_section(
+        section_id: UUID,
+        slug: str | None = _scope,
+        principal: Principal = _gated,
+        service: TrainingManagementService = _service,
+    ) -> RouteAdminDetailResponse:
+        return _route_detail(await service.delete_section(slug, section_id, principal))
+
+    @api.post(
+        f"{prefix}/sections/{{section_id}}/steps",
+        response_model=RouteAdminDetailResponse,
+        status_code=status.HTTP_201_CREATED,
+        summary="Add step",
+    )
+    async def add_step(
+        section_id: UUID,
+        payload: StepRequest,
+        slug: str | None = _scope,
+        principal: Principal = _gated,
+        service: TrainingManagementService = _service,
+    ) -> RouteAdminDetailResponse:
+        view = await service.add_step(slug, section_id, _step_command(payload), principal)
+        return _route_detail(view)
+
+    @api.put(
+        f"{prefix}/sections/{{section_id}}/steps/order",
+        response_model=RouteAdminDetailResponse,
+        summary="Reorder steps",
+    )
+    async def order_steps(
+        section_id: UUID,
+        payload: OrderRequest,
+        slug: str | None = _scope,
+        principal: Principal = _gated,
+        service: TrainingManagementService = _service,
+    ) -> RouteAdminDetailResponse:
+        return _route_detail(await service.order_steps(slug, section_id, payload.ids, principal))
+
+    @api.patch(
+        f"{prefix}/steps/{{step_id}}",
+        response_model=RouteAdminDetailResponse,
+        summary="Update step",
+    )
+    async def update_step(
+        step_id: UUID,
+        payload: StepUpdateRequest,
+        slug: str | None = _scope,
+        principal: Principal = _gated,
+        service: TrainingManagementService = _service,
+    ) -> RouteAdminDetailResponse:
+        view = await service.update_step(slug, step_id, _step_command(payload), principal)
+        return _route_detail(view)
+
+    @api.delete(
+        f"{prefix}/steps/{{step_id}}",
+        response_model=RouteAdminDetailResponse,
+        summary="Delete step",
+        description="409 when it has attendance.",
+    )
+    async def delete_step(
+        step_id: UUID,
+        slug: str | None = _scope,
+        principal: Principal = _gated,
+        service: TrainingManagementService = _service,
+    ) -> RouteAdminDetailResponse:
+        return _route_detail(await service.delete_step(slug, step_id, principal))
+
+    @api.put(
+        f"{prefix}/steps/{{step_id}}/quiz",
+        response_model=RouteAdminDetailResponse,
+        summary="Replace the step's quiz",
+        description="Replaces the whole quiz; `null` with `[]` removes it. Earlier attempts stay.",
+    )
+    async def replace_quiz(
+        step_id: UUID,
+        payload: QuizRequest,
+        slug: str | None = _scope,
+        principal: Principal = _gated,
+        service: TrainingManagementService = _service,
+    ) -> RouteAdminDetailResponse:
+        command = QuizCommand(
+            passing_score=payload.passing_score,
+            questions=[
+                QuizQuestion(text=q.text, options=list(q.options), correct_index=q.correct_index)
+                for q in payload.questions
+            ],
+        )
+        return _route_detail(await service.replace_quiz(slug, step_id, command, principal))
+
+    @api.get(
+        f"{prefix}/routes/{{route_id}}/report",
+        response_model=RouteReportResponse,
+        summary="Attendance and evaluation report",
+        description="`?format=csv` downloads every attempt as `text/csv` (`;`, UTF-8 with BOM).",
+        responses={200: {"content": {"text/csv": {}}}},
+    )
+    async def route_report(
+        route_id: UUID,
+        format_: Literal["json", "csv"] = Query(default="json", alias="format"),
+        slug: str | None = _scope,
+        principal: Principal = _gated,
+        service: TrainingManagementService = _service,
+    ):
+        report = await service.report(slug, route_id, principal)
+        if format_ == "json":
+            return _report(report)
+        filename = f"formacion-{report.route.slug}-{date.today().isoformat()}.csv"
+        return Response(
+            content=_report_csv(report),
+            media_type="text/csv; charset=utf-8",
+            headers={
+                "Content-Disposition": f"attachment; filename*=UTF-8''{quote(filename)}",
+                "Cache-Control": "no-store",
+            },
+        )
+
+    @api.get(
+        f"{prefix}/routes/{{route_id}}/assignees",
+        response_model=list[AssigneeResponse],
+        summary="People the route is assigned to directly",
+    )
+    async def list_assignees(
+        route_id: UUID,
+        slug: str | None = _scope,
+        principal: Principal = _gated,
+        service: TrainingManagementService = _service,
+    ) -> list[AssigneeResponse]:
+        return [_assignee(v) for v in await service.assignees(slug, route_id, principal)]
+
+    @api.post(
+        f"{prefix}/routes/{{route_id}}/assignees",
+        response_model=list[AssigneeResponse],
+        status_code=status.HTTP_201_CREATED,
+        summary="Assign the route to people",
+        description=(
+            "They see every section, whatever their area. Someone already assigned is not an "
+            "error. Returns every assignee."
+        ),
+    )
+    async def assign_route(
+        route_id: UUID,
+        payload: AssignRequest,
+        slug: str | None = _scope,
+        principal: Principal = _gated,
+        service: TrainingManagementService = _service,
+    ) -> list[AssigneeResponse]:
+        views = await service.assign(slug, route_id, payload.user_ids, principal)
+        return [_assignee(v) for v in views]
+
+    @api.delete(
+        f"{prefix}/routes/{{route_id}}/assignees/{{user_id}}",
+        status_code=status.HTTP_204_NO_CONTENT,
+        summary="Remove a direct assignment",
+        description="The person's attendance and attempts stay.",
+    )
+    async def unassign_route(
+        route_id: UUID,
+        user_id: UUID,
+        slug: str | None = _scope,
+        principal: Principal = _gated,
+        service: TrainingManagementService = _service,
+    ) -> None:
+        await service.unassign(slug, route_id, user_id, principal)
+
+    @api.get(
+        f"{prefix}/people",
+        response_model=list[PersonOptionResponse],
+        summary="Active platform users for the assignment picker",
+        description="Name or email containing `q`; at most 20. A blank `q` finds nobody.",
+    )
+    async def search_people(
+        q: str | None = Query(default=None, max_length=100),
+        slug: str | None = _scope,
+        principal: Principal = _gated,
+        service: TrainingManagementService = _service,
+    ) -> list[PersonOptionResponse]:
+        return [
+            PersonOptionResponse(id=p.id, display_name=p.display_name, email=p.email)
+            for p in await service.search_people(slug, q, principal)
+        ]
+
+    @api.get(
+        f"{prefix}/routes/{{route_id}}/documents",
+        response_model=DocumentPageResponse,
+        summary="Documents of the route's owner area, for a step's document picker",
+        description=(
+            "Same page as `/documents/search`, limited to the owner area of the route. The "
+            "`documentos` permission is not needed; `manage` on the training routes is."
+        ),
+    )
+    async def route_documents(
+        route_id: UUID,
+        q: str | None = Query(default=None, max_length=200),
+        page: int = Query(default=1, ge=1),
+        size: int = Query(default=20, ge=1, le=100),
+        slug: str | None = _scope,
+        principal: Principal = _gated,
+        service: TrainingManagementService = _service,
+    ) -> DocumentPageResponse:
+        found = await service.route_documents(slug, route_id, q, page, size, principal)
+        return DocumentPageResponse(
+            items=[_document(d) for d in found.items],
+            total=found.total,
+            page=found.page,
+            size=found.size,
+            pages=found.pages,
+        )
+
+    return api
+
+
+async def _owner_area(slug: str) -> str:
+    return slug
+
+
+async def _every_area() -> None:
+    return None
+
+
+area_router.include_router(
+    _management_router("/{slug}/training", _owner_area, require_permission(MODULE))
 )
-@inject
-async def list_assignees(
-    slug: str,
-    route_id: UUID,
-    principal: Principal = _gate,
-    service: TrainingManagementService = _manager,
-) -> list[AssigneeResponse]:
-    return [_assignee(v) for v in await service.assignees(slug, route_id, principal)]
-
-
-@area_router.post(
-    "/{slug}/training/routes/{route_id}/assignees",
-    response_model=list[AssigneeResponse],
-    status_code=status.HTTP_201_CREATED,
-    summary="Assign the route to people",
-    description=(
-        "They see every section, whatever their area. Someone already assigned is not an error. "
-        "Returns every assignee."
-    ),
+admin_router.include_router(
+    _management_router("/admin", _every_area, require_permission(ADMIN_MODULE))
 )
-@inject
-async def assign_route(
-    slug: str,
-    route_id: UUID,
-    payload: AssignRequest,
-    principal: Principal = _gate,
-    service: TrainingManagementService = _manager,
-) -> list[AssigneeResponse]:
-    views = await service.assign(slug, route_id, payload.user_ids, principal)
-    return [_assignee(v) for v in views]
 
 
-@area_router.delete(
-    "/{slug}/training/routes/{route_id}/assignees/{user_id}",
-    status_code=status.HTTP_204_NO_CONTENT,
-    summary="Remove a direct assignment",
-    description="The person's attendance and attempts stay.",
-)
-@inject
-async def unassign_route(
-    slug: str,
-    route_id: UUID,
-    user_id: UUID,
-    principal: Principal = _gate,
-    service: TrainingManagementService = _manager,
-) -> None:
-    await service.unassign(slug, route_id, user_id, principal)
-
-
-@area_router.get(
-    "/{slug}/training/people",
-    response_model=list[PersonOptionResponse],
-    summary="Active platform users for the assignment picker",
-    description="Name or email containing `q`; at most 20. A blank `q` finds nobody.",
-)
-@inject
-async def search_people(
-    slug: str,
-    q: str | None = Query(default=None, max_length=100),
-    principal: Principal = _gate,
-    service: TrainingManagementService = _manager,
-) -> list[PersonOptionResponse]:
-    return [
-        PersonOptionResponse(id=p.id, display_name=p.display_name, email=p.email)
-        for p in await service.search_people(slug, q, principal)
-    ]
-
-
-__all__ = ["area_router", "router"]
+__all__ = ["admin_router", "area_router", "router"]

@@ -56,7 +56,9 @@ Si alguno de los puertos publicados ya está ocupado, cambia los valores
   [`docs/action-plans.md`](docs/action-plans.md).
 - Las rutas de formación viven en `/api/v1/training` (lo que sigue cada persona: la inducción
   general del SIG y la ruta de su área por rol, con asistencia y evaluaciones) y en
-  `/api/v1/areas/{slug}/training` (el área dueña arma la ruta y ve el reporte). Ver
+  `/api/v1/areas/{slug}/training` (el área dueña arma la ruta y ve el reporte). El encargado
+  general («Gestión de formación», TI) gestiona las de todas las áreas en
+  `/api/v1/training/admin`. Ver
   [`docs/rutas-formacion.md`](docs/rutas-formacion.md).
 - El monitoreo del datawarehouse (TI → Monitoreo → Datawarehouse) vive en
   `/api/v1/dwh-monitoring`; su carga y su contrato están en
