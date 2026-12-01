@@ -19,6 +19,7 @@ from app.modules.costs.application.increases import (
     MAX_PAGE_SIZE,
     IncreaseService,
     LineChanges,
+    Notice,
 )
 from app.modules.costs.application.novelties import UploadedFile
 from app.modules.costs.domain.increases import (
@@ -32,6 +33,13 @@ from app.modules.costs.domain.increases import (
     UploadReport,
 )
 from app.modules.costs.domain.modules import INCREASES
+from app.modules.costs.domain.supplier_novelties import KIND_LABELS as NOVELTY_KIND_LABELS
+from app.modules.costs.domain.supplier_novelties import (
+    MAX_NOTICE_NOVELTIES,
+    SupplierNovelty,
+    SupplierNoveltyFilters,
+)
+from app.modules.costs.domain.supplier_novelties import MAX_PAGE_SIZE as NOVELTIES_MAX_PAGE
 from app.modules.identity.domain.principal import Principal
 from app.modules.identity.presentation.principal import get_current_principal
 
@@ -42,6 +50,9 @@ _FILE = File(...)
 _NOTE = Form(default=None, max_length=500)
 _SUPPORT = File(default=None)
 _STATUS = Query(default=None, alias="status")
+_KIND = Query(default=None, description="referencia_inactiva or novedad_proveedor")
+_SINCE = Query(default=None, description="Last reported from (YYYY-MM-DD)")
+_UNTIL = Query(default=None, description="Last reported until (YYYY-MM-DD)")
 _XLSX = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
 
 RequestStatus = Literal["en_revision", "aprobada", "rechazada"]
@@ -160,13 +171,39 @@ class RequestPageResponse(BaseModel):
 
 
 class IssueResponse(BaseModel):
+    """A row left out of the load; the rest of the workbook still loads."""
+
     row_number: int
     sku: str | None
     problem: str
+    # The item's name (SIESA's, or the workbook's when SIESA does not know the reference).
+    description: str | None = None
+
+
+NoveltyKind = Literal["referencia_inactiva", "novedad_proveedor"]
+
+
+class NoveltyDraftResponse(BaseModel):
+    """A supplier novelty of the workbook, kept apart when applied."""
+
+    sku: str
+    kind: NoveltyKind
+    kind_label: str
+    description: str | None
+    # The supplier's «OBSERVACIONES» (``DESCONTINUADO`` …).
+    observation: str | None
+    # SIESA's state of the reference (``Inactivo``, ``De otro proveedor``, ``Activo`` …).
+    item_state: str | None
+    row_number: int | None
 
 
 class UploadResponse(BaseModel):
-    """What the workbook would create (``applied`` false) or created."""
+    """What the workbook would create (``applied`` false) or created.
+
+    The rows with problems are left out (``issues``) and the good ones load; ``blocked`` only
+    when nothing can be kept. ``novelties`` (inactive references and rows marked
+    «DESCONTINUADO» …) go to the supplier novelties when applied.
+    """
 
     applied: bool
     blocked: bool
@@ -175,6 +212,50 @@ class UploadResponse(BaseModel):
     lines: list[LineResponse]
     issues: list[IssueResponse]
     request_id: UUID | None
+    novelties: list[NoveltyDraftResponse]
+    novelties_recorded: int
+
+
+class SupplierNoveltyResponse(BaseModel):
+    id: UUID
+    supplier_code: str
+    supplier_name: str | None
+    sku: str
+    kind: NoveltyKind
+    kind_label: str
+    description: str | None
+    observation: str | None
+    item_state: str | None
+    # The request of the last workbook that reported it (null when it loaded no increase).
+    request_id: UUID | None
+    file_name: str | None
+    row_number: int | None
+    first_reported_on: date
+    last_reported_on: date
+    times_reported: int
+    reported_by: str
+    updated_at: datetime
+
+
+class SupplierNoveltyPageResponse(BaseModel):
+    items: list[SupplierNoveltyResponse]
+    total: int
+    page: int
+    size: int
+    # By kind, of the whole filter but the kind.
+    counts: dict[str, int]
+
+
+class NoveltyNoticeBody(BaseModel):
+    """These novelties, or every one of the filters when ``ids`` is empty."""
+
+    ids: list[UUID] = Field(default_factory=list, max_length=MAX_NOTICE_NOVELTIES)
+    supplier: str | None = Field(default=None, max_length=20)
+    kind: NoveltyKind | None = None
+    observation: str | None = Field(default=None, max_length=60)
+    q: str | None = Field(default=None, max_length=120)
+    since: date | None = None
+    until: date | None = None
 
 
 class LineBody(BaseModel):
@@ -304,11 +385,59 @@ def _report(report: UploadReport) -> UploadResponse:
         rows_read=report.rows_read,
         lines=[_line(line) for line in report.lines],
         issues=[
-            IssueResponse(row_number=i.row_number, sku=i.sku, problem=i.problem)
+            IssueResponse(
+                row_number=i.row_number, sku=i.sku, problem=i.problem, description=i.description
+            )
             for i in report.issues
         ],
         request_id=report.request_id,
+        novelties=[
+            NoveltyDraftResponse(
+                sku=draft.sku,
+                kind=draft.kind,
+                kind_label=NOVELTY_KIND_LABELS[draft.kind],
+                description=draft.description,
+                observation=draft.observation,
+                item_state=draft.item_state,
+                row_number=draft.row_number,
+            )
+            for draft in report.novelties
+        ],
+        novelties_recorded=report.novelties_recorded,
     )
+
+
+def _supplier_novelty(item: SupplierNovelty) -> SupplierNoveltyResponse:
+    return SupplierNoveltyResponse(
+        id=item.id,
+        supplier_code=item.supplier_code,
+        supplier_name=item.supplier_name,
+        sku=item.sku,
+        kind=item.kind,
+        kind_label=NOVELTY_KIND_LABELS[item.kind],
+        description=item.description,
+        observation=item.observation,
+        item_state=item.item_state,
+        request_id=item.request_id,
+        file_name=item.file_name,
+        row_number=item.row_number,
+        first_reported_on=item.first_reported_on,
+        last_reported_on=item.last_reported_on,
+        times_reported=item.times_reported,
+        reported_by=item.reported_by,
+        updated_at=item.updated_at,
+    )
+
+
+def _notice_response(notice: Notice) -> Response:
+    response = _download(notice.name, notice.content)
+    response.headers["X-Notice-Rows"] = str(notice.rows)
+    # Approved increases SIESA does not have yet (in the notice since 2026-11-30).
+    response.headers["X-Notice-Pending"] = str(notice.pending)
+    response.headers["X-Notice-Novelties"] = str(notice.novelties)
+    # Kept for the screens that read it: nothing is left out any more.
+    response.headers["X-Notice-Skipped"] = "0"
+    return response
 
 
 async def _uploaded(file: UploadFile | None, service: IncreaseService) -> UploadedFile | None:
@@ -432,18 +561,62 @@ async def create(
 @router.post("/increase-requests/notice", summary="The increase notice of approved requests")
 @inject
 async def notice(body: NoticeBody, service: IncreaseService = _service) -> Response:
-    """«Comunicado Alza de precios proveedor»: one row per approved line SIESA already has
-    (its load confirmed in the history), to email. ``request_ids`` picks the requests one by
-    one; ``all`` takes every approved one (of ``supplier``). Lines not yet in SIESA are left
-    out and counted in ``X-Notice-Skipped``; 422 when none is in SIESA."""
+    """«Comunicado Alza de precios proveedor», to email before or after SIESA has the costs:
+    one row per approved line («Estado SIESA» says loaded or pending; ``X-Notice-Pending``
+    counts the pending ones) and one per supplier novelty the requests reported
+    («DESCONTINUADO» …, ``X-Notice-Novelties``). ``request_ids`` picks the requests one by one;
+    ``all`` takes every approved one (of ``supplier``). 422 when there is nothing to tell."""
 
-    name, content, rows, skipped = await service.notice(
-        body.request_ids, all_approved=body.all, supplier=body.supplier
+    return _notice_response(
+        await service.notice(body.request_ids, all_approved=body.all, supplier=body.supplier)
     )
-    response = _download(name, content)
-    response.headers["X-Notice-Rows"] = str(rows)
-    response.headers["X-Notice-Skipped"] = str(skipped)
-    return response
+
+
+@router.get(
+    "/supplier-novelties",
+    response_model=SupplierNoveltyPageResponse,
+    summary="Supplier novelties of the returned MAESTRA",
+)
+@inject
+async def supplier_novelties(
+    supplier: str | None = Query(default=None, max_length=20),
+    kind: NoveltyKind | None = _KIND,
+    observation: str | None = Query(default=None, max_length=60),
+    q: str | None = Query(default=None, max_length=120),
+    since: date | None = _SINCE,
+    until: date | None = _UNTIL,
+    page: int = Query(default=1, ge=1),
+    size: int = Query(default=50, ge=1, le=NOVELTIES_MAX_PAGE),
+    service: IncreaseService = _service,
+) -> SupplierNoveltyPageResponse:
+    """The references the suppliers sent that are not their active products in SIESA (the
+    references JDH decoded) and the rows they marked in «OBSERVACIONES» (``observation`` =
+    ``DESCONTINUADO`` gives the discontinued products, what the ordering and e-commerce
+    platforms read). One row per supplier, reference and kind; the last reported first."""
+
+    result = await service.novelties(
+        SupplierNoveltyFilters(supplier, kind, observation, q, since, until), page, size
+    )
+    return SupplierNoveltyPageResponse(
+        items=[_supplier_novelty(item) for item in result.items],
+        total=result.total,
+        page=result.page,
+        size=result.size,
+        counts=result.counts,
+    )
+
+
+@router.post("/supplier-novelties/notice", summary="A notice of supplier novelties")
+@inject
+async def supplier_novelties_notice(
+    body: NoveltyNoticeBody, service: IncreaseService = _service
+) -> Response:
+    """«Comunicado novedades proveedor»: the picked novelties, or every one of the filters."""
+
+    filters = SupplierNoveltyFilters(
+        body.supplier, body.kind, body.observation, body.q, body.since, body.until
+    )
+    return _notice_response(await service.novelties_notice(body.ids, filters))
 
 
 @router.get("/increase-requests", response_model=RequestPageResponse, summary="Increase requests")

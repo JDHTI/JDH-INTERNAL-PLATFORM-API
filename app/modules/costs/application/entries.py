@@ -16,6 +16,7 @@ from app.modules.costs.domain.entries import (
     ENTRY_SORTS,
     ENTRY_STATUSES,
     NOVELTY_STATUSES,
+    OK,
     EntryFilters,
     EntryLine,
     EntryPage,
@@ -25,6 +26,7 @@ from app.modules.costs.domain.entries import (
     Placement,
     fill_previous_prices,
     filter_options,
+    same_supplier,
     with_status,
 )
 from app.modules.costs.domain.ports import EntrySource, EntryWindow, NoveltyRepository
@@ -83,7 +85,13 @@ def matches(row: EntryRow, filters: EntryFilters) -> bool:
     """Whether a line passes every filter but the status ones."""
 
     line = row.line
-    if filters.supplier and line.supplier_code != filters.supplier.strip():
+    if filters.supplier and not same_supplier(
+        line.supplier_code, line.supplier_nit, filters.supplier
+    ):
+        return False
+    if filters.without_reason and (
+        line.status == OK or (row.novelty is not None and row.novelty.reason_id is not None)
+    ):
         return False
     if filters.co and not _same_center(line.co, filters.co):
         return False

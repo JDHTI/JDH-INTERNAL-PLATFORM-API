@@ -22,7 +22,7 @@ from __future__ import annotations
 
 import re
 import time
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from datetime import date
 from decimal import Decimal
 
@@ -230,6 +230,19 @@ class WarehouseEntrySource:
         query, _ = await self._query("e.compra_linea_key = $1")
         rows = await self._fetch(query, line_key)
         return line_from_row(rows[0]) if rows else None
+
+    async def lines_by_keys(self, line_keys: Sequence[str]) -> list[EntryLine]:
+        """Several purchase entry lines by key, in one read (none for a voided one).
+
+        Raises:
+            DependencyUnavailableError: The warehouse did not answer.
+        """
+
+        if not line_keys:
+            return []
+        query, _ = await self._query("e.compra_linea_key = any($1::text[])")
+        rows = await self._fetch(query, list(line_keys))
+        return [line_from_row(row) for row in rows]
 
 
 __all__ = ["OPTIONAL_COLUMNS", "WarehouseEntrySource", "line_from_row"]

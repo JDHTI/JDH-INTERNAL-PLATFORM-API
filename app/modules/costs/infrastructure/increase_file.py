@@ -62,6 +62,7 @@ from app.modules.costs.domain.increases import (
     as_fraction,
     clean_scope,
 )
+from app.modules.costs.domain.supplier_novelties import SupplierNotice
 
 SHEET = "Maestra_Costos"
 REASONS_SHEET = "Motivos"
@@ -390,9 +391,33 @@ _FIELDS = {
     _key("PVP sin IVA"): "public_price",
     _key("OBSERVACIONES"): "observation",
     _key("Estado"): "accepted",
+    _key("Desc. item"): "description",
+    _key("Descripcion"): "description",
 }
 _REQUIRED = ("sku", "new_cost")
 _LABELS = {"sku": "Referencia", "new_cost": "Costo Nuevo sin Impuesto Saludable"}
+
+
+def _observation(value: Any) -> str | None:
+    """The supplier's «OBSERVACIONES», upper case, spaces as underscores for the list values
+    («Cambio de referencia» is ``CAMBIO_DE_REFERENCIA``)."""
+
+    text = clean_text(value)
+    if not text:
+        return None
+    plain = unicodedata.normalize("NFKD", text).encode("ascii", "ignore").decode().upper()
+    joined = "_".join(plain.split())
+    return joined if joined in OBSERVATIONS else " ".join(text.upper().split())[:500]
+
+
+def _no_cost(cells: dict[str, Any]) -> bool:
+    """No new cost, or 0 (a discontinued product: «Variación -100 %»)."""
+
+    try:
+        cost = parse_money(cells.get("new_cost"))
+    except CellError:
+        return False
+    return cost is None or cost <= 0
 
 
 class IncreaseWorkbookReader:
@@ -426,6 +451,7 @@ class IncreaseWorkbookReader:
         header_at, columns = self._header(rows)
         lines: list[LineInput] = []
         issues: list[RowIssue] = []
+        notices: list[SupplierNotice] = []
         rows_read = 0
         for offset, values in enumerate(rows[header_at + 1 :], start=header_at + 2):
             cells = {
@@ -435,14 +461,22 @@ class IncreaseWorkbookReader:
             if all(value in (None, "") for value in cells.values()):
                 continue
             rows_read += 1
+            sku = clean_text(cells.get("sku"))
+            description = clean_text(cells.get("description"))
+            observation = _observation(cells.get("observation"))
+            # A row the supplier marked («DESCONTINUADO» …) is a supplier novelty; with no new
+            # cost (or 0) it is only that, not an increase with a problem (2026-11-30).
+            if sku and observation and (observation in OBSERVATIONS or _no_cost(cells)):
+                notices.append(SupplierNotice(offset, sku, description, observation))
+                if _no_cost(cells):
+                    continue
             parsed, problems = self._row(cells)
-            sku = parsed.get("sku")
             for problem in problems:
-                issues.append(RowIssue(offset, sku, problem))
+                issues.append(RowIssue(offset, sku, problem, description))
             if parsed.get("new_cost") is None or problems:
                 continue
-            lines.append(LineInput(row_number=offset, **parsed))
-        return WorkbookRows(rows_read, tuple(lines), tuple(issues))
+            lines.append(LineInput(row_number=offset, description=description, **parsed))
+        return WorkbookRows(rows_read, tuple(lines), tuple(issues), tuple(notices))
 
     def _header(self, rows: list[tuple]) -> tuple[int, dict[str, int]]:
         for position, values in enumerate(rows[:20]):
@@ -520,8 +554,7 @@ class IncreaseWorkbookReader:
             problems.append(f"Regional desconocida: {raw_regional}; elija una de la lista")
         else:
             parsed["regional"] = regional
-        observation = clean_text(cells.get("observation"))
-        parsed["observation"] = observation.upper()[:500] if observation else None
+        parsed["observation"] = _observation(cells.get("observation"))
         state = clean_text(cells.get("accepted"))
         parsed["accepted"] = (state or "").strip().upper() != "NO"
         return parsed, problems

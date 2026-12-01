@@ -53,7 +53,29 @@ from app.modules.costs.domain.ports import (
     SupplierItemSource,
     WorkbookReader,
 )
-from app.modules.costs.infrastructure.notice_file import NoticeRow, notice_name, notice_workbook
+from app.modules.costs.domain.supplier_novelties import (
+    INACTIVE,
+    MAX_NOTICE_NOVELTIES,
+    SUPPLIER,
+    NoveltyDraft,
+    SupplierNotice,
+    SupplierNovelty,
+    SupplierNoveltyFilters,
+    SupplierNoveltyPage,
+    item_state,
+)
+from app.modules.costs.domain.supplier_novelties import KINDS as NOVELTY_KINDS
+from app.modules.costs.domain.supplier_novelties import MAX_PAGE_SIZE as NOVELTIES_MAX_PAGE
+from app.modules.costs.infrastructure.notice_file import (
+    INACTIVE_REFERENCE,
+    LOADED,
+    PENDING,
+    SUPPLIER_NOVELTY,
+    NoticeRow,
+    notice_name,
+    notice_workbook,
+    novelties_notice_name,
+)
 from app.modules.identity.domain.principal import Principal
 
 logger = logging.getLogger(__name__)
@@ -75,6 +97,38 @@ class LineChanges:
     regular_discount_pct: Decimal | None = None
     public_price: Decimal | None = None
     observation: str | None = None
+
+
+@dataclass(frozen=True)
+class Notice:
+    """A notice workbook and what it has: its rows, the increases not yet in SIESA and the
+    supplier novelties."""
+
+    name: str
+    content: bytes
+    rows: int
+    pending: int
+    novelties: int
+
+
+def _label(code: str | None, name: str | None) -> str | None:
+    """``50 - ASCENDER S.A.``."""
+
+    return " - ".join(part for part in (code, name) if part) or None
+
+
+def _novelty_row(novelty: SupplierNovelty) -> NoticeRow:
+    return NoticeRow(
+        increased_on=None,
+        loaded_on=None,
+        state=SUPPLIER_NOVELTY if novelty.kind == SUPPLIER else INACTIVE_REFERENCE,
+        sku=novelty.sku,
+        supplier=_label(novelty.supplier_code, novelty.supplier_name),
+        description=novelty.description,
+        variation_pct=None,
+        analysis=novelty.observation or novelty.item_state,
+        price=None,
+    )
 
 
 def _clean_note(note: str | None) -> str | None:
@@ -212,22 +266,79 @@ class IncreaseService:
 
     def _lines(
         self, items: Sequence[SupplierItem], inputs: Sequence[LineInput]
-    ) -> tuple[list[RequestLine], list[RowIssue]]:
+    ) -> tuple[list[RequestLine], list[RowIssue], list[LineInput]]:
+        """The good lines, the problems of the rest, and the rows of references that are not
+        active products of the supplier (their issue is written once SIESA names them)."""
+
         by_sku = {item.sku: item for item in items}
         lines: list[RequestLine] = []
         issues: list[RowIssue] = []
+        missing: list[LineInput] = []
         scoped = scope_problems(inputs)
         for position, values in enumerate(inputs):
             row = values.row_number or position + 1
-            problems = [*_check_values(values), *scoped.get(position, [])]
             item = by_sku.get(values.sku)
             if item is None:
-                problems.append("La referencia no es un producto activo del proveedor")
+                missing.append(values)
+                continue
+            problems = [*_check_values(values), *scoped.get(position, [])]
             if problems:
-                issues.extend(RowIssue(row, values.sku, problem) for problem in problems)
+                issues.extend(
+                    RowIssue(row, values.sku, problem, item.description) for problem in problems
+                )
                 continue
             lines.append(build_line(uuid4(), item, values))
-        return with_coverage(lines), issues
+        return with_coverage(lines), issues, missing
+
+    async def _novelties(
+        self,
+        code: str,
+        items: Sequence[SupplierItem],
+        missing: Sequence[LineInput],
+        notices: Sequence[SupplierNotice],
+    ) -> tuple[list[NoveltyDraft], list[RowIssue]]:
+        """The supplier novelties of a workbook and the issues of its inactive references, each
+        named by SIESA (or the workbook when SIESA does not know it)."""
+
+        by_sku = {item.sku: item for item in items}
+        unknown = sorted(
+            {values.sku for values in missing} | {n.sku for n in notices if n.sku not in by_sku}
+        )
+        products = await self.items_source.describe(unknown) if unknown else {}
+        drafts: list[NoveltyDraft] = []
+        issues: list[RowIssue] = []
+        for values in missing:
+            product = products.get(values.sku)
+            name = (product.description if product else None) or values.description
+            state = item_state(product, code)
+            issues.append(
+                RowIssue(
+                    values.row_number or 0,
+                    values.sku,
+                    f"La referencia no es un producto activo del proveedor ({state})",
+                    name,
+                )
+            )
+            drafts.append(
+                NoveltyDraft(
+                    values.sku, INACTIVE, name, values.observation, state, values.row_number
+                )
+            )
+        for notice in notices:
+            item = by_sku.get(notice.sku)
+            product = products.get(notice.sku)
+            name = (
+                (item.description if item else None)
+                or (product.description if product else None)
+                or notice.description
+            )
+            state = item.state if item else item_state(product, code)
+            drafts.append(
+                NoveltyDraft(
+                    notice.sku, SUPPLIER, name, notice.observation, state, notice.row_number
+                )
+            )
+        return drafts, issues
 
     def _request(
         self,
@@ -274,8 +385,11 @@ class IncreaseService:
     ) -> UploadReport:
         """Read a returned «MAESTRA»: the rows with a new cost become a request in review.
 
-        With ``apply`` false nothing is stored (a simulation). One problem blocks the load.
-        ``support`` (the supplier's letter or email) is optional; a simulation only checks its
+        With ``apply`` false nothing is stored (a simulation). A row with a problem is left out
+        and listed; the good rows still load (2026-11-30). The references that are not active
+        products of the supplier (named by SIESA) and the rows marked in «OBSERVACIONES»
+        («DESCONTINUADO» …) are kept apart as supplier novelties. ``support`` (the supplier's
+        letter or email) is optional and goes with the request; a simulation only checks its
         type and size.
 
         Raises:
@@ -300,15 +414,17 @@ class IncreaseService:
         code = (supplier_code or "").strip()
         items = await self._items(code)
         read = await asyncio.to_thread(self.reader.read, filename, content)
-        if not read.lines and not read.issues:
+        if not read.lines and not read.issues and not read.notices:
             raise InvalidInputError("El archivo no trae ningún costo nuevo")
         if len(read.lines) > MAX_LINES:
             raise InvalidInputError(f"El archivo pasa de {MAX_LINES} referencias con costo nuevo")
-        lines, issues = self._lines(items, read.lines)
-        issues = [*read.issues, *issues]
+        lines, issues, missing = self._lines(items, read.lines)
+        drafts, inactive = await self._novelties(code, items, missing, read.notices)
+        issues = [*read.issues, *issues, *inactive]
         issues.sort(key=lambda issue: issue.row_number)
         request_id = None
-        if apply and not issues:
+        recorded = 0
+        if apply and lines:
             request_id = uuid4()
             stored = await self._store_support(principal, request_id, support) if support else None
             key = f"costs/increase-requests/{request_id}.xlsx"
@@ -339,13 +455,26 @@ class IncreaseService:
                 if stored is not None:
                     await self._drop(stored.storage_key)
                 raise
+        if apply and drafts:
+            recorded = await self.repository.record_novelties(
+                code,
+                supplier_name(items[0].supplier_label),
+                drafts,
+                request_id,
+                filename or "maestra.xlsx",
+                principal.email,
+                self.today(),
+                self.clock(),
+            )
         return UploadReport(
-            applied=request_id is not None,
+            applied=request_id is not None or recorded > 0,
             supplier_code=code,
             rows_read=read.rows_read,
             lines=tuple(lines),
             issues=tuple(issues[:MAX_REPORTED_ISSUES]),
             request_id=request_id,
+            novelties=tuple(drafts),
+            novelties_recorded=recorded,
         )
 
     async def create(
@@ -371,7 +500,15 @@ class IncreaseService:
             raise InvalidInputError(f"Máximo {MAX_LINES} referencias por solicitud")
         code = (supplier_code or "").strip()
         items = await self._items(code)
-        lines, issues = self._lines(items, inputs)
+        lines, issues, missing = self._lines(items, inputs)
+        issues += [
+            RowIssue(
+                values.row_number or position + 1,
+                values.sku,
+                "La referencia no es un producto activo del proveedor",
+            )
+            for position, values in enumerate(missing)
+        ]
         if issues:
             detail = "; ".join(f"{issue.sku or '-'}: {issue.problem}" for issue in issues[:20])
             raise InvalidInputError(f"Hay referencias con problemas: {detail}")
@@ -430,16 +567,18 @@ class IncreaseService:
         *,
         all_approved: bool = False,
         supplier: str | None = None,
-    ) -> tuple[str, bytes, int, int]:
+    ) -> Notice:
         """The notice of the picked requests (or every approved one, of a supplier when
-        given): one row per approved line SIESA already has, with the day it got it.
+        given), to warn Comercial in time (2026-11-30):
 
-        Returns:
-            tuple: File name, the workbook, the rows in it and the approved lines left out
-            because SIESA does not have them yet.
+        - one row per approved line, loaded in SIESA or not: its increase date, the day SIESA
+          got it (empty while pending) and «Estado SIESA»;
+        - one row per supplier novelty the requests reported («DESCONTINUADO» …), with the
+          observation as «Analisis».
 
         Raises:
-            InvalidInputError: Nothing picked, too many, or no line loaded in SIESA.
+            InvalidInputError: Nothing picked, too many, or neither an approved line nor a
+                novelty in them.
         """
 
         if all_approved:
@@ -465,39 +604,98 @@ class IncreaseService:
         ]
         history = await self.ledger.rows([line.ledger_id for _, line in lines])
         rows: list[NoticeRow] = []
-        skipped = 0
+        pending = 0
         for request, line in lines:
             loaded = history.get(line.ledger_id)
-            if loaded is None or loaded.system_updated_on is None:
-                skipped += 1
-                continue
-            supplier_label = " - ".join(
-                part for part in (request.supplier_code, request.supplier_name) if part
-            )
-            change = loaded.status or line.change
+            loaded_on = loaded.system_updated_on if loaded else None
+            if loaded_on is None:
+                pending += 1
+            change = (loaded.status if loaded else None) or line.change
             rows.append(
                 NoticeRow(
-                    loaded_on=loaded.system_updated_on,
+                    increased_on=line.increased_on,
+                    loaded_on=loaded_on,
+                    state=LOADED if loaded_on else PENDING,
                     sku=line.sku,
-                    supplier=supplier_label or None,
+                    supplier=_label(request.supplier_code, request.supplier_name),
                     description=line.description,
                     variation_pct=(
                         loaded.variation_pct
-                        if loaded.variation_pct is not None
+                        if loaded is not None and loaded.variation_pct is not None
                         else line.variation_pct
                     ),
                     analysis=CHANGE_LABELS.get(change or ""),
-                    price=loaded.price,
+                    price=loaded.price if loaded else None,
                 )
             )
-        if not rows:
+        novelties = await self.repository.novelties_for(
+            request_ids=[request.id for request in requests if request is not None],
+            kind=SUPPLIER,
+            limit=MAX_NOTICE_NOVELTIES,
+        )
+        if not rows and not novelties:
             raise InvalidInputError(
-                "Ninguna alza de las solicitudes elegidas está cargada en SIESA todavía; "
-                "confirma su cargue en el acumulado"
+                "Las solicitudes elegidas no tienen alzas aprobadas ni novedades del proveedor"
             )
         rows.sort(key=lambda row: (row.supplier or "", row.sku))
+        rows += [_novelty_row(novelty) for novelty in novelties]
         content = await asyncio.to_thread(notice_workbook, rows)
-        return notice_name(self.today()), content, len(rows), skipped
+        return Notice(notice_name(self.today()), content, len(rows), pending, len(novelties))
+
+    # --- Supplier novelties ---
+
+    async def novelties(
+        self, filters: SupplierNoveltyFilters, page: int, size: int
+    ) -> SupplierNoveltyPage:
+        """The supplier novelties, the last reported first, with the counts by kind.
+
+        Raises:
+            InvalidInputError: Unknown kind, a period that ends before it starts, or bad page.
+        """
+
+        if page < 1 or not 1 <= size <= NOVELTIES_MAX_PAGE:
+            raise InvalidInputError(f"Página inválida; el tamaño máximo es {NOVELTIES_MAX_PAGE}")
+        return await self.repository.novelties(self._novelty_filters(filters), page, size)
+
+    @staticmethod
+    def _novelty_filters(filters: SupplierNoveltyFilters) -> SupplierNoveltyFilters:
+        if filters.kind is not None and filters.kind not in NOVELTY_KINDS:
+            raise InvalidInputError("Tipo de novedad desconocido")
+        if filters.since and filters.until and filters.since > filters.until:
+            raise InvalidInputError("La fecha inicial es posterior a la final")
+        observation = " ".join((filters.observation or "").upper().split()) or None
+        return replace(
+            filters,
+            supplier=(filters.supplier or "").strip() or None,
+            observation=observation,
+            q=(filters.q or "").strip() or None,
+        )
+
+    async def novelties_notice(
+        self, ids: Sequence[UUID] = (), filters: SupplierNoveltyFilters | None = None
+    ) -> Notice:
+        """A notice of supplier novelties only: the picked ones, or every one of the filters.
+
+        Raises:
+            InvalidInputError: Nothing picked or found, or too many.
+        """
+
+        if not ids and filters is None:
+            raise InvalidInputError("Elige al menos una novedad")
+        found = await self.repository.novelties_for(
+            ids=list(dict.fromkeys(ids)),
+            filters=None if ids else self._novelty_filters(filters or SupplierNoveltyFilters()),
+            limit=MAX_NOTICE_NOVELTIES + 1,
+        )
+        if not found:
+            raise InvalidInputError("No hay novedades para el comunicado")
+        if len(found) > MAX_NOTICE_NOVELTIES:
+            raise InvalidInputError(
+                f"El comunicado lleva hasta {MAX_NOTICE_NOVELTIES} novedades; filtra por proveedor"
+            )
+        rows = [_novelty_row(novelty) for novelty in found]
+        content = await asyncio.to_thread(notice_workbook, rows)
+        return Notice(novelties_notice_name(self.today()), content, len(rows), 0, len(rows))
 
     # --- The supplier's support ---
 
@@ -756,4 +954,4 @@ class IncreaseService:
             logger.warning("Could not remove increase file %s", key)
 
 
-__all__ = ["MAX_PAGE_SIZE", "IncreaseService", "LineChanges"]
+__all__ = ["MAX_PAGE_SIZE", "IncreaseService", "LineChanges", "Notice"]

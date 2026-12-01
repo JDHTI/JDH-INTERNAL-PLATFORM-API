@@ -16,6 +16,7 @@ from decimal import Decimal
 from app.core.errors import DependencyUnavailableError
 from app.infrastructure.data_provider import DataProviderConnection, DataProviderUnavailable
 from app.modules.costs.domain.increases import SupplierItem, as_fraction, with_tax
+from app.modules.costs.domain.supplier_novelties import ProductInfo
 
 _IDENTIFIER = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
 
@@ -115,6 +116,39 @@ class WarehouseSupplierItems:
                 "No se pudieron leer los productos del proveedor en el DWH"
             ) from exc
         return [item_from_row(row) for row in rows]
+
+    async def describe(self, skus: list[str]) -> dict[str, ProductInfo]:
+        """What SIESA says of some references, whatever their state or supplier: the name of
+        the ones a supplier sent that are not its active products.
+
+        Raises:
+            DependencyUnavailableError: The warehouse did not answer.
+        """
+
+        if not skus:
+            return {}
+        query = (
+            f"select distinct on (sku) sku, descripcion, estado, cod_proveedor "
+            f"from {self.schema}.productos where sku = any($1::text[]) "
+            "order by sku, (estado = 'A') desc"
+        )
+        try:
+            rows = await self.connection.fetch(query, list(skus), timeout=self.timeout)
+        except DataProviderUnavailable as exc:
+            raise DependencyUnavailableError(
+                "No se pudieron leer los productos del proveedor en el DWH"
+            ) from exc
+        found: dict[str, ProductInfo] = {}
+        for row in rows:
+            sku = _text(row["sku"])
+            if sku:
+                found[sku] = ProductInfo(
+                    sku=sku,
+                    description=_text(row["descripcion"]),
+                    active=_text(row["estado"]) == "A",
+                    supplier_code=_text(row["cod_proveedor"]),
+                )
+        return found
 
 
 __all__ = ["WarehouseSupplierItems", "item_from_row"]

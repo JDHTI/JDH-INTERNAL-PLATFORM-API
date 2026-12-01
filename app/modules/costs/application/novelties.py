@@ -4,7 +4,7 @@ job that copies them from the warehouse."""
 from __future__ import annotations
 
 import logging
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal, InvalidOperation
@@ -58,6 +58,8 @@ logger = logging.getLogger(__name__)
 
 MAX_PAGE_SIZE = 200
 MAX_REASON_NAME = 120
+# Entry lines that take one reason at once (the analysis' multiple selection).
+MAX_LINES_AT_ONCE = 500
 _BOGOTA = ZoneInfo("America/Bogota")
 
 
@@ -342,6 +344,52 @@ class NoveltyService:
             novelty = await self.get(novelty_id)
         return await self._give_reason(principal, novelty, reason)
 
+    async def set_reason_for_lines(
+        self, principal: Principal, line_keys: Sequence[str], reason_id: UUID | None
+    ) -> list[Novelty]:
+        """Give several entry lines of the analysis the same reason (2026-11-30).
+
+        The lines the platform does not keep yet are read from the warehouse at once and kept
+        as novelties. Taking a reason away (``None``) only touches the lines that have one.
+
+        Raises:
+            ForbiddenError: The caller manages neither the entries nor the novelties.
+            InvalidInputError: No lines, too many, or a switched-off reason.
+            NotFoundError: No such reason, or lines the warehouse does not have.
+        """
+
+        await self._require_reason_setter(principal)
+        keys = list(dict.fromkeys(key.strip() for key in line_keys if key and key.strip()))
+        if not keys:
+            raise InvalidInputError("Elige al menos una entrada")
+        if len(keys) > MAX_LINES_AT_ONCE:
+            raise InvalidInputError(
+                f"Se pueden asignar hasta {MAX_LINES_AT_ONCE} entradas a la vez"
+            )
+        reason = await self._reason(reason_id)
+        kept = {key: await self.repository.get_by_line(key) for key in keys}
+        absent = [key for key, novelty in kept.items() if novelty is None]
+        if absent and reason is not None:
+            lines = {line.line_key: line for line in await self.source.lines_by_keys(absent)}
+            unknown = [key for key in absent if key not in lines]
+            if unknown:
+                raise NotFoundError(f"{len(unknown)} entrada(s) no están en el DWH")
+            for key in absent:
+                line = lines[key]
+                kind = kind_of(entry_status(line.unit_price, line.quotation, self.threshold))
+                status = derive_status(
+                    kind=kind, voided=False, reason_needs_credit_note=None, has_credit_note=False
+                )
+                novelty_id = await self.repository.create(
+                    line, kind, status, principal.email, self.clock()
+                )
+                kept[key] = await self.get(novelty_id)
+        return [
+            await self._give_reason(principal, novelty, reason)
+            for novelty in kept.values()
+            if novelty is not None
+        ]
+
     # --- Credit notes ---
 
     async def attach_credit_note(
@@ -565,4 +613,11 @@ class NoveltyService:
         ).as_dict()
 
 
-__all__ = ["MAX_PAGE_SIZE", "NoveltyService", "UploadedFile", "clean_amount", "clean_number"]
+__all__ = [
+    "MAX_LINES_AT_ONCE",
+    "MAX_PAGE_SIZE",
+    "NoveltyService",
+    "UploadedFile",
+    "clean_amount",
+    "clean_number",
+]

@@ -28,6 +28,13 @@ from app.modules.costs.domain.novelties import (
     StoredCreditNote,
     SyncChange,
 )
+from app.modules.costs.domain.supplier_novelties import (
+    NoveltyDraft,
+    ProductInfo,
+    SupplierNovelty,
+    SupplierNoveltyFilters,
+    SupplierNoveltyPage,
+)
 from app.modules.identity.domain.principal import Principal
 
 
@@ -47,6 +54,10 @@ class EntrySource(Protocol):
     async def lines(self, since: date, until: date) -> EntryWindow: ...
 
     async def line(self, line_key: str) -> EntryLine | None: ...
+
+    async def lines_by_keys(self, line_keys: Sequence[str]) -> list[EntryLine]:
+        """Several purchase entry lines by key, read at once (the voided ones are missing)."""
+        ...
 
     async def centers(self) -> dict[str, str]: ...
 
@@ -179,6 +190,10 @@ class SupplierItemSource(Protocol):
         self, supplier_code: str, skus: list[str] | None = None
     ) -> list[SupplierItem]: ...
 
+    async def describe(self, skus: list[str]) -> dict[str, ProductInfo]:
+        """What SIESA says of references whatever their state or supplier."""
+        ...
+
 
 @dataclass(frozen=True)
 class LedgerEntry:
@@ -256,6 +271,39 @@ class IncreaseRepository(Protocol):
         note: str | None,
         ledger_ids: Mapping[UUID, UUID],
     ) -> None: ...
+
+    # --- supplier novelties ---
+
+    async def record_novelties(
+        self,
+        supplier_code: str,
+        supplier_name: str | None,
+        drafts: Sequence[NoveltyDraft],
+        request_id: UUID | None,
+        file_name: str | None,
+        actor: str,
+        day: date,
+        now: datetime,
+    ) -> int:
+        """Keep the novelties of a workbook: one row per supplier, reference and kind, refreshed
+        when reported again. Returns how many rows were written."""
+        ...
+
+    async def novelties(
+        self, filters: SupplierNoveltyFilters, page: int, size: int
+    ) -> SupplierNoveltyPage: ...
+
+    async def novelties_for(
+        self,
+        *,
+        ids: Sequence[UUID] = (),
+        request_ids: Sequence[UUID] = (),
+        filters: SupplierNoveltyFilters | None = None,
+        kind: str | None = None,
+        limit: int,
+    ) -> list[SupplierNovelty]:
+        """Novelties by id, by the request that last reported them, or by filters."""
+        ...
 
 
 __all__ = [

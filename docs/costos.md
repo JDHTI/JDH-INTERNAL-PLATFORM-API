@@ -151,6 +151,7 @@ antivirus.
 | `GET /entries` | `analisis-entradas` | ver abajo |
 | `GET /entries/options` | `analisis-entradas` | C.O. y bodegas con entradas en el periodo (`since`, `until`; mismos valores por defecto y tope que `/entries`), para los desplegables. Ver abajo |
 | `PUT /entries/{line_key}/reason` | manage de `analisis-entradas` o `novedades-compras` | `{reason_id \| null}`; crea la novedad si no existía; devuelve la novedad |
+| `PUT /entries/reason` | manage de `analisis-entradas` o `novedades-compras` | Selección múltiple (2026-11-30): `{line_keys: [...] (hasta 500), reason_id \| null}`. El mismo motivo para todas; las que no eran novedad se leen del DWH en una sola consulta y se guardan. Devuelve `{updated, items}` (las novedades) |
 | `GET /novelties` | `novedades-compras` | ver abajo |
 | `GET /novelties/options` | `novedades-compras` | C.O. y bodegas de las novedades del periodo (`since`, `until`; sin fechas, de todas), para los desplegables de la bandeja |
 | `GET /novelties/{id}` | `analisis-entradas` o `novedades-compras` | novedad con `events` |
@@ -165,7 +166,10 @@ antivirus.
 - **Filtros:**
   - `q`: prefijo de referencia, o texto de la descripción, el documento, la OC o la factura;
   - `status` (`ok`, `novedad`, `sin_cotizacion`) o `novelty=true`;
-  - `supplier`: código del proveedor comercial, elegido con `GET /commercial/suppliers`;
+  - `without_reason=true`: solo las novedades que aún no tienen motivo (2026-11-30);
+  - `supplier`: código del proveedor comercial (elegido con `GET /commercial/suppliers`) **o el
+    NIT que facturó**, con o sin dígito de verificación y puntos (`890928577`, `890.928.577-1`).
+    El mismo parámetro sirve en `GET /novelties`;
   - `co` (`3` y `003` son el mismo), `warehouse` y `reason_id`.
 - **Orden:** `sort` es `date`, `difference`, `difference_pct`, `amount`, `sku` o `supplier`,
   con `order` `asc` o `desc` (por defecto, fecha descendente). Las diferencias ordenan por
@@ -298,7 +302,41 @@ Reglas, revisadas por referencia al cargar:
 - «Estado» = NO deja la línea por fuera.
 - **Problemas por fila:** referencia que no es un producto activo del proveedor, Regional
   desconocida o que rompe las reglas de arriba, números ilegibles o porcentajes fuera de rango.
-  Se reportan con su fila de la hoja, y uno solo bloquea la carga.
+  Se reportan con su fila de la hoja y la descripción del ítem. **Desde el 2026-11-30 no frenan
+  la carga:** esa fila queda por fuera y las buenas se cargan. `blocked` solo es verdadero
+  cuando no queda nada que guardar.
+- **Referencias inactivas:** la que no es un producto activo del proveedor se nombra con la
+  descripción de SIESA (o la del libro, «Desc. item», si SIESA no la conoce) y su estado
+  (`Inactivo`, `De otro proveedor`, `No existe en SIESA`), y se guarda como novedad de proveedor
+  (ver abajo).
+- **Filas marcadas por el proveedor:** una fila con OBSERVACIONES de la lista (DESCONTINUADO,
+  CAMBIO_DE_REFERENCIA, DUPLICADO) es una novedad del proveedor. Si no trae costo nuevo o trae 0
+  (el «-100 %» de un descontinuado), es solo eso y no un error; si trae un costo válido, además
+  carga su alza.
+
+### Novedades de proveedor (2026-11-30)
+
+Lo que la MAESTRA dice además de las alzas queda aparte, en `cost_supplier_novelties`
+(migración `0101`). Es insumo para:
+- ver las referencias que JDH descodificó;
+- avisar a Comercial;
+- que la plataforma de pedidos y el e-commerce dejen de ofrecer el producto descontinuado, o lo
+  oculten cuando su inventario quede en 0. Esa integración se hace aparte; la lista ya está
+  disponible.
+
+**Tipos de novedad:**
+- `referencia_inactiva` («Referencia inactiva en JDH»): una fila con una referencia que no es un
+  producto activo del proveedor.
+- `novedad_proveedor` («Novedad del proveedor»): una fila que el proveedor marcó en
+  OBSERVACIONES.
+
+**Cómo se guardan:**
+- Hay una fila por proveedor + referencia + tipo. Una MAESTRA posterior que la reporta de nuevo
+  la refresca: observación, descripción (sin perder la que tenía), estado, solicitud, archivo,
+  fila y última fecha. `times_reported` la cuenta.
+- Se guardan al aplicar la carga, aunque el libro no cargue ninguna alza; en ese caso quedan sin
+  solicitud. Una simulación las lista en `novelties` sin guardarlas.
+- Las ve y las descarga quien lee `alzas-proveedor`.
 
 ### Revisión y paso al acumulado
 
@@ -330,14 +368,25 @@ Una vez SIESA tiene los costos nuevos (el lote de cargue confirmado en el acumul
 [`alzas-precios.md`](alzas-precios.md)), el área envía por correo el **comunicado**: el libro
 `Comunicado Alza de precios proveedor <dd-mm-aaaa>.xlsx`, como el del área del 2026-11-18.
 
-- **Qué solicitudes:** las aprobadas que se eligen una a una, o todas las aprobadas (de un
-  proveedor), como en el cotizador.
-- **Qué filas:** una por línea aprobada **que SIESA ya tiene** (decisión del 2026-11-25). Las
-  que aún no están cargadas quedan por fuera y se cuentan (`X-Notice-Skipped`); si ninguna está
-  cargada, responde 422. Cada solicitud dice cuántas lleva (`loaded_count`).
-- **Columnas:** las del área: «Fecha de actualizacion Sistema» (el día del cargue), «Referencia»,
-  «PROVEEDOR» (`50 - ASCENDER S.A.`), «Desc. Item», «Variacion %», «Analisis» (SUBIO, BAJO,
-  ESTABLE) y «Precio Nuevo» (el precio Lista 1 del acumulado). Por proveedor y referencia.
+- **Qué solicitudes:** las que se eligen una a una, o todas las aprobadas (de un proveedor),
+  como en el cotizador.
+- **Qué filas (desde el 2026-11-30, para avisar con tiempo):**
+  - una por línea aprobada, **esté o no cargada en SIESA**. «Estado SIESA» dice `Cargada en
+    SIESA` o `Pendiente de cargue`, y `X-Notice-Pending` cuenta las pendientes. Antes solo
+    salían las cargadas;
+  - después, una por cada novedad del proveedor (DESCONTINUADO …) que reportaron las solicitudes
+    elegidas, con «Estado SIESA» = `Novedad del proveedor` y la observación en «Analisis»
+    (`X-Notice-Novelties`).
+  - 422 solo si no hay ni alzas aprobadas ni novedades. `X-Notice-Skipped` queda en 0 por
+    compatibilidad.
+- **Columnas:** «Fecha de incremento» (la del proveedor), «Fecha de actualizacion Sistema» (el
+  día del cargue; vacía si está pendiente), «Estado SIESA», «Referencia», «PROVEEDOR»
+  (`50 - ASCENDER S.A.`), «Desc. Item», «Variacion %», «Analisis» (SUBIO, BAJO, ESTABLE, o la
+  observación de la novedad) y «Precio Nuevo» (el precio Lista 1 del acumulado, calculado al
+  aprobar). Las alzas van por proveedor y referencia, y las novedades al final.
+- **Comunicado solo de novedades:** desde la pantalla de novedades, `POST
+  /costs/supplier-novelties/notice` genera `Comunicado novedades proveedor <dd-mm-aaaa>.xlsx`
+  con el mismo formato.
 - **Dos cambios frente al archivo del área:** la fecha va `dd/mm/aaaa` (la del área era
   `mm-dd-yy`) y la variación lleva dos decimales (2,34 % y no 2 %).
 - Lo genera quien lee `alzas-proveedor`.
@@ -368,12 +417,12 @@ La solicitud guarda el soporte del proveedor: la carta o el correo del alza.
 | --- | --- |
 | `GET /items?supplier_code=&q=` | Productos activos del proveedor con su costo anterior, para el formulario |
 | `GET /template?supplier_code=` | La MAESTRA del proveedor (`Content-Disposition` con el nombre del área) |
-| `POST /upload?supplier_code=&apply=` | Multipart `file` (y `note` y `support` opcionales). Sin `apply`, simula. Devuelve `{applied, blocked, supplier_code, rows_read, lines, issues[{row_number, sku, problem}], request_id}` |
+| `POST /upload?supplier_code=&apply=` | Multipart `file` (y `note` y `support` opcionales). Sin `apply`, simula. Devuelve `{applied, blocked, supplier_code, rows_read, lines, issues[{row_number, sku, problem, description}], request_id, novelties[{sku, kind, kind_label, description, observation, item_state, row_number}], novelties_recorded}`. Las filas con problemas quedan por fuera y las buenas cargan |
 | `POST /` | Formulario manual: `{supplier_code, note?, lines: [{sku, new_cost, increased_on, regional? (NACIONAL por defecto), public_price?, supplier_sku?, ean?, icui_pct?, ibua?, regular_discount_pct?, observation?}]}`. Una referencia puede ir en varias líneas con regionales distintas. 201 con la solicitud |
 | `GET /?status=&supplier=&page=&size=` | Solicitudes, la más reciente primero, con `counts` por estado |
 | `GET /{id}` | Solicitud con `lines` |
 | `GET /{id}/file` | El libro que devolvió el proveedor |
-| `POST /notice` | `{request_ids: [...]}` o `{all: true, supplier?}`: el comunicado (`.xlsx`) con las líneas aprobadas que SIESA ya tiene. Encabezados `X-Notice-Rows` y `X-Notice-Skipped`. 422 si ninguna está cargada |
+| `POST /notice` | `{request_ids: [...]}` o `{all: true, supplier?}`: el comunicado (`.xlsx`) con las líneas aprobadas (cargadas o pendientes de SIESA) y las novedades del proveedor de esas solicitudes. Encabezados `X-Notice-Rows`, `X-Notice-Pending`, `X-Notice-Novelties` (y `X-Notice-Skipped` en 0). 422 si no hay nada que comunicar |
 | `GET /{id}/support?inline=` | El soporte (`inline=true` lo abre en el navegador). 404 sin soporte |
 | `PUT /{id}/support` | Multipart `file`: adjunta o reemplaza el soporte (`manage`, en revisión). 409 si ya se decidió; 422 si el archivo no sirve |
 | `DELETE /{id}/support` | Quita el soporte (`manage`, en revisión) |
@@ -395,3 +444,14 @@ La solicitud guarda el soporte del proveedor: la carta o el correo del alza.
 - **Revisión:** `accepted`, y `ledger_id` una vez aprobada.
 
 El acumulado (`GET /commercial/price-increases`) ahora trae `source` y `request_line_id`.
+
+### API de las novedades de proveedor (`/api/v1/costs/supplier-novelties`, clave `alzas-proveedor`)
+
+| Método y ruta | Uso |
+| --- | --- |
+| `GET /?supplier=&kind=&observation=&q=&since=&until=&page=&size=` | Las novedades, la última reportada primero. `kind` es `referencia_inactiva` o `novedad_proveedor`, `observation` p. ej. `DESCONTINUADO` (la lista de descontinuados para pedidos y e-commerce), `q` busca por referencia o descripción, y `since`/`until` filtran por el último reporte. Trae `counts` por tipo del filtro sin el tipo |
+| `POST /notice` | `{ids: [...]}` o los mismos filtros sin `ids`: `Comunicado novedades proveedor <dd-mm-aaaa>.xlsx` (hasta 2.000), con los encabezados `X-Notice-*` |
+
+**Cada novedad trae:** `id`, `supplier_code`, `supplier_name`, `sku`, `kind`, `kind_label`,
+`description`, `observation`, `item_state`, `request_id`, `file_name`, `row_number`,
+`first_reported_on`, `last_reported_on`, `times_reported`, `reported_by` y `updated_at`.
