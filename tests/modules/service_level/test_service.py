@@ -2,19 +2,24 @@
 
 from __future__ import annotations
 
-from datetime import date
+import io
+from datetime import date, timedelta
 from decimal import Decimal
 from uuid import uuid4
 
+import openpyxl
 import pytest
 
 from app.core.errors import ConflictError, ForbiddenError, InvalidInputError, NotFoundError
 from app.modules.identity.domain.principal import Principal
+from app.modules.service_level.application.reports import ReportService
 from app.modules.service_level.domain.entities import LineFilters
 from tests.modules.service_level.fakes import (
     DAY,
+    NOW,
     FakeRepository,
     FakeSource,
+    FakeStorage,
     line,
     make_service,
 )
@@ -201,6 +206,111 @@ async def test_the_dashboard_sums_by_co_day_and_responsible() -> None:
     assert [(g.name, g.totals.value_pending) for g in board.by_responsible] == [
         ("PROVEEDOR", Decimal(500))
     ]
+
+
+async def test_the_period_and_the_kpis_go_by_the_fulfilled_day() -> None:
+    # Placed in October, dispatched and fulfilled in November (2026-12-02).
+    service, _, _ = world(
+        line("late", order="1", day=date(2026, 10, 30), fulfilled=date(2026, 11, 3)),
+        line("same", order="2", day=date(2026, 11, 4), fulfilled=date(2026, 11, 4)),
+    )
+    await service.sync()
+    october = LineFilters(since=date(2026, 10, 1), until=date(2026, 10, 31))
+
+    board = await service.dashboard(NOVEMBER)
+    page = await service.lines(NOVEMBER, "order_date", False, 1, 50)
+
+    assert board.kpis.totals.orders == 2
+    assert [day for day, _ in board.daily] == [date(2026, 11, 3), date(2026, 11, 4)]
+    assert (await service.dashboard(october)).kpis.totals.orders == 0
+    assert [row.line.line_key for row in page.items] == ["late", "same"]
+    assert page.items[0].line.fulfilled_on == date(2026, 11, 3)
+
+
+async def test_the_report_has_the_kpis_and_every_line() -> None:
+    service, repository, _ = world(
+        line("short", order="1", ordered="10", dispatched="6", value="1000"),
+        line("full", order="1", value="3000", sku="2002"),
+        line("other", order="2", co="001", value="500"),
+    )
+    await service.sync()
+    await service.set_reason(PERSON, ["short"], repository.reason("AGOTADO PROVEEDOR").id, "lunes")
+
+    name, content, lines = await service.report(NOVEMBER)
+    assert lines == 3
+    pending_only = await service.report(
+        LineFilters(since=NOVEMBER.since, until=NOVEMBER.until, pending=True)
+    )
+
+    assert name == "Nivel de servicio 01-11-2026 a 26-11-2026.xlsx"
+    book = openpyxl.load_workbook(io.BytesIO(content))
+    assert book.sheetnames == ["Resumen", "Detalle"]
+    summary = [[cell.value for cell in row] for row in book["Resumen"].iter_rows()]
+    value_row = next(row for row in summary if row[0] == "Valor")
+    assert value_row[1:4] == [4500, 400, pytest.approx(1 - 400 / 4500)]
+    assert any(row[0] == "001 - ANTIOQUIA" for row in summary)
+    detail = list(book["Detalle"].iter_rows(values_only=True))
+    assert detail[0][:4] == ("C.O.", "Nombre C.O.", "Fecha pedido", "Fecha cumplido")
+    assert len(detail) == 4
+    short = next(row for row in detail[1:] if row[13] == 4)
+    assert short[20:23] == ("AGOTADO PROVEEDOR", "PROVEEDOR", "lunes")
+    assert len(list(openpyxl.load_workbook(io.BytesIO(pending_only[1]))["Detalle"].rows)) == 2
+
+
+async def test_a_report_too_large_asks_to_narrow(monkeypatch) -> None:
+    service, _, _ = world(line("a"), line("b", order="2"))
+    await service.sync()
+    monkeypatch.setattr("app.modules.service_level.application.service.MAX_REPORT_LINES", 1)
+
+    with pytest.raises(InvalidInputError, match="acota"):
+        await service.report(NOVEMBER)
+
+
+async def test_a_report_is_written_in_the_background_kept_and_forgotten(monkeypatch) -> None:
+    service, repository, _ = world(line("a"), line("b", order="2", ordered="5", dispatched="1"))
+    await service.sync()
+    storage = FakeStorage()
+    started: list = []
+    clock = [NOW]
+    reports = ReportService(
+        service,
+        repository,
+        storage,
+        start=lambda report_id, work: started.append(work),
+        clock=lambda: clock[0],
+    )
+    other = Principal(uuid4(), "otra@jdh.com.co", "Otra", False)
+    pending = LineFilters(since=NOVEMBER.since, until=NOVEMBER.until, pending=True, co="003")
+
+    asked = await reports.request(PERSON, pending)
+    with pytest.raises(NotFoundError):
+        await reports.file(PERSON, asked.id)
+    await started.pop()
+    done = await reports.get(PERSON, asked.id)
+    name, content = await reports.file(PERSON, asked.id)
+
+    assert asked.status == "procesando" and asked.filters == {"co": "003", "pending": True}
+    assert (done.status, done.lines) == ("terminado", 1) and done.size_bytes == len(content)
+    assert name == "Nivel de servicio 01-11-2026 a 26-11-2026.xlsx"
+    assert [item.id for item in await reports.list(PERSON)] == [asked.id]
+    assert await reports.list(other) == []
+    with pytest.raises(ForbiddenError):
+        await reports.get(other, asked.id)
+
+    monkeypatch.setattr("app.modules.service_level.application.service.MAX_REPORT_LINES", 0)
+    failed = await reports.request(PERSON, NOVEMBER)
+    await started.pop()
+    assert (await reports.get(PERSON, failed.id)).error.startswith("El reporte pasa de")
+
+    lost = await reports.request(PERSON, NOVEMBER)
+    started.pop().close()  # the process died before writing it
+    clock[0] = NOW + timedelta(hours=1)
+    assert (await reports.get(PERSON, lost.id)).status == "fallido"
+
+    clock[0] = NOW + timedelta(days=8)
+    await reports.request(PERSON, NOVEMBER)
+    started.pop().close()
+    assert asked.id not in repository.report_rows and not storage.objects
 
 
 async def test_a_breakdown_groups_and_checks_its_arguments() -> None:

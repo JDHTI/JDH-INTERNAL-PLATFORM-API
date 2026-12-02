@@ -6,10 +6,11 @@ from __future__ import annotations
 from datetime import date, datetime
 from decimal import Decimal
 from typing import Literal
+from urllib.parse import quote
 from uuid import UUID
 
 from dependency_injector.wiring import Provide, inject
-from fastapi import APIRouter, Depends, File, Query, UploadFile, status
+from fastapi import APIRouter, Depends, File, Query, Response, UploadFile, status
 from pydantic import BaseModel, Field
 
 from app.app_container import ApplicationContainer
@@ -17,6 +18,7 @@ from app.core.errors import InvalidInputError
 from app.modules.areas.presentation.dependencies import require_permission
 from app.modules.identity.domain.principal import Principal
 from app.modules.identity.presentation.principal import get_current_principal
+from app.modules.service_level.application.reports import ReportService
 from app.modules.service_level.application.service import (
     MAX_LINES_AT_ONCE,
     MAX_PAGE_SIZE,
@@ -33,6 +35,7 @@ from app.modules.service_level.domain.entities import (
     Reason,
 )
 from app.modules.service_level.domain.modules import PENDING_ORDERS, SERVICE_LEVEL
+from app.modules.service_level.domain.reports import ReportJob
 from app.modules.service_level.domain.uploads import ReasonUpload
 
 router = APIRouter()
@@ -40,10 +43,13 @@ _PENDING_GATE = Depends(require_permission(PENDING_ORDERS))
 _EITHER_GATE = Depends(require_permission(PENDING_ORDERS, SERVICE_LEVEL))
 _service = Depends(Provide[ApplicationContainer.v1_container.service_level_service])
 _uploads = Depends(Provide[ApplicationContainer.v1_container.service_level_upload_service])
+_reports = Depends(Provide[ApplicationContainer.v1_container.service_level_report_service])
 _principal = Depends(get_current_principal)
 
 LineSort = Literal[
+    # The fulfilled day.
     "date",
+    "order_date",
     "document",
     "co",
     "sku",
@@ -72,8 +78,8 @@ ClassFilter = Literal["A", "B", "C", "D"]
 ClassKind = Literal["producto", "cliente"]
 Order = Literal["asc", "desc"]
 
-_SINCE = Query(default=None, description="First order day (YYYY-MM-DD)")
-_UNTIL = Query(default=None, description="Last order day (YYYY-MM-DD)")
+_SINCE = Query(default=None, description="First day the orders were fulfilled (YYYY-MM-DD)")
+_UNTIL = Query(default=None, description="Last day the orders were fulfilled (YYYY-MM-DD)")
 _CO_FILTER = Query(default=None, max_length=20, description="Operation center code")
 _WAREHOUSE = Query(default=None, max_length=40, description="Warehouse code")
 _SUPPLIER = Query(default=None, max_length=40, description="Supplier code")
@@ -97,6 +103,7 @@ _KIND = Query(default="producto")
 _APPLY = Query(default=False, description="false: only simulate")
 _OVERWRITE = Query(default=False, description="Replace a different reason a line has")
 _INACTIVE = Query(default=False)
+_XLSX = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
 
 
 # --- Schemas ---
@@ -179,6 +186,8 @@ class LineResponse(BaseModel):
     co: str | None
     co_name: str | None
     order_date: date
+    # The day SIESA closed the order as «Cumplido»: what the period counts by.
+    fulfilled_on: date
     # The order's last change in SIESA.
     updated_at: datetime | None
     warehouse_code: str | None
@@ -446,6 +455,7 @@ def _line(row: LineRow) -> LineResponse:
         co=line.co,
         co_name=line.co_name,
         order_date=line.order_date,
+        fulfilled_on=line.fulfilled_on,
         updated_at=line.updated_at,
         warehouse_code=line.warehouse_code,
         warehouse_name=line.warehouse_name,
@@ -510,6 +520,42 @@ def _run(item: ClassRun | None) -> ClassRunResponse | None:
         computed_at=item.computed_at,
         computed_by=item.computed_by,
         counts=item.counts,
+    )
+
+
+class ReportResponse(BaseModel):
+    """An Excel report: ``procesando`` until written, then ``terminado`` (download
+    ``…/file``) or ``fallido`` (``error``)."""
+
+    id: UUID
+    since: date
+    until: date
+    # The other filters as asked (co, supplier, pending …).
+    filters: dict
+    status: str
+    file_name: str | None
+    lines: int | None
+    size_bytes: int | None
+    error: str | None
+    requested_by: str
+    created_at: datetime
+    finished_at: datetime | None
+
+
+def _report(item: ReportJob) -> ReportResponse:
+    return ReportResponse(
+        id=item.id,
+        since=item.since,
+        until=item.until,
+        filters=item.filters,
+        status=item.status,
+        file_name=item.file_name,
+        lines=item.lines,
+        size_bytes=item.size_bytes,
+        error=item.error,
+        requested_by=item.requested_by,
+        created_at=item.created_at,
+        finished_at=item.finished_at,
     )
 
 
@@ -727,6 +773,70 @@ async def list_lines(
         kpis=_kpis(result.kpis),
         bands=_bands(service),
         as_of=result.as_of,
+    )
+
+
+@router.post(
+    "/lines/export",
+    response_model=ReportResponse,
+    status_code=status.HTTP_202_ACCEPTED,
+    dependencies=[_PENDING_GATE],
+    summary="Ask for the report in Excel",
+)
+@inject
+async def export_lines(
+    filters: FilterParams = _filters,
+    principal: Principal = _principal,
+    service: ServiceLevelService = _service,
+    reports: ReportService = _reports,
+) -> ReportResponse:
+    """``Nivel de servicio dd-mm-aaaa a dd-mm-aaaa.xlsx``, written in the background (a month is
+    about 190,000 lines and takes over a minute): «Resumen» with the KPIs of the filter and by
+    C.O., and «Detalle» with every line of the filter (only the pending ones with
+    ``pending=true``), its reason, responsible and ABCD classes, up to 400,000 lines. Poll
+    ``GET /lines/exports/{id}`` and download ``…/file`` once ``terminado``."""
+
+    return _report(await reports.request(principal, filters.build(service)))
+
+
+@router.get("/lines/exports", response_model=list[ReportResponse], dependencies=[_PENDING_GATE])
+@inject
+async def list_reports(
+    principal: Principal = _principal, reports: ReportService = _reports
+) -> list[ReportResponse]:
+    """The caller's last reports (kept 7 days), the newest first."""
+
+    return [_report(item) for item in await reports.list(principal)]
+
+
+@router.get(
+    "/lines/exports/{report_id}", response_model=ReportResponse, dependencies=[_PENDING_GATE]
+)
+@inject
+async def get_report(
+    report_id: UUID, principal: Principal = _principal, reports: ReportService = _reports
+) -> ReportResponse:
+    """One of the caller's reports: ``procesando`` until it ends, then ``terminado`` or
+    ``fallido`` (with ``error``)."""
+
+    return _report(await reports.get(principal, report_id))
+
+
+@router.get("/lines/exports/{report_id}/file", dependencies=[_PENDING_GATE])
+@inject
+async def report_file(
+    report_id: UUID, principal: Principal = _principal, reports: ReportService = _reports
+) -> Response:
+    """The workbook of a finished report (404 while it is being written)."""
+
+    name, content = await reports.file(principal, report_id)
+    return Response(
+        content=content,
+        media_type=_XLSX,
+        headers={
+            "Content-Disposition": f"attachment; filename*=UTF-8''{quote(name)}",
+            "Cache-Control": "no-store",
+        },
     )
 
 

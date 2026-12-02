@@ -7,18 +7,21 @@ and tagged, so the test only ever sees its own rows.
 
 from __future__ import annotations
 
+import io
 import os
 from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
 from itertools import count
 from uuid import uuid4
 
+import openpyxl
 import pytest
 from sqlalchemy import delete
 
 from app.infrastructure.database import Database
 from app.modules.identity.domain.principal import Principal
 from app.modules.service_level.application.access import ServiceLevelAccess
+from app.modules.service_level.application.reports import ReportService
 from app.modules.service_level.application.service import ServiceLevelService
 from app.modules.service_level.application.uploads import ReasonUploadService
 from app.modules.service_level.domain.entities import (
@@ -37,9 +40,11 @@ from app.modules.service_level.infrastructure.models import (
     ServiceLevelMonthModel,
     ServiceLevelReasonModel,
     ServiceLevelReasonUploadModel,
+    ServiceLevelReportModel,
 )
+from app.modules.service_level.infrastructure.report_file import report_workbook
 from app.modules.service_level.infrastructure.repository import SqlAlchemyServiceLevelRepository
-from tests.modules.service_level.fakes import FakePolicy, FakeSource, line
+from tests.modules.service_level.fakes import FakePolicy, FakeSource, FakeStorage, line
 
 pytestmark = pytest.mark.skipif(
     not os.getenv("COSTS_TEST_DATABASE_URL"),
@@ -95,6 +100,7 @@ async def world():
         max_range_days=370,
         today=lambda: TODAY,
         clock=lambda: datetime(2026, 11, 26, tzinfo=UTC) + timedelta(seconds=next(ticks)),
+        report_writer=report_workbook,
     )
     created: list = []
     try:
@@ -270,6 +276,40 @@ async def test_the_area_workbook_gives_reasons_on_postgres(world) -> None:
                 delete(ServiceLevelMonthModel).where(
                     ServiceLevelMonthModel.period < date(2002, 1, 1)
                 )
+            )
+
+
+async def test_the_report_and_the_fulfilled_day_on_postgres(world) -> None:
+    service, repository, source, tag, _ = world
+    # Placed in April, fulfilled in May: it counts in May.
+    source.rows.append(
+        line(f"{tag}-late", day=date(2001, 4, 29), fulfilled=date(2001, 5, 2), sku=f"{tag}7")
+    )
+    await service.sync()
+    storage = FakeStorage()
+    started: list = []
+    reports = ReportService(
+        service, repository, storage, start=lambda report_id, work: started.append(work)
+    )
+
+    page = await service.lines(MAY, "date", False, 1, 50)
+    asked = await reports.request(PERSON, MAY)
+    await started.pop()
+    done = await reports.get(PERSON, asked.id)
+    _, content = await reports.file(PERSON, asked.id)
+
+    try:
+        assert page.items[0].line.line_key == f"{tag}-late"
+        assert page.items[0].line.fulfilled_on == date(2001, 5, 2)
+        assert done.status == "terminado", done.error
+        assert done.lines == page.total == 4
+        detail = list(openpyxl.load_workbook(io.BytesIO(content))["Detalle"].values)
+        assert detail[1][2:4] == (datetime(2001, 4, 29), datetime(2001, 5, 2))
+        assert len(detail) == 5
+    finally:
+        async with repository.database.session_factory() as session, session.begin():
+            await session.execute(
+                delete(ServiceLevelReportModel).where(ServiceLevelReportModel.id == asked.id)
             )
 
 

@@ -6,7 +6,10 @@ per order line of any state since 2024, built by the ``cartera_pedidos`` sequenc
 re-reading 45 days) over ``core.pedido_venta_linea`` (indexed by order date and state):
 
 - ``linea_key`` (the SIESA line), ``pedido_key``, ``nro_documento``, ``estado_codigo``
-  (4 «Cumplido»), ``fecha_documento`` (the order date), ``fecha_hora_actualizacion``.
+  (4 «Cumplido»), ``fecha_documento`` (the order date), ``fecha_cumplido`` (the day it was
+  fulfilled: what the module counts by since 2026-12-02), ``fecha_hora_actualizacion``.
+- The lines are read by order date (the warehouse's index and its 45-day re-read): an order
+  enters the copy once fulfilled, with its fulfilled day, while its order date is in the window.
 - ``co`` / ``desc_co``, ``cod_bodega`` / ``bodega``.
 - A fulfilled order keeps the lines it closed without dispatching (line state 0 to 3, 2.8 % of
   November 2026): they are the unserved part, so they count.
@@ -37,7 +40,8 @@ FULFILLED = 4
 
 _QUERY = """
 select l.linea_key, l.pedido_key, l.nro_documento, l.co, l.desc_co as co_nombre,
-       l.fecha_documento, l.fecha_hora_actualizacion, l.cod_bodega, l.bodega, l.sku,
+       l.fecha_documento, l.fecha_cumplido, l.fecha_hora_actualizacion, l.cod_bodega, l.bodega,
+       l.sku,
        l.descripcion, l.cod_proveedor, l.proveedor, l.cliente_key, l.identificacion,
        l.razon_social, l.id_sucursal, l.vendedor_key, l.nombre_vendedor, l.cant_pedida,
        l.cant_remisionada, l.cant_pendiente, l.valor_subtotal, l.valor_pendiente
@@ -71,6 +75,9 @@ def line_from_row(row: Mapping) -> OrderLine:
         co=_text(row["co"]),
         co_name=_text(row["co_nombre"]),
         order_date=row["fecha_documento"],
+        # Every fulfilled line has it (October 2026: 193,690 of 193,690); the order date only
+        # stands in should one come without it.
+        fulfilled_on=row["fecha_cumplido"] or row["fecha_documento"],
         updated_at=updated if isinstance(updated, datetime) else None,
         warehouse_code=_text(row["cod_bodega"]),
         warehouse_name=_text(row["bodega"]),

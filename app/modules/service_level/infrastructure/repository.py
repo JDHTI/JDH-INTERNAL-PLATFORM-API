@@ -43,6 +43,7 @@ from app.modules.service_level.domain.entities import (
     Totals,
 )
 from app.modules.service_level.domain.ports import FilterChoices, StoreResult
+from app.modules.service_level.domain.reports import ReportJob
 from app.modules.service_level.domain.uploads import ReasonUpload
 from app.modules.service_level.infrastructure.models import (
     ServiceLevelClassModel,
@@ -52,6 +53,7 @@ from app.modules.service_level.infrastructure.models import (
     ServiceLevelMonthModel,
     ServiceLevelReasonModel,
     ServiceLevelReasonUploadModel,
+    ServiceLevelReportModel,
 )
 
 L = ServiceLevelLineModel
@@ -61,6 +63,7 @@ K = ServiceLevelClassModel
 RUN = ServiceLevelClassRunModel
 MONTH = ServiceLevelMonthModel
 UPLOAD = ServiceLevelReasonUploadModel
+REPORT = ServiceLevelReportModel
 PC = aliased(K, name="product_class")
 CC = aliased(K, name="customer_class")
 _CHUNK = 1000
@@ -75,6 +78,7 @@ _LINE_FIELDS = (
     "co",
     "co_name",
     "order_date",
+    "fulfilled_on",
     "erp_updated_at",
     "warehouse_code",
     "warehouse_name",
@@ -106,14 +110,18 @@ _AGGREGATES = (
     func.coalesce(func.sum(L.value_pending), 0).label("value_pending"),
 )
 
+# The period, the KPIs and the series go by the fulfilled day (2026-12-02); the order date is
+# shown and sorts too.
+_DAY = L.fulfilled_on
 _LINE_SORTS: dict[str, tuple[Any, ...]] = {
-    "date": (L.order_date, L.document),
+    "date": (_DAY, L.document),
+    "order_date": (L.order_date, L.document),
     "document": (L.document,),
-    "co": (L.co, L.order_date),
-    "sku": (L.sku, L.order_date),
-    "supplier": (L.supplier_name, L.order_date),
-    "customer": (L.customer_name, L.order_date),
-    "seller": (L.seller_name, L.order_date),
+    "co": (L.co, _DAY),
+    "sku": (L.sku, _DAY),
+    "supplier": (L.supplier_name, _DAY),
+    "customer": (L.customer_name, _DAY),
+    "seller": (L.seller_name, _DAY),
     "qty_pending": (L.qty_pending,),
     "value_pending": (L.value_pending,),
     "value": (L.value_ordered,),
@@ -155,6 +163,54 @@ _ROW_COLUMNS = (
 )
 
 
+# The report's detail, plain values in this order (``EXPORT_COLUMNS`` of the workbook).
+_EXPORT = (
+    L.co,
+    L.co_name,
+    L.order_date,
+    L.fulfilled_on,
+    L.erp_updated_at,
+    L.document,
+    L.warehouse_code,
+    L.supplier_code,
+    L.supplier_name,
+    L.sku,
+    L.description,
+    L.qty_ordered,
+    L.qty_dispatched,
+    L.qty_pending,
+    L.value_ordered,
+    L.value_pending,
+    L.customer_nit,
+    L.customer_name,
+    L.customer_branch,
+    L.seller_name,
+    R.name,
+    R.responsible,
+    LR.note,
+    _PRODUCT_CLASS,
+    _CUSTOMER_CLASS,
+)
+
+
+def _report(model: ServiceLevelReportModel) -> ReportJob:
+    return ReportJob(
+        id=model.id,
+        since=model.since,
+        until=model.until,
+        filters=dict(model.filters or {}),
+        status=model.status,
+        file_name=model.file_name,
+        storage_key=model.storage_key,
+        lines=model.lines,
+        size_bytes=model.size_bytes,
+        error=model.error,
+        requested_by=model.requested_by,
+        created_at=model.created_at,
+        finished_at=model.finished_at,
+    )
+
+
 def _upload(model: ServiceLevelReasonUploadModel) -> ReasonUpload:
     return ReasonUpload(
         id=model.id,
@@ -191,8 +247,8 @@ def _join(statement):
 def _conditions(filters: LineFilters) -> list[Any]:
     conditions: list[Any] = [
         L.voided.is_(False),
-        L.order_date >= filters.since,
-        L.order_date <= filters.until,
+        _DAY >= filters.since,
+        _DAY <= filters.until,
     ]
     equal = (
         (L.co, filters.co),
@@ -503,19 +559,33 @@ class SqlAlchemyServiceLevelRepository:
         ]
         return groups, total
 
+    async def export_rows(self, filters: LineFilters, limit: int) -> list[tuple]:
+        """Every line of the filter as plain values, for the report (at most ``limit``), by
+        fulfilled day, C.O. and document. Columns: :data:`EXPORT_COLUMNS`."""
+
+        statement = (
+            _join(select(*_EXPORT).select_from(L))
+            .where(*_conditions(filters))
+            .order_by(_DAY, L.co, L.document, L.sku)
+            .limit(limit)
+        )
+        async with self.database.session_factory() as session:
+            result = await session.execute(statement)
+            return [tuple(row) for row in result.all()]
+
     async def daily(self, filters: LineFilters) -> list[tuple[date, Totals]]:
         statement = (
-            _join(select(L.order_date, *_AGGREGATES).select_from(L))
+            _join(select(_DAY.label("day"), *_AGGREGATES).select_from(L))
             .where(*_conditions(filters))
-            .group_by(L.order_date)
-            .order_by(L.order_date)
+            .group_by(_DAY)
+            .order_by(_DAY)
         )
         async with self.database.session_factory() as session:
             rows = (await session.execute(statement)).all()
-        return [(row.order_date, _totals(row)) for row in rows]
+        return [(row.day, _totals(row)) for row in rows]
 
     async def choices(self, since: date, until: date) -> FilterChoices:
-        period = (L.voided.is_(False), L.order_date >= since, L.order_date <= until)
+        period = (L.voided.is_(False), _DAY >= since, _DAY <= until)
 
         async def pairs(session, code, name) -> dict[str, str]:
             rows = await session.execute(
@@ -602,7 +672,7 @@ class SqlAlchemyServiceLevelRepository:
     # --- ABCD ---
 
     async def class_values(self, kind: str, since: date, until: date) -> list[ClassValue]:
-        period = (L.voided.is_(False), L.order_date >= since, L.order_date <= until)
+        period = (L.voided.is_(False), _DAY >= since, _DAY <= until)
         value = func.sum(L.value_ordered)
         if kind == PRODUCT:
             co = func.coalesce(L.co, "")
@@ -723,6 +793,73 @@ class SqlAlchemyServiceLevelRepository:
                 .where(UPLOAD.id == upload_id)
                 .values(status=status, report=report, error=error, finished_at=now)
             )
+
+    # --- Excel reports ---
+
+    async def create_report(self, report: ReportJob) -> None:
+        async with self.database.session_factory() as session, session.begin():
+            session.add(
+                REPORT(
+                    id=report.id,
+                    since=report.since,
+                    until=report.until,
+                    filters=report.filters,
+                    status=report.status,
+                    requested_by=report.requested_by,
+                    created_at=report.created_at,
+                )
+            )
+
+    async def finish_report(
+        self,
+        report_id: UUID,
+        status: str,
+        now: datetime,
+        *,
+        file_name: str | None = None,
+        storage_key: str | None = None,
+        lines: int | None = None,
+        size_bytes: int | None = None,
+        error: str | None = None,
+    ) -> None:
+        async with self.database.session_factory() as session, session.begin():
+            await session.execute(
+                update(REPORT)
+                .where(REPORT.id == report_id)
+                .values(
+                    status=status,
+                    file_name=file_name,
+                    storage_key=storage_key,
+                    lines=lines,
+                    size_bytes=size_bytes,
+                    error=error,
+                    finished_at=now,
+                )
+            )
+
+    async def get_report(self, report_id: UUID) -> ReportJob | None:
+        async with self.database.session_factory() as session:
+            model = await session.get(REPORT, report_id)
+        return None if model is None else _report(model)
+
+    async def reports(self, requested_by: str, limit: int) -> list[ReportJob]:
+        async with self.database.session_factory() as session:
+            models = await session.scalars(
+                select(REPORT)
+                .where(REPORT.requested_by == requested_by)
+                .order_by(REPORT.created_at.desc())
+                .limit(limit)
+            )
+            return [_report(model) for model in models]
+
+    async def drop_reports(self, before: datetime) -> list[str]:
+        """Forget the reports asked before ``before``; returns the files to delete."""
+
+        async with self.database.session_factory() as session, session.begin():
+            result = await session.execute(
+                delete(REPORT).where(REPORT.created_at < before).returning(REPORT.storage_key)
+            )
+            return [key for key in result.scalars() if key]
 
     async def get_upload(self, upload_id: UUID) -> ReasonUpload | None:
         async with self.database.session_factory() as session:

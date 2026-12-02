@@ -3,11 +3,12 @@ ABCD classes and the daily job that copies the lines from the warehouse."""
 
 from __future__ import annotations
 
+import asyncio
 import logging
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, timedelta
-from typing import Any
+from typing import Any, Protocol
 from uuid import UUID, uuid4
 from zoneinfo import ZoneInfo
 
@@ -56,6 +57,23 @@ logger = logging.getLogger(__name__)
 
 MAX_PAGE_SIZE = 200
 MAX_LINES_AT_ONCE = 500
+# Lines one Excel report takes (a month is about 190,000; Excel holds 1,048,576 rows).
+MAX_REPORT_LINES = 400_000
+
+
+class ReportWriter(Protocol):
+    """Writes the Excel report: period, KPIs, KPIs by C.O. and the lines' plain values."""
+
+    def __call__(
+        self,
+        since: date,
+        until: date,
+        kpis: Kpis,
+        by_co: Sequence[tuple[str | None, str | None, Kpis]],
+        rows: Sequence[tuple],
+    ) -> bytes: ...
+
+
 _BOGOTA = ZoneInfo("America/Bogota")
 
 
@@ -140,6 +158,7 @@ class ServiceLevelService:
         backfill_months: int = 6,
         today: Callable[[], date] = lambda: datetime.now(_BOGOTA).date(),
         clock: Callable[[], datetime] = lambda: datetime.now(UTC),
+        report_writer: ReportWriter | None = None,
     ) -> None:
         """Create the service.
 
@@ -168,6 +187,7 @@ class ServiceLevelService:
         self.start_date = start_date
         self.max_range_days = max_range_days
         self.backfill_months = backfill_months
+        self.report_writer = report_writer
         self.today = today
         self.clock = clock
 
@@ -291,6 +311,36 @@ class ServiceLevelService:
             filters.until,
             await self.repository.data_as_of(),
         )
+
+    async def report(self, filters: LineFilters) -> tuple[str, bytes, int]:
+        """The report in Excel (name, workbook, lines): the KPIs of the filter, the KPIs by C.O.
+        and every line. A month takes about a minute and a half: :class:`ReportService` runs it
+        in the background.
+
+        Raises:
+            InvalidInputError: Bad period or class, or more lines than a workbook takes.
+        """
+
+        self._check(filters)
+        if self.report_writer is None:
+            raise InvalidInputError("El reporte no está habilitado")
+        rows = await self.repository.export_rows(filters, MAX_REPORT_LINES + 1)
+        if len(rows) > MAX_REPORT_LINES:
+            raise InvalidInputError(
+                f"El reporte pasa de {MAX_REPORT_LINES} líneas; acota el periodo o los filtros"
+            )
+        totals = await self.repository.totals(filters)
+        by_co, _ = await self.repository.groups(filters, "co", "key", False, None, 0)
+        content = await asyncio.to_thread(
+            self.report_writer,
+            filters.since,
+            filters.until,
+            kpis(totals),
+            [(group.key, group.name, kpis(group.totals)) for group in by_co],
+            rows,
+        )
+        name = f"Nivel de servicio {filters.since:%d-%m-%Y} a {filters.until:%d-%m-%Y}.xlsx"
+        return name, content, len(rows)
 
     async def choices(self, since: date, until: date) -> FilterChoices:
         self.period(since, until)
