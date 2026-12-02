@@ -103,11 +103,12 @@ salen su costo, sus apoyos, su staging y sus archivos. Cada lista se arma o refr
   limpiar sobre la selección, el estado de revisión (en la UI se cambia fila por fila, en el chip
   de cada una o en su detalle) y la observación. Cada una va a la actualización de su lista, en la
   versión vigente; si otra persona la cambió en el mismo momento, se intenta una vez más.
-- **Un precio nuevo queda «Validada» de inmediato (BI, 2026-12-02)** cuando lo pone quien
-  valida las listas principales (`validacion-listas`: analistas y líder de BI), a su nombre, si
-  la referencia está activa y tiene unidad. Pasa derecho a «Por cargar». Si lo pone alguien que
-  solo gestiona el módulo, queda «Por validar», como antes. Vale también para «Precio óptimo» y
-  «Precio mínimo» sobre la selección. Borrar el precio la deja «Sin marcar». Actualización de
+- **Un precio nuevo queda «Validada» de inmediato (BI, 2026-12-02)**, a nombre de quien lo
+  puso, si la referencia está activa y tiene unidad: quien pone el precio ya lo revisó. Pasa
+  derecho a «Por cargar». Lo hace cualquiera con `manage` en el módulo, valide o no; marcar
+  «Validada» a mano en el chip de la fila sigue siendo solo de quien valida
+  (`validacion-listas`). Vale también para «Precio óptimo» y «Precio mínimo» sobre la selección.
+  Borrar el precio la deja «Sin marcar». Actualización de
   listas ya no revisa por ítem (2026-11-19): se valida entera, como la cotización.
 - **Las ediciones solo leen y escriben sus filas,** nunca la lista entera (la lista 1 tiene miles):
   `price_rows` en `QuotationService`, `mark` y `set_note` con `full=False`. Los conteos del

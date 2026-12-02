@@ -560,17 +560,16 @@ class MainBoardService:
     async def set_prices(self, principal: Principal, changes: Sequence[PriceInput]) -> BoardEdit:
         """Write or clear new prices on rows of any list.
 
-        A row whose price changed goes straight to ``validada`` when the person validates the
-        main lists (BI, 2026-12-02: whoever puts the price already reviewed it), else to
-        ``por_validar``; either only when it can (active and with a unit). A cleared one goes
-        to ``sin_marcar``. Only the rows written are read and written, so a price on list 1 is
-        as quick as one on a small list.
+        A row whose price changed goes straight to ``validada``, by whoever priced it, when it
+        can (active and with a unit): BI, 2026-12-02, whoever puts the price already reviewed
+        it, so it goes to the staging at once. A cleared one goes to ``sin_marcar``. Only the
+        rows written are read and written, so a price on list 1 is as quick as one on a small
+        list.
         """
 
         await self._require(principal, manage=True)
         groups = await self._groups([BoardKey(item.quotation_id, item.sku) for item in changes])
         prices = {(item.quotation_id, item.sku): item.new_price for item in changes}
-        validated = await self.quotations.can_validate(principal, KIND)
         skipped: list[Skipped] = []
         rows: list[BoardRow] = []
         written = 0
@@ -580,7 +579,7 @@ class MainBoardService:
             for attempt in range(2):
                 try:
                     saved, missed = await self.quotations.price_rows(
-                        principal, quotation_id, lines, ready=True, validated=validated
+                        principal, quotation_id, lines, ready=True, validated=True
                     )
                     break
                 except InvalidInputError as exc:

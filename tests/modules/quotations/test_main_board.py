@@ -282,16 +282,19 @@ async def test_prices_reviews_and_notes_reach_each_list(
         ],
     )
     assert priced.done == 2 and priced.skipped == ()
-    # A new price is ready to validate at once; the answer has the rows as they are now.
+    # A new price is validated at once (2026-12-02); the answer has the rows as they are now.
     assert [
         (row.price_list_id, row.line.new_price, row.line.review_status, row.line.reviewed_by)
         for row in priced.rows
     ] == [
-        ("001", Decimal(4700), "por_validar", MAIN_MANAGER),
-        ("002", Decimal(3300), "por_validar", MAIN_MANAGER),
+        ("001", Decimal(4700), "validada", MAIN_MANAGER),
+        ("002", Decimal(3300), "validada", MAIN_MANAGER),
     ]
     assert priced.rows[1].line.variation_pct is not None
-    unmarked = await board.mark(collaborator, keys[:2], "sin_marcar")
+    # Taking a validated item back is still only for who validates.
+    with pytest.raises(ForbiddenError):
+        await board.mark(collaborator, keys[:2], "sin_marcar")
+    unmarked = await board.mark(analyst, keys[:2], "sin_marcar")
     assert unmarked.done == 2 and {row.line.review_status for row in unmarked.rows} == {
         "sin_marcar"
     }
@@ -530,8 +533,8 @@ async def test_the_job_builds_every_list_and_one_failure_does_not_stop_it(
     assert all(item.created_by == "sincronizacion.listas@plataforma.jdh" for item in current)
 
 
-async def test_a_price_is_validated_at_once_by_who_validates(board, collaborator, analyst) -> None:
-    # BI, 2026-12-02: whoever validates puts a price and the item is validated at once.
+async def test_a_price_is_validated_at_once(board, collaborator, analyst) -> None:
+    # BI, 2026-12-02: whoever puts a price already reviewed it: validated at once, by them.
     await board.build(collaborator, "001")
     row = (await board.rows(analyst, BoardFilter(), 1, 50)).page.rows[0]
 
@@ -541,11 +544,13 @@ async def test_a_price_is_validated_at_once_by_who_validates(board, collaborator
     assert [(item.line.review_status, item.line.reviewed_by) for item in by_analyst.rows] == [
         ("validada", MAIN_APPROVER)
     ]
-    # Someone who only manages the module leaves it ready to validate, as before.
+    # Someone who only manages the module too.
     by_collaborator = await board.set_prices(
         collaborator, [PriceInput(row.quotation_id, "2537", Decimal(4800))]
     )
-    assert by_collaborator.rows[0].line.review_status == "por_validar"
+    assert [(item.line.review_status, item.line.reviewed_by) for item in by_collaborator.rows] == [
+        ("validada", MAIN_MANAGER)
+    ]
     # Clearing the price unmarks it, whoever does it.
     cleared = await board.set_prices(analyst, [PriceInput(row.quotation_id, "2537", None)])
     assert cleared.rows[0].line.review_status == "sin_marcar"
@@ -627,7 +632,7 @@ async def test_stocked_skus_missing_from_a_list_join_it_as_pending(
     priced = await board.set_prices(
         collaborator, [PriceInput(pending.page.rows[0].quotation_id, "29181", Decimal(12926))]
     )
-    assert priced.done == 1 and priced.rows[0].line.review_status == "por_validar"
+    assert priced.done == 1 and priced.rows[0].line.review_status == "validada"
 
     # Out of stock: the one someone priced stays; the untouched one leaves.
     warehouse.stocked = {"2537": ("MDE1",)}
