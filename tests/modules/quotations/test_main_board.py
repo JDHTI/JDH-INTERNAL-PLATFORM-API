@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import replace
+from datetime import date
 from decimal import Decimal
 from uuid import uuid4
 
@@ -12,7 +13,13 @@ from app.core.errors import ConflictError, ForbiddenError, InvalidInputError
 from app.modules.jobs.domain.entities import JobRun
 from app.modules.jobs.domain.registry import OPEN_STATUSES, RunStatus
 from app.modules.quotations.application.main_board import MainBoardService, PriceInput
-from app.modules.quotations.domain.board import BoardFilter, BoardKey, BoardRow, WarehouseStock
+from app.modules.quotations.domain.board import (
+    BoardFilter,
+    BoardKey,
+    BoardRow,
+    IncreaseInfo,
+    WarehouseStock,
+)
 from app.modules.quotations.domain.entities import ItemInfo, ListItem, PriceListInfo, StockRow
 from app.modules.quotations.domain.pricing import MAIN_LIST_WAREHOUSES
 from app.modules.quotations.domain.vocabulary import MAIN_LIST
@@ -23,16 +30,15 @@ TOLERANCE = Decimal("0.005")
 
 
 def _floor(line) -> Decimal | None:
-    """The highest cost at the minimum margin, in whole pesos up (BI, 2026-11-26)."""
+    """The row's minimum price: the highest cost at the minimum margin net of the support
+    (BI, 2026-12-02)."""
 
-    if line.cost is None or line.min_margin_pct is None or line.min_margin_pct >= 1:
-        return None
-    return (line.cost / (1 - line.min_margin_pct)).to_integral_value(rounding="ROUND_CEILING")
+    return line.min_price
 
 
 def _trend(line, trend: str) -> bool:
-    """As the board's SQL: under the floor goes up, else down; without a current price, a
-    cost or a minimum margin, no trend."""
+    """As the board's SQL: under the floor goes up, else down; without a current price or a
+    minimum price, no trend."""
 
     floor = _floor(line)
     if line.last_price is None or floor is None:
@@ -111,7 +117,11 @@ class FakeBoardRepository:
                     continue
                 if board.trend and not _trend(line, board.trend):
                     continue
-                if board.without_list_price and line.last_price is not None:
+                if board.without_list_price and (
+                    line.last_price is not None or line.origin == "agregado"
+                ):
+                    continue
+                if board.not_listed and line.origin != "agregado":
                     continue
                 on_hand, available = self.stock.get((quotation.id, line.sku), (None, None))
                 by_warehouse = self.breakdown.get((quotation.id, line.sku), ())
@@ -163,6 +173,8 @@ class FakeBoardRepository:
             for line in self.quotations.items[quotation_id].lines:
                 state = "cargada" if line.load_id else line.review_status
                 counts[state] = counts.get(state, 0) + 1
+                if line.origin == "agregado":
+                    counts["por_asignar"] = counts.get("por_asignar", 0) + 1
             result[quotation_id] = counts
         return result
 
@@ -270,16 +282,19 @@ async def test_prices_reviews_and_notes_reach_each_list(
         ],
     )
     assert priced.done == 2 and priced.skipped == ()
-    # A new price is ready to validate at once; the answer has the rows as they are now.
+    # A new price is validated at once (2026-12-02); the answer has the rows as they are now.
     assert [
         (row.price_list_id, row.line.new_price, row.line.review_status, row.line.reviewed_by)
         for row in priced.rows
     ] == [
-        ("001", Decimal(4700), "por_validar", MAIN_MANAGER),
-        ("002", Decimal(3300), "por_validar", MAIN_MANAGER),
+        ("001", Decimal(4700), "validada", MAIN_MANAGER),
+        ("002", Decimal(3300), "validada", MAIN_MANAGER),
     ]
     assert priced.rows[1].line.variation_pct is not None
-    unmarked = await board.mark(collaborator, keys[:2], "sin_marcar")
+    # Taking a validated item back is still only for who validates.
+    with pytest.raises(ForbiddenError):
+        await board.mark(collaborator, keys[:2], "sin_marcar")
+    unmarked = await board.mark(analyst, keys[:2], "sin_marcar")
     assert unmarked.done == 2 and {row.line.review_status for row in unmarked.rows} == {
         "sin_marcar"
     }
@@ -428,7 +443,8 @@ async def test_the_board_hides_what_is_out_of_stock_and_small_rises(
     board, insights, collaborator
 ) -> None:
     """2026-11-23: a row the sync read at 0 is not on the board. 2026-11-26: a current price
-    under the highest cost at the minimum margin goes up («alza» and «sube»), else down."""
+    under the floor goes up («alza» and «sube»), else down; the floor is the row's minimum
+    price since 2026-12-02 (net of the support)."""
 
     insights.stock_rows = [row for row in insights.stock_rows if row.sku != "26278"]
     await board.build(collaborator, "002")
@@ -441,17 +457,20 @@ async def test_the_board_hides_what_is_out_of_stock_and_small_rises(
         result.page.rows[0].line,
         cost=Decimal("820"),
         min_margin_pct=Decimal("0.18"),
+        min_price=Decimal("1000"),
         new_price=None,
     )
-    # 820 / 0.82 = 1000: the floor price.
+    # 820 / 0.82 = 1000: the minimum price, the floor.
     assert _chip(replace(line, last_price=Decimal("999")), "alza")
     assert _trend(replace(line, last_price=Decimal("999")), "sube")
     assert _trend(replace(line, last_price=Decimal("1000")), "baja")
     assert not _chip(replace(line, last_price=Decimal("1000")), "alza")
     # The new price no longer decides: only the current one against the floor.
     assert _trend(replace(line, last_price=Decimal("999"), new_price=Decimal("2000")), "sube")
-    # Without a cost there is no trend.
-    assert not _trend(replace(line, cost=None, last_price=Decimal("1")), "sube")
+    # Without a minimum price (no cost) there is no trend.
+    assert not _trend(replace(line, min_price=None, last_price=Decimal("1")), "sube")
+    # A support that leaves the minimum at 950: 999 covers it, it goes down.
+    assert _trend(replace(line, min_price=Decimal("950"), last_price=Decimal("999")), "baja")
     # Covering the floor but under the target is «objetivo»: alza, objetivo and encima split
     # the rows.
     covers = replace(
@@ -512,6 +531,137 @@ async def test_the_job_builds_every_list_and_one_failure_does_not_stop_it(
     current = await board.repository.current_updates("principal")
     assert {item.price_list_id for item in current} == {"001", "002"}
     assert all(item.created_by == "sincronizacion.listas@plataforma.jdh" for item in current)
+
+
+async def test_a_price_is_validated_at_once(board, collaborator, analyst) -> None:
+    # BI, 2026-12-02: whoever puts a price already reviewed it: validated at once, by them.
+    await board.build(collaborator, "001")
+    row = (await board.rows(analyst, BoardFilter(), 1, 50)).page.rows[0]
+
+    by_analyst = await board.set_prices(
+        analyst, [PriceInput(row.quotation_id, "2537", Decimal(4700))]
+    )
+    assert [(item.line.review_status, item.line.reviewed_by) for item in by_analyst.rows] == [
+        ("validada", MAIN_APPROVER)
+    ]
+    # Someone who only manages the module too.
+    by_collaborator = await board.set_prices(
+        collaborator, [PriceInput(row.quotation_id, "2537", Decimal(4800))]
+    )
+    assert [(item.line.review_status, item.line.reviewed_by) for item in by_collaborator.rows] == [
+        ("validada", MAIN_MANAGER)
+    ]
+    # Clearing the price unmarks it, whoever does it.
+    cleared = await board.set_prices(analyst, [PriceInput(row.quotation_id, "2537", None)])
+    assert cleared.rows[0].line.review_status == "sin_marcar"
+
+
+async def test_each_row_brings_its_latest_price_increase(board, masters, collaborator) -> None:
+    increase = IncreaseInfo(
+        sku="2537",
+        increased_on=date(2026, 11, 15),
+        notified_on=date(2026, 11, 1),
+        old_cost=Decimal(3000),
+        new_cost=Decimal(3150),
+        variation_pct=Decimal("0.05"),
+        status="subio",
+        reason="MODIFICAR COTIZACION",
+        pending=True,
+        source="libro",
+    )
+    masters.latest = {"2537": increase}
+    await board.build(collaborator, "001")
+    await board.build(collaborator, "002")
+
+    rows = (await board.rows(collaborator, BoardFilter(), 1, 50)).page.rows
+
+    assert {(row.price_list_id, row.line.sku): row.increase for row in rows} == {
+        ("001", "2537"): increase,
+        ("002", "2537"): increase,
+        ("002", "26278"): None,
+    }
+    # An edit's answer keeps it, so the tooltip does not go away.
+    priced = await board.set_prices(
+        collaborator, [PriceInput(rows[0].quotation_id, "2537", Decimal(4700))]
+    )
+    assert priced.rows[0].increase == increase
+
+
+async def test_stocked_skus_missing_from_a_list_join_it_as_pending(
+    board, repository, warehouse, insights, collaborator
+) -> None:
+    insights.stock_rows += [
+        StockRow("29181", "MDE3", "CAVA MEDELLIN", "001", Decimal(1000), Decimal(990)),
+        StockRow("28297", "OCC1", "PEREIRA PRINCIPAL", "002", Decimal(30), Decimal(30)),
+    ]
+    # BI, 2026-12-02: active, in stock in one of the list's warehouses and not on the list.
+    warehouse.item_rows["29181"] = ItemInfo("29181", "Resma Carta", "UNID", Decimal(19), "359")
+    warehouse.item_rows["28297"] = ItemInfo("28297", "Ramo Ponque", "UNID", Decimal(19), "359")
+    warehouse.item_rows["11111"] = ItemInfo("11111", "Inactivo", "UNID", is_active=False)
+    warehouse.stocked = {
+        "2537": ("MDE1",),  # already on 001
+        "29181": ("MDE3",),  # 001's warehouse
+        "28297": ("OCC1",),  # 002's warehouse, not 001's
+        "11111": ("MDE1",),  # inactive: never pending
+    }
+
+    await board.build(collaborator, "001")
+    await board.build(collaborator, "002")
+
+    def lines(code):
+        detail = next(
+            item
+            for item in repository.items.values()
+            if item.quotation.kind == "principal" and item.quotation.price_list_id == code
+        )
+        return {line.sku: line.origin for line in detail.lines}
+
+    assert lines("001") == {"2537": "lista", "29181": "agregado"}
+    assert lines("002") == {"2537": "lista", "26278": "lista", "28297": "agregado"}
+    pending = await board.rows(collaborator, BoardFilter(not_listed=True), 1, 50)
+    assert [(row.price_list_id, row.line.sku) for row in pending.page.rows] == [
+        ("001", "29181"),
+        ("002", "28297"),
+    ]
+    unpriced = await board.rows(collaborator, BoardFilter(without_list_price=True), 1, 50)
+    # A pending row is not «sin precio»: that one is on the list without a price.
+    assert not {row.line.sku for row in unpriced.page.rows} & {"29181", "28297"}
+    overview = {item.code: item for item in (await board.overview(collaborator)).lists}
+    assert overview["001"].counts["por_asignar"] == 1
+    # It is priced like any row and goes to validation.
+    priced = await board.set_prices(
+        collaborator, [PriceInput(pending.page.rows[0].quotation_id, "29181", Decimal(12926))]
+    )
+    assert priced.done == 1 and priced.rows[0].line.review_status == "validada"
+
+    # Out of stock: the one someone priced stays; the untouched one leaves.
+    warehouse.stocked = {"2537": ("MDE1",)}
+    await board.build(collaborator, "001")
+    await board.build(collaborator, "002")
+    assert lines("001") == {"2537": "lista", "29181": "agregado"}
+    assert lines("002") == {"2537": "lista", "26278": "lista"}
+
+    # Once SIESA has its price it is a list row again, not a second one.
+    warehouse.list_item_rows["001"].append(ListItem(warehouse.item_rows["29181"], Decimal(12926)))
+    await board.build(collaborator, "001")
+    assert lines("001") == {"2537": "lista", "29181": "lista"}
+
+
+async def test_pending_items_stay_when_the_warehouse_does_not_answer(
+    board, repository, warehouse, collaborator
+) -> None:
+    warehouse.item_rows["29181"] = ItemInfo("29181", "Resma Carta", "UNID", Decimal(19), "359")
+    warehouse.stocked = {"29181": ("MDE1",)}
+    await board.build(collaborator, "001")
+
+    warehouse.stocked_down = True
+    built = await board.build(collaborator, "001")
+
+    detail = repository.items[built.quotation_id]
+    assert {line.sku: line.origin for line in detail.lines} == {
+        "2537": "lista",
+        "29181": "agregado",
+    }
 
 
 async def test_select_every_row_of_a_filter(board, collaborator) -> None:

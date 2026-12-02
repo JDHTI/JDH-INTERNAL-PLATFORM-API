@@ -3,7 +3,7 @@ in one table. Included before ``list_router`` so ``/main/...`` is never taken fo
 
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import date, datetime
 from decimal import Decimal
 from typing import Annotated, Literal
 from uuid import UUID
@@ -57,7 +57,8 @@ class BoardListResponse(BaseModel):
     quotation_id: UUID | None
     built_at: datetime | None
     line_count: int
-    # Rows of each review state: ``sin_marcar``, ``por_validar``, ``validada``, ``cargada``.
+    # Rows of each review state: ``sin_marcar``, ``por_validar``, ``validada``, ``cargada``;
+    # and ``por_asignar`` (2026-12-02): the ones pending to be assigned to the list.
     counts: dict[str, int]
     warnings: list[WarningResponse]
     # The warehouses whose stock the board reads for the list (2026-11-26).
@@ -104,6 +105,24 @@ class WarehouseStockResponse(BaseModel):
     available: Decimal | None
 
 
+class IncreaseResponse(BaseModel):
+    """The SKU's latest supplier price increase (2026-12-02): when, how much and why."""
+
+    increased_on: date | None
+    notified_on: date | None
+    old_cost: Decimal | None
+    new_cost: Decimal | None
+    variation_pct: Decimal | None
+    # ``subio``, ``bajo`` or ``estable``.
+    status: str | None
+    # The workbook's «Observaciones»; ``None`` when nobody wrote one.
+    reason: str | None
+    # SIESA does not have the new cost yet.
+    pending: bool
+    # ``libro`` (the area's workbook) or ``solicitud`` (a supplier's request in Costos).
+    source: str
+
+
 class BoardRowResponse(LineResponse):
     """A SKU on one main list, with the update it lives in and its stock."""
 
@@ -120,6 +139,8 @@ class BoardRowResponse(LineResponse):
     # The stock in each of the list's warehouses with some, the largest first (2026-11-26).
     # With a warehouse filter, ``stock_on_hand`` is the sum of the chosen ones; this keeps all.
     stock_by_warehouse: list[WarehouseStockResponse] = []
+    # The SKU's latest supplier price increase, if it has one (2026-12-02).
+    increase: IncreaseResponse | None = None
 
 
 class BoardPageResponse(BaseModel):
@@ -189,6 +210,21 @@ def _row(row: BoardRow, stock: StockTotal | None = None) -> BoardRowResponse:
             )
             for item in row.stock_by_warehouse
         ],
+        increase=(
+            IncreaseResponse(
+                increased_on=row.increase.increased_on,
+                notified_on=row.increase.notified_on,
+                old_cost=row.increase.old_cost,
+                new_cost=row.increase.new_cost,
+                variation_pct=row.increase.variation_pct,
+                status=row.increase.status,
+                reason=row.increase.reason,
+                pending=row.increase.pending,
+                source=row.increase.source,
+            )
+            if row.increase
+            else None
+        ),
     )
 
 
@@ -212,6 +248,7 @@ def _filter(
     without_list_price: bool = False,
     in_stock: bool = True,
     warehouses: list[str] | None = None,
+    not_listed: bool = False,
 ) -> BoardFilter:
     return BoardFilter(
         warehouses=tuple(
@@ -224,6 +261,7 @@ def _filter(
         chip=chip,
         trend=trend,
         without_list_price=without_list_price,
+        not_listed=not_listed,
         in_stock=in_stock,
         sort=sort,
         descending=desc,
@@ -335,6 +373,7 @@ async def rows(
     chip: Chip | None = None,
     trend: Trend | None = None,
     without_list_price: bool = False,
+    not_listed: bool = False,
     in_stock: bool = True,
     warehouses: TextsQuery = None,
     sort: Sort = "lista",
@@ -346,14 +385,19 @@ async def rows(
 ) -> BoardPageResponse:
     """Rows of every main list (or the chosen ``lists``), filtered and sorted.
 
-    ``trend`` (2026-11-26): ``sube`` when the current price is under the highest cost at the
-    minimum margin, ``ceil(cost / (1 − minimum margin))``, else ``baja``; a row without a
-    current price, a cost or a minimum margin is in none. The «alza» chip is ``sube``.
-    ``without_list_price`` keeps only those. ``in_stock`` (default ``true``) leaves out what
-    the sync read without stock; ``false`` shows it too. ``counts`` has the rows of each
-    chip (under every filter but the chip), of ``sube``, ``baja`` and
-    ``sin_precio`` (one group, under every filter but the trend and
-    ``without_list_price``), and ``todos``; every count follows ``in_stock``.
+    ``trend`` (2026-11-26): ``sube`` when the current price is under the floor, else ``baja``;
+    the floor is the row's minimum price (2026-12-02): the highest cost at the minimum margin,
+    net of the supplier's support. A row without a current price or a minimum price is in none.
+    The «alza» chip is ``sube``. Each row brings ``increase``, the SKU's latest supplier price
+    increase (date, costs, variation and reason).
+    ``without_list_price`` keeps only the rows on the list without a price. ``not_listed``
+    (2026-12-02) keeps only the rows pending to be assigned to their list: active SKUs in
+    stock in one of the list's warehouses that the list does not carry (added lines, priced
+    and loaded like any other). ``in_stock`` (default ``true``) leaves out what the sync read
+    without stock; ``false`` shows it too. ``counts`` has the rows of each chip (under every
+    filter but the chip), of ``sube``, ``baja``, ``sin_precio`` and ``por_asignar`` (one
+    group, under every filter but the trend, ``without_list_price`` and ``not_listed``), and
+    ``todos``; every count follows ``in_stock``.
 
     ``warehouses`` (2026-11-26, the warehouses of ``GET /main``): only the lists that have
     one of them and, with ``in_stock``, the rows with stock in one of them; the stock shown
@@ -373,6 +417,7 @@ async def rows(
             without_list_price,
             in_stock,
             warehouses,
+            not_listed,
         ),
         page,
         size,
@@ -405,13 +450,15 @@ async def keys(
     chip: Chip | None = None,
     trend: Trend | None = None,
     without_list_price: bool = False,
+    not_listed: bool = False,
     in_stock: bool = True,
     warehouses: TextsQuery = None,
     principal: Principal = _principal,
     service: MainBoardService = _service,
 ) -> list[BoardKeyModel]:
     """At most 10,000, for a bulk action on every row of the filter (``trend``,
-    ``without_list_price``, ``in_stock`` and ``warehouses`` as in ``/main/rows``)."""
+    ``without_list_price``, ``not_listed``, ``in_stock`` and ``warehouses`` as in
+    ``/main/rows``)."""
 
     found = await service.keys(
         principal,
@@ -427,6 +474,7 @@ async def keys(
             without_list_price,
             in_stock,
             warehouses,
+            not_listed,
         ),
     )
     return [BoardKeyModel(quotation_id=item.quotation_id, sku=item.sku) for item in found]

@@ -1725,7 +1725,12 @@ class QuotationService:
             info.code, info.name, branches, nit=nit or "", customer_name=customer_name
         )
         audience = self._audience(branches, nit)
-        lines, snapshot, read = await self._build_list(context, audience, items=items)
+        pending = (
+            await self._pending_entries(info.code, items) if kind == vocabulary.MAIN_LIST else None
+        )
+        lines, snapshot, read = await self._build_list(
+            context, audience, pending or (), items=items
+        )
         warnings = list(context.warnings)
         if not lines:
             warnings.append("lista_sin_precios")
@@ -1801,6 +1806,8 @@ class QuotationService:
                 promo_warehouses=quotation.promo_warehouses,
             )
         added = [_list_entry_of(line) for line in detail.lines if line.origin == vocabulary.ADDED]
+        if quotation.kind == vocabulary.MAIN_LIST:
+            added = await self._main_list_added(detail, items)
         # If the warehouse does not answer with the last sales, each line keeps the one it had.
         previous = {
             entry.sku: entry.sale
@@ -1832,6 +1839,70 @@ class QuotationService:
         if not read:
             self._retry_sales(saved, audience)
         return saved
+
+    async def _pending_entries(
+        self, code: str, items: Sequence[ListItem], excluded: Sequence[str] = ()
+    ) -> list[_Entry] | None:
+        """The SKUs a main list should carry and does not: active, with stock in one of the
+        list's warehouses (:data:`pricing.MAIN_LIST_WAREHOUSES`) and without a price on the
+        list (BI, 2026-12-02). They come in as added lines («por asignar»): priced, validated
+        and loaded like any other, the load creates their price in SIESA.
+
+        Returns ``None`` when the warehouse did not answer, so the caller keeps what it had.
+        """
+
+        warehouses = pricing.MAIN_LIST_WAREHOUSES.get(code, ())
+        if not warehouses:
+            return []
+        skip = {item.item.sku.upper() for item in items} | {sku.upper() for sku in excluded}
+        try:
+            skus = [
+                sku
+                for sku in await self.warehouse.stocked_skus(warehouses)
+                if sku.upper() not in skip
+            ]
+            infos = await self.warehouse.items(skus) if skus else {}
+        except DependencyUnavailableError as exc:
+            logger.warning("quotations: pending items of list %s not read: %s", code, exc)
+            return None
+        return [
+            _Entry(sku, 0, uuid4(), item=infos[sku], origin=vocabulary.ADDED)
+            for sku in skus
+            if sku in infos and infos[sku].is_active
+        ]
+
+    async def _main_list_added(
+        self, detail: QuotationDetail, items: Sequence[ListItem]
+    ) -> list[_Entry]:
+        """The added lines of a main list after a refresh: the SKUs pending today (keeping
+        the line they had) and the ones no longer pending that someone already worked on (a
+        new price, a review, a note or a load). A pending SKU nobody touched leaves when it
+        runs out of stock or gets its price in SIESA. If the warehouse does not answer, the
+        added lines stay as they were."""
+
+        quotation = detail.quotation
+        before = {line.sku: line for line in detail.lines if line.origin == vocabulary.ADDED}
+        pending = await self._pending_entries(
+            quotation.price_list_id or "", items, quotation.excluded_skus
+        )
+        if pending is None:
+            return [_list_entry_of(line) for line in before.values()]
+        today = {entry.sku for entry in pending}
+        kept = [
+            _list_entry_of(before[entry.sku]) if entry.sku in before else entry for entry in pending
+        ]
+        worked = [
+            _list_entry_of(line)
+            for sku, line in before.items()
+            if sku not in today
+            and (
+                line.new_price is not None
+                or line.review_status != vocabulary.UNMARKED
+                or line.note
+                or line.load_id is not None
+            )
+        ]
+        return kept + worked
 
     def _retry_sales(self, detail: QuotationDetail, audience: _Audience) -> None:
         """Read the last sales of a list update built without them again, in the background
@@ -2156,6 +2227,7 @@ class QuotationService:
         changes: Sequence[LineChange],
         *,
         ready: bool = False,
+        validated: bool = False,
     ) -> tuple[QuotationDetail, tuple[Skipped, ...]]:
         """New prices on a few rows of a large list update (the board of the main lists).
 
@@ -2165,7 +2237,8 @@ class QuotationService:
         again on a conflict.
 
         With ``ready`` a row whose price changed goes to ``por_validar``, by whoever priced it,
-        when it can (active and with a unit); without a price it is ``sin_marcar``.
+        when it can (active and with a unit); with ``validated`` too, straight to ``validada``
+        (the caller checks that the person validates). Without a price it is ``sin_marcar``.
 
         Returns:
             tuple[QuotationDetail, tuple[Skipped, ...]]: The header and those rows as stored
@@ -2201,7 +2274,7 @@ class QuotationService:
                 if ready and priced.new_price is not None and priced.is_active and priced.unit:
                     priced = replace(
                         priced,
-                        review_status=vocabulary.TO_VALIDATE,
+                        review_status=vocabulary.VALIDATED if validated else vocabulary.TO_VALIDATE,
                         reviewed_by=principal.email,
                         reviewed_at=now,
                     )

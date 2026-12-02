@@ -65,6 +65,11 @@ async def test_the_trend_and_the_rows_without_a_list_price(
         _item("90002", "4568"),  # no new price: estable
         _item("90003", None),  # placeholder: sin precio
     ]
+    # In stock in 001's warehouse and not on the list: pending to assign (2026-12-02).
+    masters.catalog["90004"] = product("90004")
+    warehouse.cost_rows["90004"] = cost("90004", inventory="3000")
+    warehouse.item_rows["90004"] = ItemInfo("90004", "Item 90004", "UNID", Decimal(19), "359")
+    warehouse.stocked = {"90004": ("MDE1",)}
     manager = person(MAIN_MANAGER)
     detail = await service.create_list_update(manager, price_list_id="001", kind="principal")
     quotation_id = detail.quotation.id
@@ -85,24 +90,41 @@ async def test_the_trend_and_the_rows_without_a_list_price(
         # In stock, as the sync stores it (the board leaves out what has none).
         await board.set_stock(
             quotation_id,
-            {sku: (Decimal(5), Decimal(5)) for sku in ("2537", "90001", "90002", "90003")},
+            {sku: (Decimal(5), Decimal(5)) for sku in ("2537", "90001", "90002", "90003", "90004")},
         )
-        # The rule of 2026-11-26: cost 820 at an 18 % minimum margin is a floor of 1000; a
-        # current price under it goes up, otherwise down (the new price does not decide).
+        # The rule of 2026-11-26: cost 820 at an 18 % minimum margin is a minimum price of 1000;
+        # a current price under it goes up, otherwise down (the new price does not decide).
         async with database.session_factory() as session, session.begin():
             await session.execute(
                 text(
                     "update quotation_lines set cost = 820, min_margin_pct = 0.18,"
-                    " last_price = case sku when '2537' then 999 when '90001' then 1000"
-                    " when '90002' then 1500 else last_price end"
+                    " min_price = 1000, last_price = case sku when '2537' then 999"
+                    " when '90001' then 1000 when '90002' then 1500 else last_price end"
                     " where quotation_id = :id"
                 ),
                 {"id": quotation_id},
             )
-        assert (await skus())[0] == ["2537", "90001", "90002", "90003"]
+        assert (await skus())[0] == ["2537", "90001", "90002", "90003", "90004"]
         assert (await skus(trend="sube"))[0] == ["2537"]
         assert (await skus(trend="baja"))[0] == ["90001", "90002"]
         assert (await skus(chip="alza"))[0] == ["2537"]
+
+        # 2026-12-02: the floor is the minimum price, net of the supplier's support. With a
+        # support that leaves it at 950, 999 covers it: down, though cost / (1 − 18 %) is 1000.
+        async def minimum(value: int) -> None:
+            async with database.session_factory() as session, session.begin():
+                await session.execute(
+                    text(
+                        "update quotation_lines set min_price = :value"
+                        " where quotation_id = :id and sku = '2537'"
+                    ),
+                    {"id": quotation_id, "value": value},
+                )
+
+        await minimum(950)
+        assert (await skus(trend="sube"))[0] == []
+        assert (await skus(trend="baja"))[0] == ["2537", "90001", "90002"]
+        await minimum(1000)
         found, counts = await skus(without_list_price=True)
         assert found == ["90003"]
         # The trends and «sin precio» are one group: counted without any of them.
@@ -112,6 +134,14 @@ async def test_the_trend_and_the_rows_without_a_list_price(
             "sin_precio": 1,
         }
         assert counts["todos"] == 1  # «sin precio» is on: only that row
+        # «Por asignar» is in the same group: the added line, never «sin precio».
+        assert counts["por_asignar"] == 1
+        found, counts = await skus(not_listed=True)
+        assert found == ["90004"] and counts["todos"] == 1 and counts["sin_precio"] == 1
+        assert [
+            key.sku for key in await board.keys([quotation_id], BoardFilter(not_listed=True))
+        ] == ["90004"]
+        assert (await board.list_counts([quotation_id]))[quotation_id]["por_asignar"] == 1
         # Combined with a chip: under «validada» (none) every trend counts 0; under
         # «sin_marcar» (all four) each counts its rows.
         _, counts = await skus(chip="validada")
@@ -126,7 +156,7 @@ async def test_the_trend_and_the_rows_without_a_list_price(
         await board.set_stock(quotation_id, {"2537": (Decimal(5), Decimal(5))})
         assert (await skus())[0] == ["2537"]
         found, counts = await skus(in_stock=False)
-        assert found == ["2537", "90001", "90002", "90003"] and counts["todos"] == 4
+        assert found == ["2537", "90001", "90002", "90003", "90004"] and counts["todos"] == 5
 
         # By warehouse (2026-11-26): the breakdown is stored with the totals; the filter
         # keeps the rows in stock in a chosen warehouse and sorts by their stock there.

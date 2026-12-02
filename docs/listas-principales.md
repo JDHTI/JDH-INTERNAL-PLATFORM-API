@@ -37,11 +37,16 @@ salen su costo, sus apoyos, su staging y sus archivos. Cada lista se arma o refr
   filtros; `todos`, el total.
 - **Qué sube y qué baja (regla de BI, 2026-11-26)**, combinable con el chip y los demás filtros,
   también en `/main/keys`:
-  - **Precio piso** = costo más alto llevado al margen mínimo:
-    `ceil(costo / (1 − margen mínimo))`.
+  - **Precio piso** = el **precio mínimo** de la fila (`min_price`, desde el 2026-12-02): el costo
+    más alto llevado al margen mínimo, **descontando el apoyo** del proveedor, como lo calcula el
+    motor.
     - El costo es el mayor entre la cotización, el inventario y el alza pendiente, con el factor
       de la familia.
     - El margen mínimo es el de la fila (`min_margin_pct`).
+    - **Antes** era `ceil(costo / (1 − margen mínimo))`, sin el apoyo. BI reportó «tengo el
+      filtro de suben pero me aparecen referencias que en realidad bajan». En producción, 401
+      filas con apoyo cuyo margen ya cubría el mínimo salían en «sube» (1.402 contra 1.001). Con
+      el precio mínimo, «sube» es exactamente «margen actual con apoyo bajo el mínimo».
   - `sube`: el precio actual de la lista está **por debajo** del piso.
   - `baja`: está en el piso o por encima.
   - El chip `alza` es la misma regla que `sube`.
@@ -54,8 +59,8 @@ salen su costo, sus apoyos, su staging y sus archivos. Cada lista se arma o refr
     Como casi ninguna fila tiene precio nuevo, en producción 26.484 de 26.518 filas salían
     `estable`. `estable` ya no existe y responde 400.
   - Una fila sin precio actual no entra en ninguna tendencia: está en `without_list_price=true`
-    (sin precio de lista, o con el precio marcador de $1). Una sin costo o sin margen mínimo
-    tampoco entra.
+    (sin precio de lista, o con el precio marcador de $1). Una sin precio mínimo (sin costo o
+    sin margen mínimo) tampoco entra.
   - Con «Con existencia» encendido (por defecto), es «con existencia y sin precio».
   - Conteos `sube`, `baja` y `sin_precio`:
     - son un solo grupo de opciones, así que se cuentan con todos los filtros menos la
@@ -83,12 +88,27 @@ salen su costo, sus apoyos, su staging y sus archivos. Cada lista se arma o refr
   - **Fecha del alza:** cada fila trae `increase_on`, la fecha de la última alza de precio del
     proveedor para ese SKU (cuándo rige, o cuándo se notificó), si tiene una
     ([alzas-precios.md](alzas-precios.md)).
+  - **Detalle del alza (2026-12-02), para el tooltip:** cada fila del tablero trae `increase`, la
+    última alza del SKU. Es la misma que usa el costo: la que rige de última, y luego la última
+    notificada.
+    - Trae las fechas en que rige y en que se notificó, el costo anterior y el nuevo, la
+      variación y el estado (`subio`, `bajo`, `estable`).
+    - **Motivo:** la columna «Observaciones» del Acumulado de alzas. En producción la tienen 447
+      de 50 mil alzas («MODIFICAR COTIZACION», «PRECIO ESPECIAL JDH»…), y las solicitudes de
+      Costos no traen ninguna. Para que el tooltip lo muestre, hay que escribir el motivo ahí.
+    - `pending`: SIESA aún no tiene el costo nuevo. `source`: `libro` o `solicitud` (Costos).
+    - Se lee con la página, de la base de la plataforma. Si falla, las filas salen sin él.
+      También viene en la respuesta de precios, revisión y observación.
 - **Acciones sobre filas de cualquier lista:** precio nuevo por fila, precio óptimo, mínimo o
   limpiar sobre la selección, el estado de revisión (en la UI se cambia fila por fila, en el chip
   de cada una o en su detalle) y la observación. Cada una va a la actualización de su lista, en la
   versión vigente; si otra persona la cambió en el mismo momento, se intenta una vez más.
-- **Un precio nuevo pasa a «Por validar» de inmediato,** a nombre de quien lo puso, si la
-  referencia está activa y tiene unidad. Borrar el precio la deja «Sin marcar». Actualización de
+- **Un precio nuevo queda «Validada» de inmediato (BI, 2026-12-02)**, a nombre de quien lo
+  puso, si la referencia está activa y tiene unidad: quien pone el precio ya lo revisó. Pasa
+  derecho a «Por cargar». Lo hace cualquiera con `manage` en el módulo, valide o no; marcar
+  «Validada» a mano en el chip de la fila sigue siendo solo de quien valida
+  (`validacion-listas`). Vale también para «Precio óptimo» y «Precio mínimo» sobre la selección.
+  Borrar el precio la deja «Sin marcar». Actualización de
   listas ya no revisa por ítem (2026-11-19): se valida entera, como la cotización.
 - **Las ediciones solo leen y escriben sus filas,** nunca la lista entera (la lista 1 tiene miles):
   `price_rows` en `QuotationService`, `mark` y `set_note` con `full=False`. Los conteos del
@@ -134,6 +154,30 @@ salen su costo, sus apoyos, su staging y sus archivos. Cada lista se arma o refr
   Las opciones salen de `GET /main` (`warehouses` en general y por lista).
 - **Al desplegar la `0094`:** hay que sincronizar las listas («Sincronizar» o la tarea de
   abastecimiento del día siguiente) para corregir las existencias y llenar el desglose.
+- **Pendientes por asignar (BI, 2026-12-02):** una referencia **activa**, con **existencia** en
+  alguna de las bodegas de una lista (la tabla de arriba) y **sin precio** en esa lista, entra a
+  la lista como fila agregada (`origin = 'agregado'`). Caso que lo originó: la 28297 tiene
+  existencia en MDE1 y precio en la lista 1, pero no en la 001.
+  - **Las 14 listas** del mapa. El 2026-12-02 eran 26 en las generales (001: 5, 003: 2, 004: 2,
+    005: 5, 009: 3, 1: 9) y unas 820 en las mayoristas (1M: 392, 10U: 160, 10T: 119, 10N: 63,
+    1DR: 50, 11N: 33).
+  - Se trabaja como cualquier fila:
+    - trae costo, precio sugerido y existencia por bodega;
+    - se le pone precio, que la pasa a «Por validar»;
+    - se valida y sale en el plano de su lista, que crea el precio en SIESA.
+  - **Cada sincronización la recalcula** (`QuotationService._pending_entries`, existencias de
+    `inventario_fecha` con `estado = 'A'` en las bodegas de la lista):
+    - una pendiente que nadie tocó sale cuando se queda sin existencia;
+    - una que ya tiene precio nuevo, revisión, observación o carga se queda aunque se agote;
+    - cuando SIESA ya tiene su precio, vuelve como fila normal de la lista (`lista`) y no
+      queda repetida;
+    - si el DWH no responde, las agregadas se quedan como estaban;
+    - las referencias quitadas con la plantilla (`excluded_skus`) no vuelven.
+  - **Filtro «Por asignar»** (`not_listed=true`, también en `/main/keys`): va en el mismo grupo que
+    la tendencia y «sin precio»; el conteo es `por_asignar`. `GET /main` trae `por_asignar` en los
+    conteos de cada lista.
+  - **«Sin precio de lista»** (`without_list_price`) ya no incluye las pendientes: es lo que está
+    en la lista sin precio, o con el precio de $1.
 
 ## Datos generales
 
@@ -230,7 +274,7 @@ La revisión por ítem, el staging y las cargas son los de
 | --- | --- |
 | `GET /main` | las 14 listas, armadas o no, con sus conteos y sus bodegas (`warehouses`), los proveedores, categorías y bodegas para filtrar, la última sincronización (`sync`) y si las tareas están encendidas (`sync_enabled`) |
 | `POST /main/sync` | pone en cola la sincronización de las 14 listas (202); 409 si ya hay una o las tareas están apagadas |
-| `GET /main/rows?lists=&q=&suppliers=&categories=&chip=&trend=&without_list_price=&in_stock=&warehouses=&sort=&desc=&page=&size=` | una página del tablero (hasta 200 filas) con los conteos de cada chip, de `sube`, `baja` y `sin_precio`, y el desglose por bodega de cada fila (`stock_by_warehouse`) |
+| `GET /main/rows?lists=&q=&suppliers=&categories=&chip=&trend=&without_list_price=&not_listed=&in_stock=&warehouses=&sort=&desc=&page=&size=` | una página del tablero (hasta 200 filas) con los conteos de cada chip, de `sube`, `baja`, `sin_precio` y `por_asignar`, y el desglose por bodega de cada fila (`stock_by_warehouse`) |
 | `GET /main/keys?…` | todas las filas del filtro (máximo 10.000), para actuar sobre todas |
 | `PUT /main/prices` `{changes: [{quotation_id, sku, new_price}]}` | precios nuevos (pasan a `por_validar`); `null` lo borra. Trae las filas como quedaron (`rows`) |
 | `POST /main/apply` `{keys, mode}` | `optimo`, `minimo` o `limpiar` sobre las filas (sin `rows`: pueden ser 10.000) |

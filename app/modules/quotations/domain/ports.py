@@ -11,6 +11,7 @@ from uuid import UUID
 
 from app.modules.identity.domain.principal import Principal
 from app.modules.order_validation.domain.entities import Agreement, CustomerScope
+from app.modules.quotations.domain.board import IncreaseInfo
 from app.modules.quotations.domain.entities import (
     BillingCenter,
     Branch,
@@ -102,6 +103,10 @@ class WarehouseSource(Protocol):
 
     async def list_items(self, price_list_id: str) -> list[ListItem]: ...
 
+    async def stocked_skus(self, warehouses: Sequence[str]) -> list[str]:
+        """Active SKUs with stock in any of these warehouses, the most stocked first."""
+        ...
+
     async def list_last_sales(
         self,
         skus: Sequence[str],
@@ -121,6 +126,10 @@ class MasterSource(Protocol):
     async def pending_increases(self, skus: Sequence[str]) -> dict[str, Decimal]: ...
 
     async def increase_dates(self, skus: Sequence[str]) -> dict[str, date]: ...
+
+    async def latest_increases(self, skus: Sequence[str]) -> dict[str, IncreaseInfo]:
+        """Each SKU's latest supplier price increase, for the board's tooltip."""
+        ...
 
     async def customers(
         self, seller_codes: Sequence[str] | None, q: str | None, page: int, size: int
