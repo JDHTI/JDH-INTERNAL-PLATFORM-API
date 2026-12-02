@@ -21,6 +21,7 @@ from app.modules.service_level.domain.entities import (
     Reason,
     Totals,
 )
+from app.modules.service_level.domain.reports import ReportJob
 from app.modules.service_level.domain.uploads import ReasonUpload
 
 
@@ -114,6 +115,10 @@ class ServiceLevelRepository(Protocol):
 
     async def daily(self, filters: LineFilters) -> list[tuple[date, Totals]]: ...
 
+    async def export_rows(self, filters: LineFilters, limit: int) -> list[tuple]:
+        """The filter's lines as plain values for the Excel report, at most ``limit``."""
+        ...
+
     async def choices(self, since: date, until: date) -> FilterChoices: ...
 
     # --- reasons of the lines ---
@@ -167,6 +172,41 @@ class ServiceLevelRepository(Protocol):
     async def get_upload(self, upload_id: UUID) -> ReasonUpload | None: ...
 
     async def uploads(self, limit: int) -> list[ReasonUpload]: ...
+
+    # --- Excel reports ---
+
+    async def create_report(self, report: ReportJob) -> None: ...
+
+    async def finish_report(
+        self,
+        report_id: UUID,
+        status: str,
+        now: datetime,
+        *,
+        file_name: str | None = None,
+        storage_key: str | None = None,
+        lines: int | None = None,
+        size_bytes: int | None = None,
+        error: str | None = None,
+    ) -> None: ...
+
+    async def get_report(self, report_id: UUID) -> ReportJob | None: ...
+
+    async def reports(self, requested_by: str, limit: int) -> list[ReportJob]: ...
+
+    async def drop_reports(self, before: datetime) -> list[str]:
+        """Forget the reports asked before ``before``; the files to delete."""
+        ...
+
+
+class ObjectStorage(Protocol):
+    """The bucket the reports are kept in."""
+
+    async def put_object(self, key: str, data: bytes, content_type: str | None = None) -> None: ...
+
+    async def get_object(self, key: str) -> bytes: ...
+
+    async def delete_object(self, key: str) -> None: ...
 
 
 __all__ = [

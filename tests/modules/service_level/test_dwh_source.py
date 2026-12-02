@@ -18,6 +18,7 @@ ROW = {
     "co": "007",
     "co_nombre": "CARTAGENA ",
     "fecha_documento": date(2026, 11, 20),
+    "fecha_cumplido": date(2026, 12, 1),
     "fecha_hora_actualizacion": datetime(2026, 11, 21, 8, 0),
     "cod_bodega": "CTG1",
     "bodega": "BODEGA CARTAGENA",
@@ -67,6 +68,8 @@ async def test_the_lines_of_fulfilled_orders_are_read_with_bound_dates() -> None
     line = lines[0]
     assert (line.sku, line.co_name, line.customer_nit) == ("13274", "CARTAGENA", "900100200")
     assert line.is_pending and line.value_pending == Decimal(20000)
+    assert (line.order_date, line.fulfilled_on) == (date(2026, 11, 20), date(2026, 12, 1))
+    assert "l.fecha_cumplido" in query
 
 
 async def test_the_view_is_detected_and_a_dead_warehouse_is_a_503() -> None:

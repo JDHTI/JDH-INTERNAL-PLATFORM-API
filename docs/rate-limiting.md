@@ -477,6 +477,10 @@ Agregar una `Rule` en `app/core/rate_policy.py` y regenerar la tabla de abajo co
 | `GET` | `/v1/service-level/dashboard` | `read` |  |
 | `GET` | `/v1/service-level/dashboard/breakdown` | `read` |  |
 | `GET` | `/v1/service-level/lines` | `read` |  |
+| `POST` | `/v1/service-level/lines/export` | `relaxed` |  |
+| `GET` | `/v1/service-level/lines/exports` | `read` |  |
+| `GET` | `/v1/service-level/lines/exports/{report_id}` | `read` |  |
+| `GET` | `/v1/service-level/lines/exports/{report_id}/file` | `read` |  |
 | `PUT` | `/v1/service-level/lines/reason` | `relaxed` |  |
 | `PUT` | `/v1/service-level/lines/{line_key}/reason` | `relaxed` |  |
 | `GET` | `/v1/service-level/options` | `read` |  |

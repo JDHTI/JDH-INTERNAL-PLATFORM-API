@@ -55,12 +55,14 @@ class ServiceLevelLineModel(Base):
 
     __tablename__ = "service_level_lines"
     __table_args__ = (
-        Index("ix_service_level_lines_order_date_co", "order_date", "co"),
+        # The figures go by the fulfilled day; the sync replaces the days by order date.
+        Index("ix_service_level_lines_fulfilled_on_co", "fulfilled_on", "co"),
         Index(
             "ix_service_level_lines_pending",
-            "order_date",
+            "fulfilled_on",
             postgresql_where=text("qty_pending > 0"),
         ),
+        Index("ix_service_level_lines_order_date", "order_date"),
         Index("ix_service_level_lines_order_key", "order_key"),
         Index("ix_service_level_lines_sku", "sku"),
         Index("ix_service_level_lines_customer_nit", "customer_nit"),
@@ -74,6 +76,8 @@ class ServiceLevelLineModel(Base):
     co: Mapped[str | None] = mapped_column(Text)
     co_name: Mapped[str | None] = mapped_column(Text)
     order_date: Mapped[date] = mapped_column(Date, nullable=False)
+    # The day SIESA closed the order as «Cumplido» (2026-12-02).
+    fulfilled_on: Mapped[date] = mapped_column(Date, nullable=False)
     erp_updated_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     warehouse_code: Mapped[str | None] = mapped_column(Text)
     warehouse_name: Mapped[str | None] = mapped_column(Text)
@@ -193,8 +197,36 @@ class ServiceLevelReasonUploadModel(Base):
     finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
 
+class ServiceLevelReportModel(Base):
+    """An Excel report asked for: written in the background and kept in the bucket a few days."""
+
+    __tablename__ = "service_level_reports"
+    __table_args__ = (
+        CheckConstraint(
+            "status IN ('procesando','terminado','fallido')",
+            name="ck_service_level_reports_status",
+        ),
+        Index("ix_service_level_reports_requested_by", "requested_by", "created_at"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True)
+    since: Mapped[date] = mapped_column(Date, nullable=False)
+    until: Mapped[date] = mapped_column(Date, nullable=False)
+    filters: Mapped[dict[str, Any]] = mapped_column(JSONB, nullable=False)
+    status: Mapped[str] = mapped_column(String(12), nullable=False)
+    file_name: Mapped[str | None] = mapped_column(String(255))
+    storage_key: Mapped[str | None] = mapped_column(Text)
+    lines: Mapped[int | None] = mapped_column(Integer)
+    size_bytes: Mapped[int | None] = mapped_column(Integer)
+    error: Mapped[str | None] = mapped_column(Text)
+    requested_by: Mapped[str] = mapped_column(String(320), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
 __all__ = [
     "ServiceLevelClassModel",
+    "ServiceLevelReportModel",
     "ServiceLevelClassRunModel",
     "ServiceLevelMonthModel",
     "ServiceLevelReasonUploadModel",

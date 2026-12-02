@@ -52,9 +52,27 @@ El módulo tiene dos vistas en el área `abastecimiento`:
   - `service_level_reason_uploads`: cada carga del libro del área y su reporte (el archivo no se
     guarda).
 
+## Fecha del periodo: el día del cumplido (2026-12-02)
+
+El periodo, los KPIs, la serie día a día, las opciones y la ABCD van por la **fecha en que SIESA
+cerró el pedido como Cumplido** (`fecha_cumplido`, guardada en `fulfilled_on`), no por la fecha
+del pedido. La razón es que un pedido montado hoy puede despacharse días después o el mes
+siguiente: en octubre de 2026, el 4 % de las líneas se cumplió en el mes siguiente al pedido, y el
+caso más largo fue de 47 días.
+
+- Cada línea trae las dos fechas: `order_date` (del pedido) y `fulfilled_on` (del cumplido).
+- El orden `date` va por el cumplido; `order_date` ordena por la fecha del pedido.
+- El job sigue leyendo el DWH por fecha del pedido, que es el índice de la vista y su ventana de
+  45 días. Un pedido entra a la copia cuando se cumple, con su fecha de cumplido.
+- La migración `0102` llenó `fulfilled_on` con la fecha del pedido y olvidó los meses copiados.
+  Así el job los vuelve a leer completos con la fecha real, 6 por corrida; los motivos se
+  conservan. Mientras termina, los meses que aún no se releen cuentan por la fecha del pedido.
+- La carga del libro del área sigue cruzando por documento y referencia; su «Fecha» solo sirve
+  para el resumen por mes.
+
 ## KPIs
 
-Todos los KPIs se calculan sobre las líneas del filtro, por fecha del pedido. Se devuelven como
+Todos los KPIs se calculan sobre las líneas del filtro, por fecha del cumplido. Se devuelven como
 fracción: `0.995` es 99,5 %, y `null` cuando no se pidió nada.
 
 | KPI | Cálculo |
@@ -91,7 +109,7 @@ Todos los endpoints de lectura toman los mismos filtros.
 
 | Parámetro | Qué filtra |
 | --- | --- |
-| `since`, `until` | Fecha del pedido. Por defecto el mes actual; máximo `SERVICE_LEVEL_MAX_RANGE_DAYS`. |
+| `since`, `until` | Fecha del cumplido. Por defecto el mes actual; máximo `SERVICE_LEVEL_MAX_RANGE_DAYS`. |
 | `co`, `warehouse`, `supplier` | Código del C.O., de la bodega o del proveedor comercial. |
 | `seller` | `vendedor_key` (de `/options`). |
 | `customer` | NIT. |
@@ -109,6 +127,9 @@ Todos los endpoints de lectura toman los mismos filtros.
 | `GET /permissions` | abierta | Qué puede hacer el usuario en cada vista. |
 | `GET /options` | cualquiera | C.O., bodegas, proveedores y vendedores del periodo, más los responsables. |
 | `GET /lines` | `pendientes-pedidos` | Detalle de líneas con los KPIs de todo el filtro. |
+| `POST /lines/export` | `pendientes-pedidos` | Pide el reporte en Excel de los filtros. Responde 202 y lo genera en segundo plano. |
+| `GET /lines/exports`, `GET /lines/exports/{id}` | `pendientes-pedidos` | Los reportes del usuario (los últimos 20, guardados 7 días) y el estado de cada uno. |
+| `GET /lines/exports/{id}/file` | `pendientes-pedidos` | Descarga un reporte terminado; 404 mientras se genera. |
 | `PUT /lines/{line_key}/reason` | manage | Asigna o quita el motivo de una línea. Cuerpo `{reason_id \| null, note}`. |
 | `PUT /lines/reason` | manage | Asignación en bloque. Cuerpo `{line_keys[≤500], reason_id, note}`. |
 | `GET /dashboard` | cualquiera | KPIs, KPIs por C.O., serie diaria, pendiente por responsable y última ABCD. |
@@ -136,6 +157,27 @@ Todos los endpoints de lectura toman los mismos filtros.
   - motivo con su responsable y la nota.
 - Respuesta: `{items, total, page, size, since, until, kpis, bands, as_of}`. `as_of` es la última
   copia del job.
+
+**Reporte en Excel (`POST /lines/export`, 2026-12-02)**
+- Toma los filtros comunes y genera `Nivel de servicio dd-mm-aaaa a dd-mm-aaaa.xlsx` con dos hojas:
+  - «Resumen»: el periodo, los cinco KPIs (total, con pendiente y nivel de servicio) y los KPIs
+    por C.O.;
+  - «Detalle»: cada línea del filtro (con `pending=true`, solo las pendientes), en el orden del
+    libro del área. Las columnas son C.O., fechas del pedido, del cumplido y de actualización,
+    documento, bodega, proveedor, referencia y descripción, cantidades pedida, remisionada y
+    pendiente, subtotal y valor pendiente, NIT, razón social, sucursal, vendedor, motivo,
+    responsable, observación y clases ABCD del producto y del cliente.
+- **Va en segundo plano:** un mes completo son unas 190.000 líneas y escribirlo toma más de un
+  minuto, más de lo que espera una petición.
+  - La respuesta es 202 con `{id, status: procesando, since, until, filters, …}`.
+  - La pantalla consulta `GET /lines/exports/{id}` hasta `terminado` (`lines`, `size_bytes`) o
+    `fallido` (`error`), y descarga `…/file`.
+- **Dónde y cuánto tiempo:** el archivo queda en el bucket (`service-level/reports/<id>.xlsx`)
+  7 días. Cada pedido de reporte borra los vencidos.
+- **Quién:** cada persona ve y descarga solo sus reportes; un administrador, los de todos.
+- **Tope:** 400.000 líneas. Si el filtro trae más, termina `fallido` y pide acotar el periodo o
+  los filtros.
+- Si un reinicio lo interrumpe, a los 30 minutos se muestra fallido.
 
 **Asignar motivos**
 - Solo las líneas con pendiente llevan motivo. Una línea servida responde 422.

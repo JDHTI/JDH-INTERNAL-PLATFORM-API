@@ -32,7 +32,9 @@ from app.modules.service_level.domain.entities import (
     Totals,
 )
 from app.modules.service_level.domain.ports import FilterChoices, StoreResult
+from app.modules.service_level.domain.reports import ReportJob
 from app.modules.service_level.domain.uploads import ReasonUpload
+from app.modules.service_level.infrastructure.report_file import report_workbook
 
 DAY = date(2026, 11, 20)
 TODAY = date(2026, 11, 26)
@@ -43,6 +45,7 @@ def line(
     key: str,
     *,
     day: date = DAY,
+    fulfilled: date | None = None,
     order: str | None = None,
     co: str = "003",
     sku: str = "1001",
@@ -64,6 +67,7 @@ def line(
         co_name={"003": "CENTRO", "001": "ANTIOQUIA"}.get(co, co),
         order_date=day,
         updated_at=None,
+        fulfilled_on=fulfilled or day,
         warehouse_code="BTA9",
         warehouse_name="BODEGA BOGOTA",
         sku=sku,
@@ -96,6 +100,20 @@ class FakeSource:
     async def lines(self, since: date, until: date) -> list[OrderLine]:
         self.reads.append((since, until))
         return [row for row in self.rows if since <= row.order_date <= until]
+
+
+class FakeStorage:
+    def __init__(self) -> None:
+        self.objects: dict[str, bytes] = {}
+
+    async def put_object(self, key: str, data: bytes, content_type=None) -> None:
+        self.objects[key] = data
+
+    async def get_object(self, key: str) -> bytes:
+        return self.objects[key]
+
+    async def delete_object(self, key: str) -> None:
+        self.objects.pop(key, None)
 
 
 class FakePolicy:
@@ -162,6 +180,7 @@ class FakeRepository:
         self.runs: list[ClassRun] = []
         self.months: dict[date, int] = {}
         self.upload_rows: dict[UUID, ReasonUpload] = {}
+        self.report_rows: dict[UUID, ReportJob] = {}
 
     def reason(self, name: str) -> Reason:
         return next(item for item in self.reason_rows.values() if item.name == name)
@@ -246,7 +265,7 @@ class FakeRepository:
     def _rows(self, filters: LineFilters) -> list[LineRow]:
         rows = []
         for key, item in self.stored.items():
-            if key in self.voided or not filters.since <= item.order_date <= filters.until:
+            if key in self.voided or not filters.since <= item.fulfilled_on <= filters.until:
                 continue
             row = self._row(item)
             checks = (
@@ -276,7 +295,8 @@ class FakeRepository:
     async def page(self, filters, sort, descending, page, size):
         rows = self._rows(filters)
         key = {
-            "date": lambda r: (r.line.order_date, r.line.document or ""),
+            "date": lambda r: (r.line.fulfilled_on, r.line.document or ""),
+            "order_date": lambda r: (r.line.order_date, r.line.document or ""),
             "value_pending": lambda r: r.line.value_pending,
             "value": lambda r: r.line.value_ordered,
         }.get(sort, lambda r: r.line.line_key)
@@ -307,14 +327,50 @@ class FakeRepository:
         end = None if limit is None else offset + limit
         return groups[offset:end], len(groups)
 
+    async def export_rows(self, filters, limit) -> list[tuple]:
+        rows = sorted(
+            self._rows(filters),
+            key=lambda r: (r.line.fulfilled_on, r.line.co or "", r.line.document or ""),
+        )
+        return [
+            (
+                r.line.co,
+                r.line.co_name,
+                r.line.order_date,
+                r.line.fulfilled_on,
+                r.line.updated_at,
+                r.line.document,
+                r.line.warehouse_code,
+                r.line.supplier_code,
+                r.line.supplier_name,
+                r.line.sku,
+                r.line.description,
+                r.line.qty_ordered,
+                r.line.qty_dispatched,
+                r.line.qty_pending,
+                r.line.value_ordered,
+                r.line.value_pending,
+                r.line.customer_nit,
+                r.line.customer_name,
+                r.line.customer_branch,
+                r.line.seller_name,
+                r.reason.name if r.reason else None,
+                r.reason.responsible if r.reason else None,
+                r.note,
+                r.product_class,
+                r.customer_class,
+            )
+            for r in rows[:limit]
+        ]
+
     async def daily(self, filters):
         by_day: dict[date, list[LineRow]] = defaultdict(list)
         for row in self._rows(filters):
-            by_day[row.line.order_date].append(row)
+            by_day[row.line.fulfilled_on].append(row)
         return [(day, _sum(by_day[day])) for day in sorted(by_day)]
 
     async def choices(self, since, until) -> FilterChoices:
-        rows = [i for k, i in self.stored.items() if since <= i.order_date <= until]
+        rows = [i for k, i in self.stored.items() if since <= i.fulfilled_on <= until]
         return FilterChoices(
             cos={i.co: i.co_name for i in rows if i.co},
             warehouses={i.warehouse_code: i.warehouse_name for i in rows if i.warehouse_code},
@@ -344,7 +400,7 @@ class FakeRepository:
     async def class_values(self, kind, since, until) -> list[ClassValue]:
         sums: dict[tuple[str, str], Decimal] = defaultdict(lambda: ZERO)
         for key, item in self.stored.items():
-            if key in self.voided or not since <= item.order_date <= until:
+            if key in self.voided or not since <= item.fulfilled_on <= until:
                 continue
             if kind == PRODUCT:
                 sums[(item.co or "", item.sku)] += item.value_ordered
@@ -389,6 +445,29 @@ class FakeRepository:
             if item.document in wanted and key not in self.voided
         ]
 
+    # --- reports ---
+
+    async def create_report(self, report: ReportJob) -> None:
+        self.report_rows[report.id] = report
+
+    async def finish_report(self, report_id, status, now, **values) -> None:
+        self.report_rows[report_id] = replace(
+            self.report_rows[report_id], status=status, finished_at=now, **values
+        )
+
+    async def get_report(self, report_id) -> ReportJob | None:
+        return self.report_rows.get(report_id)
+
+    async def reports(self, requested_by, limit) -> list[ReportJob]:
+        mine = [r for r in self.report_rows.values() if r.requested_by == requested_by]
+        return sorted(mine, key=lambda r: r.created_at, reverse=True)[:limit]
+
+    async def drop_reports(self, before) -> list[str]:
+        old = [r for r in self.report_rows.values() if r.created_at < before]
+        for report in old:
+            del self.report_rows[report.id]
+        return [r.storage_key for r in old if r.storage_key]
+
     async def create_upload(self, upload: ReasonUpload) -> None:
         self.upload_rows[upload.id] = upload
 
@@ -428,4 +507,5 @@ def make_service(
         backfill_months=backfill_months,
         today=lambda: today,
         clock=lambda: NOW,
+        report_writer=report_workbook,
     )

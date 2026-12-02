@@ -227,11 +227,13 @@ from app.modules.salespeople.application.service import SalesScopeService
 from app.modules.salespeople.infrastructure.dwh_roster import WarehouseSalesRoster
 from app.modules.salespeople.infrastructure.repository import SqlAlchemyLinkRepository
 from app.modules.service_level.application.access import ServiceLevelAccess
+from app.modules.service_level.application.reports import ReportService
 from app.modules.service_level.application.service import ServiceLevelService
 from app.modules.service_level.application.uploads import ReasonUploadService
 from app.modules.service_level.domain.entities import Bands, Cuts
 from app.modules.service_level.infrastructure.dwh_source import WarehouseOrderLineSource
 from app.modules.service_level.infrastructure.reason_file import read_reason_workbook
+from app.modules.service_level.infrastructure.report_file import report_workbook
 from app.modules.service_level.infrastructure.repository import SqlAlchemyServiceLevelRepository
 from app.modules.sites.application.service import SiteService
 from app.modules.sites.infrastructure.repository import SqlAlchemySiteRepository
@@ -1244,6 +1246,14 @@ class V1Container(containers.DeclarativeContainer):
         start_date=config.service_level.start_date,
         max_range_days=config.service_level.max_range_days,
         backfill_months=config.service_level.backfill_months,
+        report_writer=providers.Object(report_workbook),
+    )
+    # The Excel report, written in the background and kept in the bucket a few days.
+    service_level_report_service = providers.Factory(
+        ReportService,
+        service=service_level_service,
+        repository=service_level_repository,
+        storage=storage,
     )
     # The area's workbook of pending lines carries its reasons in, in the background.
     service_level_upload_service = providers.Factory(

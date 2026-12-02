@@ -16,11 +16,19 @@ from app.modules.areas.application.dto import CreateAreaCommand
 from app.modules.areas.application.service import AreaService
 from app.modules.identity.presentation.principal import get_current_principal
 from app.modules.service_level.application.access import ServiceLevelAccess
+from app.modules.service_level.application.reports import ReportService
 from app.modules.service_level.application.service import ServiceLevelService
 from app.modules.service_level.application.uploads import ReasonUploadService
 from app.modules.service_level.infrastructure.reason_file import read_reason_workbook
 from tests.modules.fakes import FakeAreaRepository, FakeDirectory
-from tests.modules.service_level.fakes import NOW, TODAY, FakeRepository, FakeSource, line
+from tests.modules.service_level.fakes import (
+    NOW,
+    TODAY,
+    FakeRepository,
+    FakeSource,
+    FakeStorage,
+    line,
+)
 
 REAL_PERMISSION_GATES = True
 BASE = "/api/v1/service-level"
@@ -42,6 +50,7 @@ class World:
             line("full", order="1", value="3000", sku="2002"),
         )
         self.started: list = []
+        self.storage = FakeStorage()
         self.run(
             self.areas.create_area(
                 CreateAreaCommand(slug="abastecimiento", name="Abastecimiento"), self.admin
@@ -84,6 +93,7 @@ def client(world):
             max_range_days=real.max_range_days,
             today=lambda: TODAY,
             clock=lambda: NOW,
+            report_writer=real.report_writer,
         )
         uploads = ReasonUploadService(
             world.repository,
@@ -93,10 +103,18 @@ def client(world):
             start=lambda upload_id, work: world.started.append(work),
             clock=lambda: NOW,
         )
+        reports = ReportService(
+            service,
+            world.repository,
+            world.storage,
+            start=lambda report_id, work: world.started.append(work),
+            clock=lambda: NOW,
+        )
         world.run(service.sync())
         with (
             v1.service_level_service.override(service),
             v1.service_level_upload_service.override(uploads),
+            v1.service_level_report_service.override(reports),
             TestClient(app) as test_client,
         ):
             yield test_client
@@ -230,6 +248,33 @@ def test_a_reader_cannot_upload_and_filters_by_reference_and_class(client, world
     assert [item["line_key"] for item in by_sku["items"]] == ["full"]
     assert as_d["total"] == 2 and as_d["items"][0]["product_class"] == "D"
     assert none.status_code == 422
+
+
+def test_the_report_is_asked_polled_and_downloaded(client, world) -> None:
+    world.caller = world.member("jefe@jdh.com.co", [("nivel-servicio", "read")])
+    refused = client.post(f"{BASE}/lines/export", params=PERIOD)
+    world.caller = world.member("lector@jdh.com.co", [("pendientes-pedidos", "read")])
+
+    asked = client.post(f"{BASE}/lines/export", params={**PERIOD, "pending": "true"})
+    early = client.get(f"{BASE}/lines/exports/{asked.json()['id']}/file")
+    world.run(world.started.pop())
+    done = client.get(f"{BASE}/lines/exports/{asked.json()['id']}")
+    listed = client.get(f"{BASE}/lines/exports")
+    report = client.get(f"{BASE}/lines/exports/{asked.json()['id']}/file")
+
+    assert refused.status_code == 403
+    assert asked.status_code == 202, asked.text
+    assert asked.json()["status"] == "procesando" and asked.json()["filters"] == {"pending": True}
+    assert early.status_code == 404
+    assert done.json()["status"] == "terminado" and done.json()["lines"] == 1
+    assert [item["id"] for item in listed.json()] == [asked.json()["id"]]
+    assert report.status_code == 200 and report.headers["content-type"].startswith(XLSX)
+    assert (
+        "Nivel%20de%20servicio%2001-11-2026%20a%2026-11-2026.xlsx"
+        in (report.headers["content-disposition"])
+    )
+    detail = openpyxl.load_workbook(BytesIO(report.content))["Detalle"]
+    assert detail.max_row == 2
 
 
 def test_a_period_too_long_is_a_422(client) -> None:

@@ -57,7 +57,9 @@ DIMENSIONS = (
 )
 PENDING_DIMENSIONS = frozenset({"responsible", "reason", "product", "reason_item"})
 LINE_SORTS = (
+    # The fulfilled day.
     "date",
+    "order_date",
     "document",
     "co",
     "sku",
@@ -93,6 +95,9 @@ class OrderLine:
     co_name: str | None
     order_date: date
     updated_at: datetime | None
+    # The day SIESA closed the order as «Cumplido» (2026-12-02): what the filters, the KPIs and
+    # the ABCD count by, since an order placed today may be dispatched next month.
+    fulfilled_on: date
     warehouse_code: str | None
     warehouse_name: str | None
     sku: str
@@ -143,7 +148,8 @@ class LineRow:
 
 @dataclass(frozen=True)
 class LineFilters:
-    """What narrows the lines; every view of the module takes the same filters."""
+    """What narrows the lines; every view of the module takes the same filters. The period is
+    the day the order was fulfilled (2026-12-02)."""
 
     since: date
     until: date
