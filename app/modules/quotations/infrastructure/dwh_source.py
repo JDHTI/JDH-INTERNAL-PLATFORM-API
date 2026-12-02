@@ -446,6 +446,24 @@ class WarehouseQuotationSource:
             for row in rows
         ]
 
+    async def stocked_skus(self, warehouses: Sequence[str]) -> list[str]:
+        """Active SKUs with stock in any of these warehouses (``inventario_fecha``, SIESA's
+        photo of the morning), the most stocked first: what a main list should carry
+        (2026-12-02)."""
+
+        if not warehouses:
+            return []
+        rows = await self._fetch(
+            'SELECT p."sku", sum(f."existencia") AS existencia'
+            f" FROM {self._view('inventario_fecha')} f"
+            f' JOIN {self._view("productos")} p ON p."producto_key" = f."producto_key"'
+            ' WHERE f."bodega" = ANY($1::text[]) AND f."existencia" > 0 AND f."bodega_activa"'
+            " AND p.\"estado\" = 'A'"
+            ' GROUP BY p."sku" ORDER BY 2 DESC, 1',
+            list(warehouses),
+        )
+        return [str(row["sku"]).strip() for row in rows if _strip(row["sku"])]
+
     async def price_list_exists(self, price_list_id: str) -> bool:
         """Whether SIESA already has a list with this code (as of yesterday's load)."""
 

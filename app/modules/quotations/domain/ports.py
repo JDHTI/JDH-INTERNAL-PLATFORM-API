@@ -102,6 +102,10 @@ class WarehouseSource(Protocol):
 
     async def list_items(self, price_list_id: str) -> list[ListItem]: ...
 
+    async def stocked_skus(self, warehouses: Sequence[str]) -> list[str]:
+        """Active SKUs with stock in any of these warehouses, the most stocked first."""
+        ...
+
     async def list_last_sales(
         self,
         skus: Sequence[str],

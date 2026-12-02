@@ -339,6 +339,14 @@ class FakeWarehouse:
         self._check()
         return list(self.list_item_rows.get(price_list_id, []))
 
+    async def stocked_skus(self, warehouses):
+        self._check()
+        self.calls.append(("stocked_skus", tuple(warehouses)))
+        if getattr(self, "stocked_down", False):
+            raise DependencyUnavailableError("No se pudo consultar el datawarehouse")
+        stocked = getattr(self, "stocked", {})
+        return [sku for sku, where in stocked.items() if set(where) & set(warehouses)]
+
     async def list_last_sales(self, skus, months, customer_keys, timeout=None):
         self._check()
         self.calls.append(("list_last_sales", tuple(skus), customer_keys))

@@ -24,6 +24,9 @@ CHIPS = REVIEW_CHIPS + MARGIN_CHIPS
 # «sin precio»; one without a cost or a minimum margin, in none either.
 TRENDS = ("sube", "baja")
 NO_LIST_PRICE = "sin_precio"
+# A SKU the list should carry and does not (BI, 2026-12-02): active, in stock in one of the
+# list's warehouses and without a price on the list. It is an added line until SIESA has it.
+NOT_LISTED = "por_asignar"
 # Half a point of room either way around the target (decided 2026-11-12).
 TARGET_TOLERANCE = Decimal("0.005")
 # Least increase that makes a row an «alza»: under 1 % of the current price it is on target
@@ -57,6 +60,8 @@ class BoardFilter:
     chip: str | None = None
     trend: str | None = None
     without_list_price: bool = False
+    # Only the rows pending to be assigned to their list (:data:`NOT_LISTED`).
+    not_listed: bool = False
     in_stock: bool = True
     sort: str = "lista"
     descending: bool = False
@@ -121,9 +126,9 @@ class BoardPage:
     total: int
     page: int
     size: int
-    # Rows of each chip under every filter but the chip; of each trend (``sube``, ``baja``)
-    # and ``sin_precio``, one group of options, under every filter but that group; and
-    # ``todos``: every row under the filters but the chip.
+    # Rows of each chip under every filter but the chip; of each trend (``sube``, ``baja``),
+    # ``sin_precio`` and ``por_asignar``, one group of options, under every filter but that
+    # group; and ``todos``: every row under the filters but the chip.
     counts: dict[str, int]
 
 
@@ -133,6 +138,7 @@ __all__ = [
     "MAX_KEYS",
     "MAX_PAGE_SIZE",
     "MIN_INCREASE",
+    "NOT_LISTED",
     "NO_LIST_PRICE",
     "REVIEW_CHIPS",
     "TRENDS",

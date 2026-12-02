@@ -111,7 +111,11 @@ class FakeBoardRepository:
                     continue
                 if board.trend and not _trend(line, board.trend):
                     continue
-                if board.without_list_price and line.last_price is not None:
+                if board.without_list_price and (
+                    line.last_price is not None or line.origin == "agregado"
+                ):
+                    continue
+                if board.not_listed and line.origin != "agregado":
                     continue
                 on_hand, available = self.stock.get((quotation.id, line.sku), (None, None))
                 by_warehouse = self.breakdown.get((quotation.id, line.sku), ())
@@ -163,6 +167,8 @@ class FakeBoardRepository:
             for line in self.quotations.items[quotation_id].lines:
                 state = "cargada" if line.load_id else line.review_status
                 counts[state] = counts.get(state, 0) + 1
+                if line.origin == "agregado":
+                    counts["por_asignar"] = counts.get("por_asignar", 0) + 1
             result[quotation_id] = counts
         return result
 
@@ -512,6 +518,83 @@ async def test_the_job_builds_every_list_and_one_failure_does_not_stop_it(
     current = await board.repository.current_updates("principal")
     assert {item.price_list_id for item in current} == {"001", "002"}
     assert all(item.created_by == "sincronizacion.listas@plataforma.jdh" for item in current)
+
+
+async def test_stocked_skus_missing_from_a_list_join_it_as_pending(
+    board, repository, warehouse, insights, collaborator
+) -> None:
+    insights.stock_rows += [
+        StockRow("29181", "MDE3", "CAVA MEDELLIN", "001", Decimal(1000), Decimal(990)),
+        StockRow("28297", "OCC1", "PEREIRA PRINCIPAL", "002", Decimal(30), Decimal(30)),
+    ]
+    # BI, 2026-12-02: active, in stock in one of the list's warehouses and not on the list.
+    warehouse.item_rows["29181"] = ItemInfo("29181", "Resma Carta", "UNID", Decimal(19), "359")
+    warehouse.item_rows["28297"] = ItemInfo("28297", "Ramo Ponque", "UNID", Decimal(19), "359")
+    warehouse.item_rows["11111"] = ItemInfo("11111", "Inactivo", "UNID", is_active=False)
+    warehouse.stocked = {
+        "2537": ("MDE1",),  # already on 001
+        "29181": ("MDE3",),  # 001's warehouse
+        "28297": ("OCC1",),  # 002's warehouse, not 001's
+        "11111": ("MDE1",),  # inactive: never pending
+    }
+
+    await board.build(collaborator, "001")
+    await board.build(collaborator, "002")
+
+    def lines(code):
+        detail = next(
+            item
+            for item in repository.items.values()
+            if item.quotation.kind == "principal" and item.quotation.price_list_id == code
+        )
+        return {line.sku: line.origin for line in detail.lines}
+
+    assert lines("001") == {"2537": "lista", "29181": "agregado"}
+    assert lines("002") == {"2537": "lista", "26278": "lista", "28297": "agregado"}
+    pending = await board.rows(collaborator, BoardFilter(not_listed=True), 1, 50)
+    assert [(row.price_list_id, row.line.sku) for row in pending.page.rows] == [
+        ("001", "29181"),
+        ("002", "28297"),
+    ]
+    unpriced = await board.rows(collaborator, BoardFilter(without_list_price=True), 1, 50)
+    # A pending row is not «sin precio»: that one is on the list without a price.
+    assert not {row.line.sku for row in unpriced.page.rows} & {"29181", "28297"}
+    overview = {item.code: item for item in (await board.overview(collaborator)).lists}
+    assert overview["001"].counts["por_asignar"] == 1
+    # It is priced like any row and goes to validation.
+    priced = await board.set_prices(
+        collaborator, [PriceInput(pending.page.rows[0].quotation_id, "29181", Decimal(12926))]
+    )
+    assert priced.done == 1 and priced.rows[0].line.review_status == "por_validar"
+
+    # Out of stock: the one someone priced stays; the untouched one leaves.
+    warehouse.stocked = {"2537": ("MDE1",)}
+    await board.build(collaborator, "001")
+    await board.build(collaborator, "002")
+    assert lines("001") == {"2537": "lista", "29181": "agregado"}
+    assert lines("002") == {"2537": "lista", "26278": "lista"}
+
+    # Once SIESA has its price it is a list row again, not a second one.
+    warehouse.list_item_rows["001"].append(ListItem(warehouse.item_rows["29181"], Decimal(12926)))
+    await board.build(collaborator, "001")
+    assert lines("001") == {"2537": "lista", "29181": "lista"}
+
+
+async def test_pending_items_stay_when_the_warehouse_does_not_answer(
+    board, repository, warehouse, collaborator
+) -> None:
+    warehouse.item_rows["29181"] = ItemInfo("29181", "Resma Carta", "UNID", Decimal(19), "359")
+    warehouse.stocked = {"29181": ("MDE1",)}
+    await board.build(collaborator, "001")
+
+    warehouse.stocked_down = True
+    built = await board.build(collaborator, "001")
+
+    detail = repository.items[built.quotation_id]
+    assert {line.sku: line.origin for line in detail.lines} == {
+        "2537": "lista",
+        "29181": "agregado",
+    }
 
 
 async def test_select_every_row_of_a_filter(board, collaborator) -> None:

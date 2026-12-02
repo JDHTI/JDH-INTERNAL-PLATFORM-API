@@ -27,6 +27,7 @@ from app.infrastructure.database import Database
 from app.modules.quotations.domain.board import (
     MAX_KEYS,
     NO_LIST_PRICE,
+    NOT_LISTED,
     TARGET_TOLERANCE,
     BoardFilter,
     BoardKey,
@@ -35,7 +36,13 @@ from app.modules.quotations.domain.board import (
 )
 from app.modules.quotations.domain.entities import Quotation
 from app.modules.quotations.domain.pricing import MAIN_LIST_WAREHOUSES
-from app.modules.quotations.domain.vocabulary import LOCAL, TO_VALIDATE, UNMARKED, VALIDATED
+from app.modules.quotations.domain.vocabulary import (
+    ADDED,
+    LOCAL,
+    TO_VALIDATE,
+    UNMARKED,
+    VALIDATED,
+)
 from app.modules.quotations.infrastructure.models import (
     MainListStockModel,
     QuotationLineModel,
@@ -83,7 +90,10 @@ _CHIP_CONDITIONS = {
 # Without a current price a row is in none of them: it is «sin precio»; without a cost or a
 # minimum margin it cannot be judged either.
 _TREND_CONDITIONS = {"sube": _UP, "baja": _DOWN}
-_NO_LIST_PRICE = L.last_price.is_(None)
+# «Por asignar» (2026-12-02): a SKU the list should carry and does not, an added line. It has
+# no list price either, but it is not «sin precio»: that one is on the list without a price.
+_NOT_LISTED = L.origin == ADDED
+_NO_LIST_PRICE = and_(L.last_price.is_(None), L.origin != ADDED)
 _SORT_COLUMNS = {
     "sku": (L.sku,),
     "precio_actual": (L.last_price,),
@@ -162,12 +172,19 @@ def _escape(text: str) -> str:
 
 
 def _facets(board: BoardFilter) -> tuple[ColumnElement[bool], ...]:
-    """The chip, the trend and «sin precio» of the filter, each ``true`` when not set."""
+    """The chip, the trend and «sin precio» or «por asignar» of the filter, each ``true``
+    when not set (the last three are one group of options)."""
 
+    if board.not_listed:
+        group: ColumnElement[bool] = _NOT_LISTED
+    elif board.without_list_price:
+        group = _NO_LIST_PRICE
+    else:
+        group = true()
     return (
         _CHIP_CONDITIONS[board.chip] if board.chip else true(),
         _TREND_CONDITIONS[board.trend] if board.trend else true(),
-        _NO_LIST_PRICE if board.without_list_price else true(),
+        group,
     )
 
 
@@ -176,6 +193,7 @@ def _zero_counts() -> dict[str, int]:
         **{chip: 0 for chip in _CHIP_CONDITIONS},
         **{trend: 0 for trend in _TREND_CONDITIONS},
         NO_LIST_PRICE: 0,
+        NOT_LISTED: 0,
         "todos": 0,
     }
 
@@ -286,6 +304,7 @@ class SqlAlchemyBoardRepository:
                             for name, condition in _TREND_CONDITIONS.items()
                         ),
                         func.count().filter(and_(_NO_LIST_PRICE, chip)).label(NO_LIST_PRICE),
+                        func.count().filter(and_(_NOT_LISTED, chip)).label(NOT_LISTED),
                     )
                     .select_from(L)
                     .join(Q, Q.id == L.quotation_id)
@@ -348,7 +367,8 @@ class SqlAlchemyBoardRepository:
         return [BoardKey(quotation_id, sku) for quotation_id, sku in found]
 
     async def list_counts(self, quotation_ids: Sequence[UUID]) -> dict[UUID, dict[str, int]]:
-        """Rows of each review state, and below target, per update."""
+        """Rows of each review state, and the ones pending to be assigned to the list
+        (``por_asignar``), per update."""
 
         if not quotation_ids:
             return {}
@@ -364,9 +384,18 @@ class SqlAlchemyBoardRepository:
                     .group_by(L.quotation_id, review)
                 )
             ).all()
+            pending = (
+                await session.execute(
+                    select(L.quotation_id, func.count())
+                    .where(L.quotation_id.in_(list(quotation_ids)), _NOT_LISTED)
+                    .group_by(L.quotation_id)
+                )
+            ).all()
         result: dict[UUID, dict[str, int]] = {}
         for quotation_id, state, count in found:
             result.setdefault(quotation_id, {})[str(state)] = int(count)
+        for quotation_id, count in pending:
+            result.setdefault(quotation_id, {})[NOT_LISTED] = int(count)
         return result
 
     async def set_stock(

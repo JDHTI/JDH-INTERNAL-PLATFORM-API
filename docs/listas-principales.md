@@ -134,6 +134,30 @@ salen su costo, sus apoyos, su staging y sus archivos. Cada lista se arma o refr
   Las opciones salen de `GET /main` (`warehouses` en general y por lista).
 - **Al desplegar la `0094`:** hay que sincronizar las listas («Sincronizar» o la tarea de
   abastecimiento del día siguiente) para corregir las existencias y llenar el desglose.
+- **Pendientes por asignar (BI, 2026-12-02):** una referencia **activa**, con **existencia** en
+  alguna de las bodegas de una lista (la tabla de arriba) y **sin precio** en esa lista, entra a
+  la lista como fila agregada (`origin = 'agregado'`). Caso que lo originó: la 28297 tiene
+  existencia en MDE1 y precio en la lista 1, pero no en la 001.
+  - **Las 14 listas** del mapa. El 2026-12-02 eran 26 en las generales (001: 5, 003: 2, 004: 2,
+    005: 5, 009: 3, 1: 9) y unas 820 en las mayoristas (1M: 392, 10U: 160, 10T: 119, 10N: 63,
+    1DR: 50, 11N: 33).
+  - Se trabaja como cualquier fila:
+    - trae costo, precio sugerido y existencia por bodega;
+    - se le pone precio, que la pasa a «Por validar»;
+    - se valida y sale en el plano de su lista, que crea el precio en SIESA.
+  - **Cada sincronización la recalcula** (`QuotationService._pending_entries`, existencias de
+    `inventario_fecha` con `estado = 'A'` en las bodegas de la lista):
+    - una pendiente que nadie tocó sale cuando se queda sin existencia;
+    - una que ya tiene precio nuevo, revisión, observación o carga se queda aunque se agote;
+    - cuando SIESA ya tiene su precio, vuelve como fila normal de la lista (`lista`) y no
+      queda repetida;
+    - si el DWH no responde, las agregadas se quedan como estaban;
+    - las referencias quitadas con la plantilla (`excluded_skus`) no vuelven.
+  - **Filtro «Por asignar»** (`not_listed=true`, también en `/main/keys`): va en el mismo grupo que
+    la tendencia y «sin precio»; el conteo es `por_asignar`. `GET /main` trae `por_asignar` en los
+    conteos de cada lista.
+  - **«Sin precio de lista»** (`without_list_price`) ya no incluye las pendientes: es lo que está
+    en la lista sin precio, o con el precio de $1.
 
 ## Datos generales
 
@@ -230,7 +254,7 @@ La revisión por ítem, el staging y las cargas son los de
 | --- | --- |
 | `GET /main` | las 14 listas, armadas o no, con sus conteos y sus bodegas (`warehouses`), los proveedores, categorías y bodegas para filtrar, la última sincronización (`sync`) y si las tareas están encendidas (`sync_enabled`) |
 | `POST /main/sync` | pone en cola la sincronización de las 14 listas (202); 409 si ya hay una o las tareas están apagadas |
-| `GET /main/rows?lists=&q=&suppliers=&categories=&chip=&trend=&without_list_price=&in_stock=&warehouses=&sort=&desc=&page=&size=` | una página del tablero (hasta 200 filas) con los conteos de cada chip, de `sube`, `baja` y `sin_precio`, y el desglose por bodega de cada fila (`stock_by_warehouse`) |
+| `GET /main/rows?lists=&q=&suppliers=&categories=&chip=&trend=&without_list_price=&not_listed=&in_stock=&warehouses=&sort=&desc=&page=&size=` | una página del tablero (hasta 200 filas) con los conteos de cada chip, de `sube`, `baja`, `sin_precio` y `por_asignar`, y el desglose por bodega de cada fila (`stock_by_warehouse`) |
 | `GET /main/keys?…` | todas las filas del filtro (máximo 10.000), para actuar sobre todas |
 | `PUT /main/prices` `{changes: [{quotation_id, sku, new_price}]}` | precios nuevos (pasan a `por_validar`); `null` lo borra. Trae las filas como quedaron (`rows`) |
 | `POST /main/apply` `{keys, mode}` | `optimo`, `minimo` o `limpiar` sobre las filas (sin `rows`: pueden ser 10.000) |

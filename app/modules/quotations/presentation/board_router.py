@@ -57,7 +57,8 @@ class BoardListResponse(BaseModel):
     quotation_id: UUID | None
     built_at: datetime | None
     line_count: int
-    # Rows of each review state: ``sin_marcar``, ``por_validar``, ``validada``, ``cargada``.
+    # Rows of each review state: ``sin_marcar``, ``por_validar``, ``validada``, ``cargada``;
+    # and ``por_asignar`` (2026-12-02): the ones pending to be assigned to the list.
     counts: dict[str, int]
     warnings: list[WarningResponse]
     # The warehouses whose stock the board reads for the list (2026-11-26).
@@ -212,6 +213,7 @@ def _filter(
     without_list_price: bool = False,
     in_stock: bool = True,
     warehouses: list[str] | None = None,
+    not_listed: bool = False,
 ) -> BoardFilter:
     return BoardFilter(
         warehouses=tuple(
@@ -224,6 +226,7 @@ def _filter(
         chip=chip,
         trend=trend,
         without_list_price=without_list_price,
+        not_listed=not_listed,
         in_stock=in_stock,
         sort=sort,
         descending=desc,
@@ -335,6 +338,7 @@ async def rows(
     chip: Chip | None = None,
     trend: Trend | None = None,
     without_list_price: bool = False,
+    not_listed: bool = False,
     in_stock: bool = True,
     warehouses: TextsQuery = None,
     sort: Sort = "lista",
@@ -349,11 +353,14 @@ async def rows(
     ``trend`` (2026-11-26): ``sube`` when the current price is under the highest cost at the
     minimum margin, ``ceil(cost / (1 − minimum margin))``, else ``baja``; a row without a
     current price, a cost or a minimum margin is in none. The «alza» chip is ``sube``.
-    ``without_list_price`` keeps only those. ``in_stock`` (default ``true``) leaves out what
-    the sync read without stock; ``false`` shows it too. ``counts`` has the rows of each
-    chip (under every filter but the chip), of ``sube``, ``baja`` and
-    ``sin_precio`` (one group, under every filter but the trend and
-    ``without_list_price``), and ``todos``; every count follows ``in_stock``.
+    ``without_list_price`` keeps only the rows on the list without a price. ``not_listed``
+    (2026-12-02) keeps only the rows pending to be assigned to their list: active SKUs in
+    stock in one of the list's warehouses that the list does not carry (added lines, priced
+    and loaded like any other). ``in_stock`` (default ``true``) leaves out what the sync read
+    without stock; ``false`` shows it too. ``counts`` has the rows of each chip (under every
+    filter but the chip), of ``sube``, ``baja``, ``sin_precio`` and ``por_asignar`` (one
+    group, under every filter but the trend, ``without_list_price`` and ``not_listed``), and
+    ``todos``; every count follows ``in_stock``.
 
     ``warehouses`` (2026-11-26, the warehouses of ``GET /main``): only the lists that have
     one of them and, with ``in_stock``, the rows with stock in one of them; the stock shown
@@ -373,6 +380,7 @@ async def rows(
             without_list_price,
             in_stock,
             warehouses,
+            not_listed,
         ),
         page,
         size,
@@ -405,13 +413,15 @@ async def keys(
     chip: Chip | None = None,
     trend: Trend | None = None,
     without_list_price: bool = False,
+    not_listed: bool = False,
     in_stock: bool = True,
     warehouses: TextsQuery = None,
     principal: Principal = _principal,
     service: MainBoardService = _service,
 ) -> list[BoardKeyModel]:
     """At most 10,000, for a bulk action on every row of the filter (``trend``,
-    ``without_list_price``, ``in_stock`` and ``warehouses`` as in ``/main/rows``)."""
+    ``without_list_price``, ``not_listed``, ``in_stock`` and ``warehouses`` as in
+    ``/main/rows``)."""
 
     found = await service.keys(
         principal,
@@ -427,6 +437,7 @@ async def keys(
             without_list_price,
             in_stock,
             warehouses,
+            not_listed,
         ),
     )
     return [BoardKeyModel(quotation_id=item.quotation_id, sku=item.sku) for item in found]
