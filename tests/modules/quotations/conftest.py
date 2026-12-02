@@ -386,6 +386,10 @@ class FakeMasters:
         dates = getattr(self, "increase_on", {})
         return {sku: dates[sku] for sku in skus if sku in dates}
 
+    async def latest_increases(self, skus):
+        latest = getattr(self, "latest", {})
+        return {sku: latest[sku] for sku in skus if sku in latest}
+
     async def customers(self, seller_codes, q, page, size):
         items = [
             item

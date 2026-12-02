@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import replace
+from datetime import date
 from decimal import Decimal
 from uuid import uuid4
 
@@ -12,7 +13,13 @@ from app.core.errors import ConflictError, ForbiddenError, InvalidInputError
 from app.modules.jobs.domain.entities import JobRun
 from app.modules.jobs.domain.registry import OPEN_STATUSES, RunStatus
 from app.modules.quotations.application.main_board import MainBoardService, PriceInput
-from app.modules.quotations.domain.board import BoardFilter, BoardKey, BoardRow, WarehouseStock
+from app.modules.quotations.domain.board import (
+    BoardFilter,
+    BoardKey,
+    BoardRow,
+    IncreaseInfo,
+    WarehouseStock,
+)
 from app.modules.quotations.domain.entities import ItemInfo, ListItem, PriceListInfo, StockRow
 from app.modules.quotations.domain.pricing import MAIN_LIST_WAREHOUSES
 from app.modules.quotations.domain.vocabulary import MAIN_LIST
@@ -23,16 +30,15 @@ TOLERANCE = Decimal("0.005")
 
 
 def _floor(line) -> Decimal | None:
-    """The highest cost at the minimum margin, in whole pesos up (BI, 2026-11-26)."""
+    """The row's minimum price: the highest cost at the minimum margin net of the support
+    (BI, 2026-12-02)."""
 
-    if line.cost is None or line.min_margin_pct is None or line.min_margin_pct >= 1:
-        return None
-    return (line.cost / (1 - line.min_margin_pct)).to_integral_value(rounding="ROUND_CEILING")
+    return line.min_price
 
 
 def _trend(line, trend: str) -> bool:
-    """As the board's SQL: under the floor goes up, else down; without a current price, a
-    cost or a minimum margin, no trend."""
+    """As the board's SQL: under the floor goes up, else down; without a current price or a
+    minimum price, no trend."""
 
     floor = _floor(line)
     if line.last_price is None or floor is None:
@@ -434,7 +440,8 @@ async def test_the_board_hides_what_is_out_of_stock_and_small_rises(
     board, insights, collaborator
 ) -> None:
     """2026-11-23: a row the sync read at 0 is not on the board. 2026-11-26: a current price
-    under the highest cost at the minimum margin goes up («alza» and «sube»), else down."""
+    under the floor goes up («alza» and «sube»), else down; the floor is the row's minimum
+    price since 2026-12-02 (net of the support)."""
 
     insights.stock_rows = [row for row in insights.stock_rows if row.sku != "26278"]
     await board.build(collaborator, "002")
@@ -447,17 +454,20 @@ async def test_the_board_hides_what_is_out_of_stock_and_small_rises(
         result.page.rows[0].line,
         cost=Decimal("820"),
         min_margin_pct=Decimal("0.18"),
+        min_price=Decimal("1000"),
         new_price=None,
     )
-    # 820 / 0.82 = 1000: the floor price.
+    # 820 / 0.82 = 1000: the minimum price, the floor.
     assert _chip(replace(line, last_price=Decimal("999")), "alza")
     assert _trend(replace(line, last_price=Decimal("999")), "sube")
     assert _trend(replace(line, last_price=Decimal("1000")), "baja")
     assert not _chip(replace(line, last_price=Decimal("1000")), "alza")
     # The new price no longer decides: only the current one against the floor.
     assert _trend(replace(line, last_price=Decimal("999"), new_price=Decimal("2000")), "sube")
-    # Without a cost there is no trend.
-    assert not _trend(replace(line, cost=None, last_price=Decimal("1")), "sube")
+    # Without a minimum price (no cost) there is no trend.
+    assert not _trend(replace(line, min_price=None, last_price=Decimal("1")), "sube")
+    # A support that leaves the minimum at 950: 999 covers it, it goes down.
+    assert _trend(replace(line, min_price=Decimal("950"), last_price=Decimal("999")), "baja")
     # Covering the floor but under the target is «objetivo»: alza, objetivo and encima split
     # the rows.
     covers = replace(
@@ -518,6 +528,58 @@ async def test_the_job_builds_every_list_and_one_failure_does_not_stop_it(
     current = await board.repository.current_updates("principal")
     assert {item.price_list_id for item in current} == {"001", "002"}
     assert all(item.created_by == "sincronizacion.listas@plataforma.jdh" for item in current)
+
+
+async def test_a_price_is_validated_at_once_by_who_validates(board, collaborator, analyst) -> None:
+    # BI, 2026-12-02: whoever validates puts a price and the item is validated at once.
+    await board.build(collaborator, "001")
+    row = (await board.rows(analyst, BoardFilter(), 1, 50)).page.rows[0]
+
+    by_analyst = await board.set_prices(
+        analyst, [PriceInput(row.quotation_id, "2537", Decimal(4700))]
+    )
+    assert [(item.line.review_status, item.line.reviewed_by) for item in by_analyst.rows] == [
+        ("validada", MAIN_APPROVER)
+    ]
+    # Someone who only manages the module leaves it ready to validate, as before.
+    by_collaborator = await board.set_prices(
+        collaborator, [PriceInput(row.quotation_id, "2537", Decimal(4800))]
+    )
+    assert by_collaborator.rows[0].line.review_status == "por_validar"
+    # Clearing the price unmarks it, whoever does it.
+    cleared = await board.set_prices(analyst, [PriceInput(row.quotation_id, "2537", None)])
+    assert cleared.rows[0].line.review_status == "sin_marcar"
+
+
+async def test_each_row_brings_its_latest_price_increase(board, masters, collaborator) -> None:
+    increase = IncreaseInfo(
+        sku="2537",
+        increased_on=date(2026, 11, 15),
+        notified_on=date(2026, 11, 1),
+        old_cost=Decimal(3000),
+        new_cost=Decimal(3150),
+        variation_pct=Decimal("0.05"),
+        status="subio",
+        reason="MODIFICAR COTIZACION",
+        pending=True,
+        source="libro",
+    )
+    masters.latest = {"2537": increase}
+    await board.build(collaborator, "001")
+    await board.build(collaborator, "002")
+
+    rows = (await board.rows(collaborator, BoardFilter(), 1, 50)).page.rows
+
+    assert {(row.price_list_id, row.line.sku): row.increase for row in rows} == {
+        ("001", "2537"): increase,
+        ("002", "2537"): increase,
+        ("002", "26278"): None,
+    }
+    # An edit's answer keeps it, so the tooltip does not go away.
+    priced = await board.set_prices(
+        collaborator, [PriceInput(rows[0].quotation_id, "2537", Decimal(4700))]
+    )
+    assert priced.rows[0].increase == increase
 
 
 async def test_stocked_skus_missing_from_a_list_join_it_as_pending(

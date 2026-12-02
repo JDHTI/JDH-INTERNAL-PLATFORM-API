@@ -56,18 +56,17 @@ L = QuotationLineModel
 _MARGIN = L.current_margin_with_support_pct
 _TARGET = L.target_margin_pct
 _JUDGED = and_(L.last_price.is_not(None), _MARGIN.is_not(None), _TARGET.is_not(None))
-# What goes up and what down (BI, 2026-11-26): the highest cost (quotation, inventory or the
-# pending increase, with the list's factor) at the minimum margin gives the floor price,
-# ``ceil(cost / (1 − minimum margin))``. A current price under it goes up; otherwise down.
-# Until then the trend compared the new price with the current one, and as almost no row has a
-# new price, 26,484 of 26,518 rows were «estable».
-_FLOOR = func.ceil(L.cost / (1 - L.min_margin_pct))
-_FLOORED = and_(
-    L.last_price.is_not(None),
-    L.cost.is_not(None),
-    L.min_margin_pct.is_not(None),
-    L.min_margin_pct < 1,
-)
+# What goes up and what down (BI, 2026-11-26): a current price under the floor goes up;
+# otherwise down. Until then the trend compared the new price with the current one, and as
+# almost no row has a new price, 26,484 of 26,518 rows were «estable».
+# The floor is the line's minimum price (2026-12-02): the highest cost (quotation, inventory or
+# the pending increase, with the list's factor) at the minimum margin, net of the supplier's
+# support, as the engine prices it. It was ``ceil(cost / (1 − minimum margin))`` without the
+# support, and 401 rows with a support whose margin already covered the minimum showed as
+# «sube» (BI: «me aparecen referencias que en realidad bajan»). With the minimum price, «sube»
+# is exactly «the current margin with support under the minimum».
+_FLOOR = L.min_price
+_FLOORED = and_(L.last_price.is_not(None), L.min_price.is_not(None))
 _UP = and_(_FLOORED, L.last_price < _FLOOR)
 _DOWN = and_(_FLOORED, L.last_price >= _FLOOR)
 _CHIP_CONDITIONS = {

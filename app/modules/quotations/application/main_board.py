@@ -434,6 +434,7 @@ class MainBoardService:
                 else row
                 for row in rows
             ]
+        rows = await self._with_increases(rows)
         chosen = set(filters.warehouses)
         stock: dict[tuple[UUID, str], StockTotal] = {}
         for row in rows:
@@ -453,6 +454,24 @@ class MainBoardService:
                 stock[key] = total
         result = BoardPage(tuple(rows), total_rows, page, size, counts)
         return BoardResult(result, stock, stock_read=stock_read)
+
+    async def _with_increases(self, rows: Sequence[BoardRow]) -> list[BoardRow]:
+        """The page's rows with each SKU's latest supplier price increase: when, how much and
+        why, for the tooltip (BI, 2026-12-02). Read from the platform's own database, so it
+        is a convenience: if it fails, the rows come without it."""
+
+        skus = sorted({row.line.sku for row in rows if not row.line.is_local})
+        if not skus:
+            return list(rows)
+        try:
+            found = await self.quotations.masters.latest_increases(skus)
+        except Exception:  # noqa: BLE001 - the tooltip never stops the board
+            logger.exception("quotations: price increases of the board not read")
+            return list(rows)
+        return [
+            replace(row, increase=found[row.line.sku]) if row.line.sku in found else row
+            for row in rows
+        ]
 
     async def _stock(
         self, rows: Sequence[BoardRow], updates: dict[UUID, Quotation]
@@ -541,14 +560,17 @@ class MainBoardService:
     async def set_prices(self, principal: Principal, changes: Sequence[PriceInput]) -> BoardEdit:
         """Write or clear new prices on rows of any list.
 
-        A row whose price changed goes straight to ``por_validar`` (when it can: active and
-        with a unit); a cleared one to ``sin_marcar``. Only the rows written are read and
-        written, so a price on list 1 is as quick as one on a small list.
+        A row whose price changed goes straight to ``validada`` when the person validates the
+        main lists (BI, 2026-12-02: whoever puts the price already reviewed it), else to
+        ``por_validar``; either only when it can (active and with a unit). A cleared one goes
+        to ``sin_marcar``. Only the rows written are read and written, so a price on list 1 is
+        as quick as one on a small list.
         """
 
         await self._require(principal, manage=True)
         groups = await self._groups([BoardKey(item.quotation_id, item.sku) for item in changes])
         prices = {(item.quotation_id, item.sku): item.new_price for item in changes}
+        validated = await self.quotations.can_validate(principal, KIND)
         skipped: list[Skipped] = []
         rows: list[BoardRow] = []
         written = 0
@@ -558,7 +580,7 @@ class MainBoardService:
             for attempt in range(2):
                 try:
                     saved, missed = await self.quotations.price_rows(
-                        principal, quotation_id, lines, ready=True
+                        principal, quotation_id, lines, ready=True, validated=validated
                     )
                     break
                 except InvalidInputError as exc:
@@ -571,7 +593,7 @@ class MainBoardService:
             if saved is not None:
                 written += len(skus) - len(missed)
                 rows += self._rows(saved, skus)
-        return BoardEdit(written, tuple(skipped), tuple(rows))
+        return BoardEdit(written, tuple(skipped), tuple(await self._with_increases(rows)))
 
     async def apply(self, principal: Principal, keys: Sequence[BoardKey], mode: str) -> BoardEdit:
         """Price rows at their optimal or minimum price, or clear their new price."""
@@ -627,7 +649,7 @@ class MainBoardService:
             skipped += missed
             marked += len(skus) - len(missed)
             rows += self._rows(saved, skus)
-        return BoardEdit(marked, tuple(skipped), tuple(rows))
+        return BoardEdit(marked, tuple(skipped), tuple(await self._with_increases(rows)))
 
     async def note(
         self, principal: Principal, quotation_id: UUID, sku: str, text: str | None
@@ -647,13 +669,14 @@ class MainBoardService:
         await self._each(quotation_id, run)
         quotation = saved.quotation  # type: ignore[union-attr]
         line = next(item for item in saved.lines if item.sku == sku)  # type: ignore[union-attr]
-        return BoardRow(
+        row = BoardRow(
             quotation.id,
             quotation.version,
             quotation.price_list_id or "",
             quotation.price_list_name,
             replace(line),
         )
+        return (await self._with_increases([row]))[0]
 
 
 __all__ = [

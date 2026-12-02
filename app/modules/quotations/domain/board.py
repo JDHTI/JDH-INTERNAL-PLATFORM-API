@@ -9,7 +9,7 @@ for the 14 lists on 2026-11-12).
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from datetime import datetime
+from datetime import date, datetime
 from decimal import Decimal
 from uuid import UUID
 
@@ -81,6 +81,28 @@ class WarehouseStock:
 
 
 @dataclass(frozen=True)
+class IncreaseInfo:
+    """A SKU's latest supplier price increase (``Acumulado Alza Precios`` or a request
+    approved in Costos), for the board's tooltip (BI, 2026-12-02): when, how much and why."""
+
+    sku: str
+    # When it takes effect, and when the supplier notified it.
+    increased_on: date | None
+    notified_on: date | None
+    old_cost: Decimal | None
+    new_cost: Decimal | None
+    variation_pct: Decimal | None
+    # ``subio``, ``bajo`` or ``estable``, as the workbook says.
+    status: str | None
+    # The reason: the workbook's «Observaciones».
+    reason: str | None
+    # SIESA does not have the new cost yet (no system update date).
+    pending: bool
+    # ``libro`` (the area's workbook) or ``solicitud`` (a supplier's request in Costos).
+    source: str
+
+
+@dataclass(frozen=True)
 class BoardRow:
     """One SKU on one main list, with the update it lives in."""
 
@@ -95,6 +117,8 @@ class BoardRow:
     stock_available: Decimal | None = None
     # The stock by warehouse (only the warehouses with some), as the sync read it.
     stock_by_warehouse: tuple[WarehouseStock, ...] = ()
+    # The SKU's latest supplier price increase, read with the page (2026-12-02).
+    increase: IncreaseInfo | None = None
 
 
 @dataclass(frozen=True)
@@ -149,5 +173,6 @@ __all__ = [
     "BoardList",
     "BoardPage",
     "BoardRow",
+    "IncreaseInfo",
     "WarehouseStock",
 ]

@@ -92,14 +92,14 @@ async def test_the_trend_and_the_rows_without_a_list_price(
             quotation_id,
             {sku: (Decimal(5), Decimal(5)) for sku in ("2537", "90001", "90002", "90003", "90004")},
         )
-        # The rule of 2026-11-26: cost 820 at an 18 % minimum margin is a floor of 1000; a
-        # current price under it goes up, otherwise down (the new price does not decide).
+        # The rule of 2026-11-26: cost 820 at an 18 % minimum margin is a minimum price of 1000;
+        # a current price under it goes up, otherwise down (the new price does not decide).
         async with database.session_factory() as session, session.begin():
             await session.execute(
                 text(
                     "update quotation_lines set cost = 820, min_margin_pct = 0.18,"
-                    " last_price = case sku when '2537' then 999 when '90001' then 1000"
-                    " when '90002' then 1500 else last_price end"
+                    " min_price = 1000, last_price = case sku when '2537' then 999"
+                    " when '90001' then 1000 when '90002' then 1500 else last_price end"
                     " where quotation_id = :id"
                 ),
                 {"id": quotation_id},
@@ -108,6 +108,23 @@ async def test_the_trend_and_the_rows_without_a_list_price(
         assert (await skus(trend="sube"))[0] == ["2537"]
         assert (await skus(trend="baja"))[0] == ["90001", "90002"]
         assert (await skus(chip="alza"))[0] == ["2537"]
+
+        # 2026-12-02: the floor is the minimum price, net of the supplier's support. With a
+        # support that leaves it at 950, 999 covers it: down, though cost / (1 − 18 %) is 1000.
+        async def minimum(value: int) -> None:
+            async with database.session_factory() as session, session.begin():
+                await session.execute(
+                    text(
+                        "update quotation_lines set min_price = :value"
+                        " where quotation_id = :id and sku = '2537'"
+                    ),
+                    {"id": quotation_id, "value": value},
+                )
+
+        await minimum(950)
+        assert (await skus(trend="sube"))[0] == []
+        assert (await skus(trend="baja"))[0] == ["2537", "90001", "90002"]
+        await minimum(1000)
         found, counts = await skus(without_list_price=True)
         assert found == ["90003"]
         # The trends and «sin precio» are one group: counted without any of them.

@@ -2227,6 +2227,7 @@ class QuotationService:
         changes: Sequence[LineChange],
         *,
         ready: bool = False,
+        validated: bool = False,
     ) -> tuple[QuotationDetail, tuple[Skipped, ...]]:
         """New prices on a few rows of a large list update (the board of the main lists).
 
@@ -2236,7 +2237,8 @@ class QuotationService:
         again on a conflict.
 
         With ``ready`` a row whose price changed goes to ``por_validar``, by whoever priced it,
-        when it can (active and with a unit); without a price it is ``sin_marcar``.
+        when it can (active and with a unit); with ``validated`` too, straight to ``validada``
+        (the caller checks that the person validates). Without a price it is ``sin_marcar``.
 
         Returns:
             tuple[QuotationDetail, tuple[Skipped, ...]]: The header and those rows as stored
@@ -2272,7 +2274,7 @@ class QuotationService:
                 if ready and priced.new_price is not None and priced.is_active and priced.unit:
                     priced = replace(
                         priced,
-                        review_status=vocabulary.TO_VALIDATE,
+                        review_status=vocabulary.VALIDATED if validated else vocabulary.TO_VALIDATE,
                         reviewed_by=principal.email,
                         reviewed_at=now,
                     )

@@ -22,6 +22,7 @@ from app.modules.commercial_masters.infrastructure.models import (
     PriceIncreaseModel,
     ProductModel,
 )
+from app.modules.quotations.domain.board import IncreaseInfo
 from app.modules.quotations.domain.entities import (
     CustomerBranchOption,
     CustomerOption,
@@ -151,6 +152,46 @@ class SqlAlchemyQuotationMasterSource:
                     when = increased_on or notified_on
                     if when is not None:
                         result[sku] = when
+        return result
+
+    async def latest_increases(self, skus: Sequence[str]) -> dict[str, IncreaseInfo]:
+        """Each SKU's latest supplier price increase, the same one as
+        :meth:`pending_increases` (the one that takes effect last, then the last notified),
+        with its costs, variation and reason (the workbook's «Observaciones»), for the board's
+        tooltip (2026-12-02). SKUs without one are left out."""
+
+        result: dict[str, IncreaseInfo] = {}
+        unique = list(dict.fromkeys(skus))
+        M = PriceIncreaseModel
+        async with self.database.session_factory() as session:
+            for start in range(0, len(unique), _CHUNK):
+                rows = (
+                    await session.execute(
+                        select(M)
+                        .where(M.sku.in_(unique[start : start + _CHUNK]))
+                        .distinct(M.sku)
+                        .order_by(
+                            M.sku,
+                            M.increased_on.desc().nulls_last(),
+                            M.notified_on.desc().nulls_last(),
+                            M.occurrence.desc(),
+                            M.updated_at.desc(),
+                        )
+                    )
+                ).scalars()
+                for row in rows:
+                    result[row.sku] = IncreaseInfo(
+                        sku=row.sku,
+                        increased_on=row.increased_on,
+                        notified_on=row.notified_on,
+                        old_cost=row.old_cost,
+                        new_cost=row.new_cost,
+                        variation_pct=row.variation_pct,
+                        status=row.status,
+                        reason=(row.observations or "").strip() or None,
+                        pending=row.system_updated_on is None,
+                        source=row.source,
+                    )
         return result
 
     async def set_liquor_taxes(
