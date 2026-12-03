@@ -29,6 +29,7 @@ from app.modules.pqrsf.domain.entities import (
     ProductMaster,
     ProductOption,
     RequestType,
+    Responsible,
     SanitizedImage,
     Subject,
 )
@@ -173,6 +174,18 @@ class SalesLookup(Protocol):
 
         Returns:
             list[InvoiceSeller]: One per invoice found.
+        """
+        ...
+
+
+class SalesExecutives(Protocol):
+    """The active sales executives with a corporate email, the form's responsibles."""
+
+    async def list_executives(self) -> list[Responsible]:
+        """Active sellers with a corporate email, by name.
+
+        Returns:
+            list[Responsible]: Code, name and email of each.
         """
         ...
 

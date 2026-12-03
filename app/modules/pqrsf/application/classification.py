@@ -166,6 +166,7 @@ class ClassificationService:
         route: str = "none",
         requires_product: bool = False,
         allows_product: bool = False,
+        requires_expiry: bool = False,
         is_other: bool = False,
         sort_order: int = 0,
     ) -> Cause:
@@ -181,6 +182,7 @@ class ClassificationService:
             route (str): ``supplier``, ``internal`` or ``none``.
             requires_product (bool): At least one product line is required.
             allows_product (bool): The form shows the product lines.
+            requires_expiry (bool): The product lines must carry their expiry date.
             is_other (bool): Whether it is the "Otro" option (description required).
             sort_order (int): Position on the form.
 
@@ -206,7 +208,8 @@ class ClassificationService:
             dependency_id=await self._dependency(dependency_id),
             route=_route(route),
             requires_product=requires_product,
-            allows_product=allows_product or requires_product,
+            allows_product=allows_product or requires_product or requires_expiry,
+            requires_expiry=requires_expiry,
             is_other=is_other,
             sort_order=sort_order,
         )
@@ -224,6 +227,7 @@ class ClassificationService:
         route: str | None = None,
         requires_product: bool | None = None,
         allows_product: bool | None = None,
+        requires_expiry: bool | None = None,
         is_other: bool | None = None,
         sort_order: int | None = None,
         is_active: bool | None = None,
@@ -240,6 +244,7 @@ class ClassificationService:
             route (str | None): ``supplier``, ``internal`` or ``none``.
             requires_product (bool | None): At least one product line is required.
             allows_product (bool | None): The form shows the product lines.
+            requires_expiry (bool | None): The product lines must carry their expiry date.
             is_other (bool | None): Whether it is the "Otro" option.
             sort_order (int | None): Position on the form.
             is_active (bool | None): Offer it on the form.
@@ -273,6 +278,8 @@ class ClassificationService:
             changes["requires_product"] = requires_product
         if "allows_product" in fields and allows_product is not None:
             changes["allows_product"] = allows_product
+        if "requires_expiry" in fields and requires_expiry is not None:
+            changes["requires_expiry"] = requires_expiry
         if "is_other" in fields and is_other is not None:
             changes["is_other"] = is_other
         if "sort_order" in fields and sort_order is not None:
@@ -282,6 +289,8 @@ class ClassificationService:
         updated = replace(cause, **changes)
         if updated.requires_product and not updated.allows_product:
             raise InvalidInputError("Una causal que exige productos debe admitirlos")
+        if updated.requires_expiry and not updated.allows_product:
+            raise InvalidInputError("Una causal que exige el vencimiento debe admitir productos")
         return await self.requests.save_cause(updated)
 
     async def _require_manager(self, principal: Principal) -> None:

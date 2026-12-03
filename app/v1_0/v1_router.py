@@ -39,6 +39,7 @@ from app.modules.pqrsf.presentation.feedback_router import router as pqrsf_feedb
 from app.modules.pqrsf.presentation.improvement_router import router as pqrsf_improvement_router
 from app.modules.pqrsf.presentation.item_delivery_router import router as pqrsf_item_delivery_router
 from app.modules.pqrsf.presentation.router import admin_router as pqrsf_admin_router
+from app.modules.pqrsf.presentation.router import internal_router as pqrsf_internal_router
 from app.modules.pqrsf.presentation.router import public_router as pqrsf_public_router
 from app.modules.pqrsf.presentation.supplier_messages_router import (
     router as pqrsf_supplier_messages_router,
@@ -148,6 +149,7 @@ v1_router.include_router(app_monitoring_router, prefix="/app-monitoring", tags=[
 v1_router.include_router(monitoring_board_router, prefix="/monitoring", tags=["monitoring"])
 v1_router.include_router(pqrsf_public_router, tags=["pqrsf-public"])
 v1_router.include_router(pqrsf_admin_router, tags=["pqrsf"])
+v1_router.include_router(pqrsf_internal_router, tags=["pqrsf"])
 v1_router.include_router(pqrsf_tracking_router, tags=["pqrsf-tracking"])
 v1_router.include_router(pqrsf_feedback_router, tags=["pqrsf-feedback"])
 v1_router.include_router(pqrsf_certificates_router, tags=["pqrsf-certificates"])

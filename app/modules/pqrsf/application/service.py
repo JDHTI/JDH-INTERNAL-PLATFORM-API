@@ -22,6 +22,7 @@ from app.modules.pqrsf.application import notification_templates as templates
 from app.modules.pqrsf.application.document_delivery import DocumentDeliveryService
 from app.modules.pqrsf.application.feedback import FeedbackService
 from app.modules.pqrsf.domain.entities import (
+    CHANNEL_PUBLIC,
     HANDLING_ACKNOWLEDGE,
     PICKUP_ORDER_ANSWERS,
     AreaRef,
@@ -39,6 +40,7 @@ from app.modules.pqrsf.domain.entities import (
     ProductOption,
     RequestedDocument,
     RequestType,
+    Responsible,
     SanitizedImage,
     Subject,
     clean_optional,
@@ -56,6 +58,7 @@ from app.modules.pqrsf.domain.ports import (
     NotificationRepository,
     PqrsfRepository,
     ProductCatalog,
+    SalesExecutives,
     VideoInspector,
 )
 from app.modules.pqrsf.domain.tracking import Dependency, TrackingCase
@@ -65,8 +68,9 @@ logger = logging.getLogger(__name__)
 
 # Documents one public request can ask for; a case itself admits many more.
 _MAX_DOCUMENTS = 30
-# Product lines of one complaint or claim, and the most units one line can claim.
-_MAX_PRODUCTS = 20
+# Product lines of one complaint or claim (a product in several lots is one line per lot),
+# and the most units one line can claim.
+_MAX_PRODUCTS = 40
 _MAX_AFFECTED_QUANTITY = 1_000_000
 # Most products one search of the public form returns.
 _MAX_PRODUCT_RESULTS = 20
@@ -112,6 +116,8 @@ class PqrsfService:
         acknowledge: bool = False,
         wake: Callable[[], None] | None = None,
         clock: Callable[[], datetime] = lambda: datetime.now(UTC),
+        executives: SalesExecutives | None = None,
+        data_policy_url: str = "",
     ) -> None:
         """Create the service.
 
@@ -140,8 +146,13 @@ class PqrsfService:
                 opened (the PQRSF emails are switched on).
             wake (Callable[[], None] | None): Wakes the sender so the email leaves at once.
             clock (Callable[[], datetime]): Current instant (replaced in tests).
+            executives (SalesExecutives | None): The sales executives a request for an area
+                that asks for a responsible picks from; without it those areas cannot send.
+            data_policy_url (str): The data-treatment policy the forms link to.
         """
 
+        self.executives = executives
+        self.data_policy_url = data_policy_url
         self.notifications = notifications
         self.acknowledge = acknowledge and notifications is not None
         self.wake = wake
@@ -162,14 +173,29 @@ class PqrsfService:
         self.max_attachment_bytes = max_attachment_bytes
         self.max_total_attachment_bytes = max_total_attachment_bytes
 
-    async def catalog(self) -> tuple[list, list, list]:
-        """Return active request types, sites and document categories for the public form."""
+    async def catalog(self, channel: str = CHANNEL_PUBLIC) -> tuple[list, list, list]:
+        """Return the active request types of a form, its sites and document categories.
+
+        Args:
+            channel (str): ``public`` (the public form) or ``internal`` (the intranet form).
+        """
 
         return (
-            await self.repository.list_request_types(),
+            [t for t in await self.repository.list_request_types() if t.channel == channel],
             await self.sites.list_sites(),
             await self._with_automatic(await self.repository.list_document_categories()),
         )
+
+    async def list_executives(self) -> list[Responsible]:
+        """The sales executives a request for Comercial picks as its responsible.
+
+        Returns:
+            list[Responsible]: Active sellers with a corporate email, by name.
+        """
+
+        if self.executives is None:
+            raise DependencyUnavailableError("La lista de ejecutivos no está configurada")
+        return await self.executives.list_executives()
 
     async def subjects(self) -> list[Subject]:
         """Return the active subjects, with their causes, offered on the public form.
@@ -255,6 +281,10 @@ class PqrsfService:
         videos: Sequence[ImageUpload] = (),
         area_id: UUID | None = None,
         delivery_date: date | None = None,
+        accepts_data_policy: bool = False,
+        responsible_code: str | None = None,
+        channel: str = CHANNEL_PUBLIC,
+        submitted_by_user_id: UUID | None = None,
     ) -> CreateResult:
         """Validate and persist an idempotent public request.
 
@@ -296,6 +326,14 @@ class PqrsfService:
                 ``asks_area`` and refused otherwise.
             delivery_date (date | None): When the order with the products was delivered;
                 required with products, not after today, and refused without them.
+            accepts_data_policy (bool): The requester accepted the data-treatment policy;
+                nothing is sent without it.
+            responsible_code (str | None): Seller code of the sales executive picked as the
+                responsible; required where the area that attends the request asks for one
+                (Comercial), refused elsewhere.
+            channel (str): ``public`` (the public form) or ``internal`` (the intranet form);
+                each only takes its own request types.
+            submitted_by_user_id (UUID | None): Who submitted an internal request.
 
         Returns:
             CreateResult: The stored request and whether it was replayed.
@@ -328,6 +366,10 @@ class PqrsfService:
             videos=videos,
             area_id=area_id,
             delivery_date=delivery_date,
+            accepts_data_policy=accepts_data_policy,
+            responsible_code=responsible_code,
+            channel=channel,
+            submitted_by_user_id=submitted_by_user_id,
         )
         return await self._with_case(result)
 
@@ -541,14 +583,20 @@ class PqrsfService:
         videos: Sequence[ImageUpload] = (),
         area_id: UUID | None = None,
         delivery_date: date | None = None,
+        accepts_data_policy: bool = False,
+        responsible_code: str | None = None,
+        channel: str = CHANNEL_PUBLIC,
+        submitted_by_user_id: UUID | None = None,
     ) -> CreateResult:
         key = validate_idempotency_key(idempotency_key)
         request_type = await self.repository.get_request_type(request_type_id)
-        if request_type is None or not request_type.is_active:
+        if request_type is None or not request_type.is_active or request_type.channel != channel:
             raise NotFoundError("Tipo de solicitud no encontrado")
         site = await self.sites.get_site(site_id)
         if not site.is_active:
             raise InvalidInputError("La sede seleccionada no está disponible")
+        if not accepts_data_policy:
+            raise InvalidInputError("Acepta la política de tratamiento de datos para enviar")
 
         area = await self._area(request_type, area_id)
         classification = await self._classify(
@@ -570,6 +618,9 @@ class PqrsfService:
             document_category_id,
             document_type_ids,
             document_other,
+        )
+        responsible = await self._responsible(
+            None if document_request else classification, area, responsible_code
         )
 
         processed_images = await self._process_images(request_type.allows_attachments, images)
@@ -619,6 +670,11 @@ class PqrsfService:
             document_request=document_request,
             document_category_id=document_category_id if document_request else None,
             documents=documents,
+            data_policy_accepted_at=self.clock(),
+            data_policy_url=self.data_policy_url or None,
+            channel=channel,
+            submitted_by_user_id=submitted_by_user_id,
+            responsible=responsible,
         )
         try:
             stored = await self.repository.create_request(request)
@@ -673,6 +729,41 @@ class PqrsfService:
             raise DependencyUnavailableError("No se pudieron guardar las imágenes") from exc
         stored.attachments = attachments
         return CreateResult(stored, replayed=False)
+
+    async def _responsible(
+        self,
+        classification: _Classification | None,
+        area: AreaRef | None,
+        code: str | None,
+    ) -> Responsible | None:
+        """Validate the responsible picked: required where the attending area asks for one.
+
+        The area that attends is the cause's, else the subject's, else the one picked on the
+        form. ``classification`` is ``None`` for a document request, which never takes one.
+        """
+
+        code = clean_optional(code, "responsable", 40)
+        dependency_id = None
+        if classification is not None:
+            dependency_id = (
+                (classification.cause_ref and classification.cause_ref.dependency_id)
+                or (classification.subject_ref and classification.subject_ref.dependency_id)
+                or (area.id if area else None)
+            )
+        asks = dependency_id is not None and any(
+            item.id == dependency_id and item.asks_responsible
+            for item in await self.repository.list_areas()
+        )
+        if not asks:
+            if code is not None:
+                raise InvalidInputError("Esta solicitud no lleva responsable")
+            return None
+        if code is None:
+            raise InvalidInputError("Selecciona el ejecutivo comercial responsable")
+        executive = next((e for e in await self.list_executives() if e.code == code), None)
+        if executive is None:
+            raise InvalidInputError("El ejecutivo comercial no está disponible")
+        return executive
 
     async def _area(self, request_type: RequestType, area_id: UUID | None) -> AreaRef | None:
         """Validate the area picked: required where the type asks for it, else not sent."""
@@ -748,6 +839,12 @@ class PqrsfService:
         if cause_ref is not None and cause_ref.requires_product and not products:
             raise InvalidInputError("Agrega al menos un producto: la causal lo exige")
         claimed = await self._claimed_products(products)
+        if cause_ref is not None and cause_ref.requires_expiry:
+            missing = next((i for i, p in enumerate(claimed, 1) if p.expiry_date is None), None)
+            if missing is not None:
+                raise InvalidInputError(
+                    f"Indica la fecha de vencimiento del producto {missing}: la causal la exige"
+                )
         number = clean_optional(pickup_order_number, "número de orden de recogida", 40)
         if not claimed:
             if pickup_order_requested or number:

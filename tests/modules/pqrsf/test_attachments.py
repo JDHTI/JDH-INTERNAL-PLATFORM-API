@@ -174,6 +174,7 @@ async def test_create_request_persists_sanitized_attachment_metadata() -> None:
     values = _values(request_type, site, str(uuid4()))
 
     result = await service.create_request(
+        accepts_data_policy=True,
         **values,
         idempotency_payload={key: str(value) for key, value in values.items()},
         images=[ImageUpload("evidence.png", "image/png", b"raw")],
@@ -196,6 +197,7 @@ async def test_attachment_storage_failure_rolls_back_request_and_objects() -> No
 
     with pytest.raises(DependencyUnavailableError, match="guardar las im"):
         await service.create_request(
+            accepts_data_policy=True,
             **values,
             idempotency_payload={key: str(value) for key, value in values.items()},
             images=[

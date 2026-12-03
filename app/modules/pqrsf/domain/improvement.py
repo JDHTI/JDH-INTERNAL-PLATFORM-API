@@ -31,6 +31,7 @@ CHANNELS = {
     "public_form": "Formulario web PQRSF",
     "email": "Correo electrónico",
     "internal": "Registro interno",
+    "internal_form": "Formulario interno",
     "import": "Matriz P.13.F.01",
 }
 # Every mark the template must use; checked when a new template version is uploaded.

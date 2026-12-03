@@ -1646,4 +1646,6 @@ class V1Container(containers.DeclarativeContainer):
         notifications=pqrsf_notification_repository,
         acknowledge=config.pqrsf.notifications_enabled,
         wake=pqrsf_wakeup.provided.set,
+        executives=pqrsf_sales_lookup,
+        data_policy_url=config.pqrsf.data_policy_url,
     )

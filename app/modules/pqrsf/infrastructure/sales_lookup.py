@@ -7,7 +7,8 @@ from collections.abc import Callable, Sequence
 from datetime import date, timedelta
 
 from app.infrastructure.data_provider import DataProviderConnection
-from app.modules.pqrsf.domain.sales import InvoiceSeller, nit_core
+from app.modules.pqrsf.domain.entities import Responsible
+from app.modules.pqrsf.domain.sales import CORPORATE_DOMAIN, InvoiceSeller, nit_core
 
 _IDENTIFIER = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
 # How far back a complaint may point: the view holds ~21 M rows, so every query is
@@ -86,3 +87,26 @@ class WarehouseSalesLookup:
             row = matches[0]
             found.append(InvoiceSeller(number, row["codigo"], row["nombre"], row["correo"]))
         return found
+
+    async def list_executives(self) -> list[Responsible]:
+        """Active sellers with a corporate email (``@jdh.com.co``), by name.
+
+        Returns:
+            list[Responsible]: One per seller code; the email in lower case.
+        """
+
+        query = (
+            'SELECT DISTINCT "codigo", "nombre", lower("correo") AS "correo" '
+            f'FROM "{self.schema}"."vendedores" '
+            'WHERE "estado" = \'A\' AND lower("correo") LIKE $1 '
+            'AND COALESCE(trim("nombre"), \'\') <> \'\' ORDER BY "nombre", "codigo"'
+        )
+        rows = await self.connection.fetch(query, f"%@{CORPORATE_DOMAIN}")
+        return [
+            Responsible(
+                code=str(row["codigo"]).strip(),
+                name=" ".join(str(row["nombre"]).split()).title(),
+                email=row["correo"],
+            )
+            for row in rows
+        ]

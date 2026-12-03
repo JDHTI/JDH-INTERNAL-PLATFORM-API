@@ -46,6 +46,7 @@ _ORIGINS = {
     "public_form": "desde el formulario público",
     "import": "desde el formato P.13.F.01",
     "internal": "",
+    "internal_form": "desde el formulario interno",
 }
 _FIELDS = {
     "subject": "el asunto",
@@ -142,7 +143,7 @@ def describe(
         where = _ORIGINS.get(origin or "", "")
         if person is None or origin in ("public_form", "import"):
             return EventSummary(SYSTEM, "Sistema", f"Creó el caso {where}".strip(), LIFECYCLE)
-        return EventSummary(kind, name, "Creó el caso", LIFECYCLE)
+        return EventSummary(kind, name, f"Creó el caso {where}".strip(), LIFECYCLE)
     if event_type == EventType.READ:
         return EventSummary(
             kind, name, "Abrió el caso por primera vez", ACCESS, status_from, status_to

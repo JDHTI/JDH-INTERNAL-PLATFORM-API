@@ -23,6 +23,7 @@ from app.modules.pqrsf.domain.entities import (
     PqrsfRequest,
     RequestedDocument,
     RequestType,
+    Responsible,
     Subject,
 )
 from app.modules.pqrsf.domain.tracking import Dependency
@@ -56,6 +57,7 @@ def _type(model: RequestTypeModel) -> RequestType:
         handling=model.handling,
         description=model.description,
         asks_area=model.asks_area,
+        channel=model.channel,
     )
 
 
@@ -73,6 +75,7 @@ def _cause(model: CauseModel) -> Cause:
         is_other=model.is_other,
         sort_order=model.sort_order,
         is_active=model.is_active,
+        requires_expiry=model.requires_expiry,
     )
 
 
@@ -97,7 +100,9 @@ def _products(items: list | None) -> list[ClaimedProduct]:
             invoice_number=item["invoice_number"],
             sku=item["sku"],
             lot=item["lot"],
-            expiry_date=date.fromisoformat(item["expiry_date"]),
+            expiry_date=date.fromisoformat(item["expiry_date"])
+            if item.get("expiry_date")
+            else None,
             affected_quantity=int(item["affected_quantity"]),
             description=item.get("description"),
             supplier_code=item.get("supplier_code"),
@@ -116,7 +121,7 @@ def _product_rows(products: list[ClaimedProduct]) -> list[dict] | None:
             "supplier_code": product.supplier_code,
             "supplier_name": product.supplier_name,
             "lot": product.lot,
-            "expiry_date": product.expiry_date.isoformat(),
+            "expiry_date": product.expiry_date.isoformat() if product.expiry_date else None,
             "affected_quantity": product.affected_quantity,
         }
         for product in products
@@ -206,6 +211,17 @@ def _request(
         pickup_order_number=model.pickup_order_number,
         area=area_ref(area),
         delivery_date=model.delivery_date,
+        data_policy_accepted_at=model.data_policy_accepted_at,
+        data_policy_url=model.data_policy_url,
+        channel=model.channel,
+        submitted_by_user_id=model.submitted_by_user_id,
+        responsible=Responsible(
+            code=model.responsible_code,
+            name=model.responsible_name or model.responsible_code,
+            email=model.responsible_email,
+        )
+        if model.responsible_code
+        else None,
     )
 
 
@@ -385,6 +401,8 @@ class SqlAlchemyPqrsfRepository:
                     is_active=model.is_active,
                     created_at=model.created_at,
                     updated_at=model.updated_at,
+                    process_code=model.process_code,
+                    asks_responsible=model.asks_responsible,
                 )
                 for model in (await session.execute(query)).scalars()
             ]
@@ -440,6 +458,7 @@ class SqlAlchemyPqrsfRepository:
             model.route = cause.route
             model.requires_product = cause.requires_product
             model.allows_product = cause.allows_product
+            model.requires_expiry = cause.requires_expiry
             model.is_other = cause.is_other
             model.sort_order = cause.sort_order
             model.is_active = cause.is_active
@@ -495,6 +514,13 @@ class SqlAlchemyPqrsfRepository:
             pickup_order_number=request.pickup_order_number,
             delivery_date=request.delivery_date,
             dependency_id=request.area.id if request.area else None,
+            data_policy_accepted_at=request.data_policy_accepted_at,
+            data_policy_url=request.data_policy_url,
+            channel=request.channel,
+            submitted_by_user_id=request.submitted_by_user_id,
+            responsible_code=request.responsible.code if request.responsible else None,
+            responsible_name=request.responsible.name if request.responsible else None,
+            responsible_email=request.responsible.email if request.responsible else None,
             idempotency_key=request.idempotency_key,
             idempotency_hash=request.idempotency_hash,
         )

@@ -12,7 +12,12 @@ from app.modules.sites.domain.entities import Site
 
 HANDLING_CASE = "case"
 HANDLING_ACKNOWLEDGE = "acknowledge"
-REQUEST_TYPE_CODES = frozenset({"peticion", "queja", "reclamo", "sugerencia", "felicitacion"})
+REQUEST_TYPE_CODES = frozenset(
+    {"peticion", "queja", "reclamo", "sugerencia", "felicitacion", "snc"}
+)
+# Where a request type is offered: the public form, or the intranet form only.
+CHANNEL_PUBLIC = "public"
+CHANNEL_INTERNAL = "internal"
 # The description of a type is one visible line under the option, never a paragraph.
 MAX_TYPE_DESCRIPTION = 120
 # How a cause is treated: escalated to the manufacturer, a process failure of JDH, or neither.
@@ -46,6 +51,8 @@ class RequestType:
     description: str | None = None
     # Whether the form asks the requester for the area (every type but compliments).
     asks_area: bool = False
+    # ``public`` form or ``internal`` (intranet) form only.
+    channel: str = CHANNEL_PUBLIC
 
 
 @dataclass(frozen=True)
@@ -74,6 +81,8 @@ class Cause:
     is_other: bool
     sort_order: int = 0
     is_active: bool = True
+    # The product lines must carry their expiry date (expired, short date).
+    requires_expiry: bool = False
 
 
 @dataclass(frozen=True)
@@ -99,12 +108,16 @@ class Subject:
 
 @dataclass(frozen=True)
 class ProductInput:
-    """A product line as the requester typed it."""
+    """A product line as the requester typed it: one lot of one product.
+
+    A product that came in several lots is several lines with the same invoice and
+    reference. The expiry date is optional (a chemical has none) unless the cause needs it.
+    """
 
     invoice_number: str
     sku: str
     lot: str
-    expiry_date: date
+    expiry_date: date | None
     affected_quantity: int
 
 
@@ -115,7 +128,7 @@ class ClaimedProduct:
     invoice_number: str
     sku: str
     lot: str
-    expiry_date: date
+    expiry_date: date | None
     affected_quantity: int
     description: str | None = None
     supplier_code: str | None = None
@@ -179,6 +192,14 @@ class PqrsfRequest:
     area: AreaRef | None = None
     # When the order with the products was delivered; required with products.
     delivery_date: date | None = None
+    # When the requester accepted the data-treatment policy, and the page it pointed at.
+    data_policy_accepted_at: datetime | None = None
+    data_policy_url: str | None = None
+    # ``public`` form, or ``internal`` (intranet) form and the user who submitted it.
+    channel: str = CHANNEL_PUBLIC
+    submitted_by_user_id: UUID | None = None
+    # The responsible picked on the form where the area asks for one.
+    responsible: Responsible | None = None
 
     @property
     def dependency_id(self) -> UUID | None:
@@ -217,6 +238,19 @@ class PqrsfRequest:
 
 
 PICKUP_ORDER_ANSWERS = frozenset({"yes", "no", "unknown"})
+
+
+@dataclass(frozen=True)
+class Responsible:
+    """A sales executive the form offers as the responsible of a request.
+
+    The name is what the public form shows; the email (corporate) stays internal and links
+    the platform user who then works the case.
+    """
+
+    code: str
+    name: str
+    email: str | None = None
 
 
 @dataclass(frozen=True)

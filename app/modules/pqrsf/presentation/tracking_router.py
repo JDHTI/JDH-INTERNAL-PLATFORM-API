@@ -113,6 +113,8 @@ class DependencyResponse(BaseModel):
     name: str
     sort_order: int
     is_active: bool
+    # Its requests name a responsible on the form.
+    asks_responsible: bool = False
 
 
 class DocumentTypeResponse(BaseModel):
@@ -239,7 +241,7 @@ class CaseProductResponse(BaseModel):
     supplier_code: str | None
     supplier_name: str | None
     lot: str
-    expiry_date: date
+    expiry_date: date | None
     affected_quantity: int
 
 
@@ -531,6 +533,8 @@ class UpdateDependencyRequest(BaseModel):
     name: str | None = Field(default=None, max_length=120)
     sort_order: int | None = None
     is_active: bool | None = None
+    # Its requests name a responsible on the form (Comercial: the sales executive).
+    asks_responsible: bool | None = None
 
 
 class CreateDocumentTypeRequest(BaseModel):

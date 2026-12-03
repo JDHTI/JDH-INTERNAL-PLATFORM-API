@@ -108,6 +108,10 @@ La descripción de cada tipo se muestra siempre visible bajo la opción, en una 
 | Reclamo | Novedad después de la entrega: factura firmada a satisfacción o ya pasó tiempo | Sí |
 | Sugerencia | Propuesta para mejorar nuestros procesos o el servicio | No (sección 11) |
 | Felicitación | Reconocimiento a una acción destacada o a un servicio excepcional | No (sección 11) |
+| Producto o servicio no conforme (SNC) | Solo en el formulario interno (sección 4, «Formulario interno»); consecutivo `SNC26BG0001`, 15 días hábiles | Sí |
+
+`pqrsf_request_types.channel` dice dónde se ofrece cada tipo: `public` (formulario público) o
+`internal` (formulario de la intranet).
 
 Distinguir queja de reclamo es lo que más importa:
 - **Queja:** la novedad ocurre durante la entrega, mientras el auxiliar sigue en el sitio. Es
@@ -119,11 +123,12 @@ de SNC y la de PQR, así que en conversación se usan como sinónimos.
 
 ### Asunto, causal y área
 
-- **Asunto:** la novedad de la tabla de canales de comunicación del procedimiento, por ejemplo
-  calidad del producto, comportamiento en la entrega, tiempo de entrega, presentación personal,
-  servicio al cliente, documentos del producto o facturación.
+- **Asunto:** lo que vio el cliente, por ejemplo calidad del producto, fechas del producto, daño
+  en la manipulación o el transporte, pedido y entrega, facturación, cartera y pagos.
 - **Causal:** depende del asunto, por ejemplo producto vencido, corta fecha, trocado, error en
-  cargue, sin EPP…
+  cargue, sin EPP… Cada causal nombra el área que la atiende: dentro de un mismo asunto puede
+  haber causales de áreas distintas (en «Daño en la manipulación o el transporte» la
+  manipulación es de Abastecimiento y la contaminación cruzada de Distribución).
 - **Ruta:** la causal la define. `supplier` va al proveedor (calidad del fabricante), `internal`
   es un fallo de proceso de JDH y `none` no tiene ruta.
 - **Área que atiende el caso:** la decide el servidor en este orden: causal > asunto > categoría
@@ -131,7 +136,31 @@ de SNC y la de PQR, así que en conversación se usan como sinónimos.
 - **Área elegida por el cliente:** se elige junto a la sede y filtra los asuntos que ve. Se
   guarda aparte, porque el área que atiende la puede corregir Calidad.
 
-El catálogo sembrado (10 asuntos, 21 causales) sale de la reunión y es **provisional**.
+**Áreas** (`pqrsf_dependencies`): Comercial, Distribución, Almacenamiento, Abastecimiento,
+Calidad, Cartera, Tesorería, Contabilidad, Gestión Humana, Mercadeo y TI. Food Market quedó
+inactiva (sus casos la conservan). `asks_responsible` marca las áreas cuyas solicitudes nombran
+un responsable en el formulario: Comercial, con el ejecutivo.
+
+**Catálogo** (`0103_pqrsf_intake_v2`, **provisional** hasta que Calidad lo valide; se edita como
+datos en la administración):
+
+| Asunto | Causales (área) |
+|---|---|
+| Calidad del producto | Color, olor, sabor o textura; contaminación biológica; objetos extraños; desviación microbiológica o fisicoquímica; empaque de fábrica; fuera de especificación; rótulo incompleto (todas Calidad, ruta proveedor) |
+| Fechas del producto | Producto vencido; fecha corta (Almacenamiento; exigen el vencimiento) |
+| Daño en la manipulación o el transporte | Averiado por manipulación (Abastecimiento); contaminación cruzada; temperatura o cadena de frío (Distribución) |
+| Pedido y entrega | Trocado; faltante; error en el cargue (Almacenamiento); no solicitado (Comercial); fuera de horario (Distribución) |
+| Transporte y personal de entrega | Vehículo sin higiene; sin EPP o carné; presentación; actitud del conductor (Distribución) |
+| Atención y servicio | Actitud del asesor; sin respuesta (Comercial); promociones o material publicitario (Mercadeo) |
+| Facturación | Precio diferente; facturado no corresponde (Comercial); datos de la factura (Contabilidad); factura electrónica no recibida (TI) |
+| Cartera y pagos | Cobro incorrecto; pago no aplicado (Cartera); nota crédito o devolución de dinero (Tesorería); retenciones (Contabilidad) |
+| Seguridad | Incidente o riesgo de seguridad (Gestión Humana) |
+| Documentos del producto | Documento faltante o incorrecto (Calidad) |
+| Peticiones | Visita, auditoría (Calidad); certificado tributario o paz y salvo (Contabilidad); actualización de datos (Cartera) |
+
+Cada asunto de queja o reclamo tiene su «Otro», y los asuntos de queja y reclamo también se
+ofrecen al tipo SNC. Las causales anteriores conservan su código (los casos no pierden su
+clasificación); «Tiempo de entrega» quedó inactivo y su causal pasó a «Pedido y entrega».
 
 ### Términos
 
@@ -213,7 +242,7 @@ puertos), `application` (casos de uso), `infrastructure` (SQLAlchemy, Graph, Cla
 
 | Tabla | Contenido |
 |---|---|
-| `pqrsf_request_types` | Los 5 tipos: prefijo, SLA, `handling` (`case` / `acknowledge`), `description`, `allows_attachments`, `asks_area` |
+| `pqrsf_request_types` | Los 6 tipos: prefijo, SLA, `handling` (`case` / `acknowledge`), `description`, `allows_attachments`, `asks_area`, `channel` (`public` / `internal`) |
 | `pqrsf_requests` | Lo que envió el cliente (inmutable): datos, asunto, causal, área, `products` (JSON), orden de recogida, documentos pedidos |
 | `pqrsf_attachments` | Fotos y video de la solicitud |
 | `pqrsf_subjects`, `pqrsf_causes` | Catálogo de asuntos y causales con dependencia y ruta |
@@ -242,6 +271,7 @@ puertos), `application` (casos de uso), `infrastructure` (SQLAlchemy, Graph, Cla
 | `0027_pqrsf_sales_executive` | Código, correo, usuario y origen del ejecutivo comercial |
 | `0028_merge_pqrsf_app_monitoring` | Une la cadena de PQRSF con `0024_app_monitoring` |
 | `0038_pqrsf_case_classification` | Clasificación, orden de recogida y fecha de entrega en el caso; `pqrsf_case_products`; `delivery_date` en la solicitud. Copia lo de las solicitudes a los casos existentes |
+| `0103_pqrsf_intake_v2` | Áreas de toda la compañía (Food Market inactiva) y `asks_responsible`; clasificación por lo que pasó, con `requires_expiry`; vencimiento opcional en los productos; tipo SNC interno (`channel`) y origen `internal_form`; política de datos, canal, quien envía y responsable en la solicitud |
 
 ---
 
@@ -275,29 +305,47 @@ puertos), `application` (casos de uso), `infrastructure` (SQLAlchemy, Graph, Cla
 |---|---|---|
 | `GET` | `/api/v1/public/pqrsf/catalogs` | `read` |
 | `GET` | `/api/v1/public/pqrsf/products?q=&limit=` | `read` |
+| `GET` | `/api/v1/public/pqrsf/executives` | `read` |
 | `POST` | `/api/v1/public/pqrsf/requests` | `strict` (+ `PublicIntakeGuard`) |
 
 ### Catálogo
 
 `GET /public/pqrsf/catalogs` devuelve:
 
-- `request_types[]`: `id`, `code`, `name`, `description`, `allows_document_request`,
-  `allows_attachments`, `asks_area`, `handling`.
+- `request_types[]`: los del formulario público (`channel = public`): `id`, `code`, `name`,
+  `description`, `allows_document_request`, `allows_attachments`, `asks_area`, `handling`.
 - `sites[]`: `id`, `code`, `name`.
-- `dependencies[]`: todas las áreas activas (`id`, `code`, `name`).
+- `dependencies[]`: todas las áreas activas (`id`, `code`, `name`, `asks_responsible`).
 - `subjects[]`: `id`, `code`, `name`, `description`, `request_type_codes`, `dependency_id`,
-  `is_other` y `causes[]` (`id`, `code`, `name`, `description`, `is_other`, `allows_product`,
-  `requires_product`).
+  `dependency_ids` (su área y las de sus causales), `is_other` y `causes[]` (`id`, `code`,
+  `name`, `description`, `is_other`, `allows_product`, `requires_product`, `requires_expiry`,
+  `dependency_id`).
 - `document_categories[]`: con sus `documents[]` (`id`, `name`, `automatic`).
 - `limits`: `max_images`, `max_image_mb`, `max_total_image_mb`, `image_extensions`,
   `max_videos`, `max_video_mb`, `video_extensions`.
+- `data_policy_url`: la política de tratamiento de datos que el solicitante acepta
+  (`PQRSF_DATA_POLICY_URL`, hoy `https://tienda.jdh.com.co/privacidad`).
 
-La dependencia y la ruta de cada causal no se publican: las decide el servidor.
+La ruta de cada causal no se publica: la decide el servidor.
+
+`GET /public/pqrsf/executives` lista los ejecutivos comerciales que se pueden elegir como
+responsable: vendedores activos del DWH (`consumo.vendedores`) con correo `@jdh.com.co`, solo
+`code` y `name` (el correo nunca sale).
 
 ### Reglas de la interfaz
 
-- **Asuntos:** se ofrecen los que incluyen el código del tipo elegido y son del área elegida.
-  Los `is_other` se muestran en todas las áreas.
+- **Asuntos:** se ofrecen los que incluyen el código del tipo elegido y cuyo `dependency_ids`
+  incluye el área elegida; dentro del asunto, las causales de esa área. Los `is_other` se
+  muestran en todas las áreas.
+- **Responsable:** si el área elegida (o la de la causal) tiene `asks_responsible`, el
+  formulario pide el ejecutivo comercial de `GET /executives`.
+- **Vencimiento:** opcional en cada lote; obligatorio si la causal tiene `requires_expiry`.
+- **Lotes:** un producto puede venir de varios lotes; cada lote lleva su vencimiento y su
+  cantidad.
+- **Evidencias:** una ayuda junto al campo pide fotos del producto donde se vea la avería, la
+  etiqueta con lote y vencimiento, y el empaque; varias fotos con detalle, no una imagen suelta.
+- **Política de datos:** una casilla obligatoria junto a «Enviar solicitud», con enlace a
+  `data_policy_url`.
 - **Asunto escrito:** sugerencia, felicitación y solicitud de documentos no tienen asuntos y
   siguen pidiendo `subject` escrito.
 - **Causal:** con asunto elegido se muestran sus causales; si no tiene, no se pide causal.
@@ -321,7 +369,9 @@ La dependencia y la ruta de cada causal no se publican: las decide el servidor.
 | `subject_id`, `cause_id` | Obligatorios en los tipos con asuntos (queja, reclamo, petición que no es de documentos). La causal debe ser del asunto |
 | `subject` | Texto, máximo 200. Obligatorio sin asuntos y en solicitud de documentos; con «Otro» complementa |
 | `description` | Obligatoria en sugerencia, felicitación y con «Otro»; opcional en lo demás |
-| `products` | JSON `[{"invoice_number", "sku", "lot", "expiry_date": "AAAA-MM-DD", "affected_quantity"}]`, máximo 20 líneas, solo si la causal lo admite. El SKU debe existir en el maestro |
+| `products` | JSON `[{"invoice_number", "sku", "lots": [{"lot", "expiry_date": "AAAA-MM-DD" o nada, "affected_quantity"}]}]`, solo si la causal lo admite. También se acepta un solo lote en la línea (`lot`, `expiry_date`, `affected_quantity`). Se guarda una línea por lote, máximo 40. El SKU debe existir en el maestro; el vencimiento es obligatorio si la causal tiene `requires_expiry` |
+| `accepts_data_policy` | `true`, obligatorio: sin aceptar la política no se envía. Se guarda la fecha y la página aceptada |
+| `responsible_code` | Código de `GET /executives`. Obligatorio si el área que atiende (causal > asunto > área elegida) tiene `asks_responsible`; se rechaza en las demás |
 | `pickup_order_requested` | `yes` / `no` / `unknown`, obligatorio con productos; `pickup_order_number` (máximo 40) solo con `yes` |
 | `delivery_date` | `AAAA-MM-DD`, fecha de entrega del pedido. Obligatoria con productos, no futura (hora de Bogotá); se rechaza sin productos |
 | `document_request`, `document_category_id`, `document_type_ids`, `document_other` | Solicitud de documentos (sección 10) |
@@ -354,7 +404,9 @@ Respuesta `201`: `{ id, reference, tracking_code, handled_as, delivered_document
    - asunto «Asunto · Causal»;
    - dependencia: causal > asunto > categoría > área elegida;
    - proveedor(es) tomados de los productos;
-   - ejecutivo comercial tomado de la factura (sección 12);
+   - ejecutivo comercial: el elegido en el formulario (fuente `form`, y queda como responsable
+     si ya tiene usuario en la plataforma, con su aviso de asignación); si no, el de la factura
+     (sección 12);
    - clasificación (área elegida, asunto, causal y la ruta de la causal), orden de recogida,
      fecha de entrega y productos, copiados al caso.
 5. **Tolera fallas:** si el caso no se abre, la solicitud queda guardada y un admin la recupera
@@ -369,7 +421,26 @@ Solo admin, con sesión:
 - `POST /pqrsf/requests/{id}/case`.
 
 El detalle (y el `request` del detalle del caso) trae `selected_area`, `selected_subject`,
-`selected_cause`, `products`, la orden de recogida y `delivery_date`.
+`selected_cause`, `products`, la orden de recogida, `delivery_date`, `channel`,
+`responsible_name` y `data_policy_accepted_at`.
+
+### Formulario interno
+
+Producto o servicio no conforme (SNC) es una solicitud interna: la registra un colaborador desde
+la intranet, para quejas y novedades internas o del proveedor.
+
+| Método | Ruta | Quién |
+|---|---|---|
+| `GET` | `/api/v1/pqrsf/internal-requests/catalog` | Cualquier usuario con sesión |
+| `POST` | `/api/v1/pqrsf/internal-requests` | Cualquier usuario con sesión (no exige el módulo PQRSF) |
+
+- El catálogo es el público, pero con los tipos `channel = internal` (hoy solo SNC).
+- El envío es el mismo multipart del formulario público, sin `full_name` ni `email`: se toman de
+  la sesión. Cada formulario solo acepta sus propios tipos (`404` con un tipo del otro).
+- El caso abre con origen `internal_form`, `created_by_user_id` = quien lo envió, y el evento
+  «Creó el caso desde el formulario interno» a su nombre. El acuse con el radicado le llega a
+  su correo.
+- Al finalizarlo pide el resultado, como en queja y reclamo.
 
 ---
 
@@ -1114,6 +1185,7 @@ saca de las ventas del DWH; no se le pide al cliente.
 | `PQRSF_NOTIFICATIONS_ENABLED` | `false` | Cola y envío de correos |
 | `PQRSF_UI_BASE_URL` | — | Enlaces a la UI en los correos |
 | `PQRSF_NOTIFY_REDIRECT` | — | Pruebas: todo a esta dirección |
+| `PQRSF_DATA_POLICY_URL` | `https://tienda.jdh.com.co/privacidad` | Política de tratamiento de datos que aceptan los formularios |
 | `PQRSF_FEEDBACK_REPLIES_PER_EMAIL_PER_DAY` | 3 | Tope de agradecimientos |
 | `PQRSF_CERTIFICATES_AREA_SLUG` | `calidad` | Área de los certificados |
 | `PQRSF_DOCUMENT_EMAILS_PER_ADDRESS_PER_DAY` / `PQRSF_DOCUMENT_EMAIL_MAX_MB` | 5 / 15 | Correos de documentos |
