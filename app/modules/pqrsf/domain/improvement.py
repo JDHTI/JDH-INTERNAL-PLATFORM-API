@@ -34,9 +34,84 @@ CHANNELS = {
     "internal_form": "Formulario interno",
     "import": "Matriz P.13.F.01",
 }
+# «Causa de la OM»: the eleven boxes of the P.06.F.04 V1, in its order.
+OM_CAUSES: dict[str, str] = {
+    "organolepticas": "Características organolépticas: color, olor, sabor y textura",
+    "biologica": "Contaminación biológica: presencia de larvas, gusanos, hongo, gorgojo y otros",
+    "fisica": (
+        "Contaminación física: presencia de objetos extraños: huesos, insectos, piedras, "
+        "plásticos, ganchos, pelos, papel, metales, etc."
+    ),
+    "transporte": (
+        "Deficiencias del transporte: higiene del vehículo, canastillas, personal (carné de "
+        "manipulación), temperatura, etc."
+    ),
+    "microbiologica": "Desviación microbiológica y/o fisicoquímica",
+    "descontento": "Descontento: actitud de servicio",
+    "facturacion": "Error de facturación",
+    "riesgo": "Factores de riesgo: control de riesgos en seguridad",
+    "especificaciones": (
+        "Incumplimiento de las especificaciones: cantidad, gramaje, tamaño, tipo de corte, "
+        "embalaje, empaque y otros"
+    ),
+    "normativo": (
+        "Incumplimiento normativo: etiquetado, lote, rótulo, fecha de vencimiento, "
+        "temperatura, etc."
+    ),
+    "entrega": "Incumplimiento en la entrega: hora, día",
+}
+# «Acción tomada (marcar con X)» of the P.06.F.04 V1.
+OM_ACTIONS: dict[str, str] = {
+    "rechazo_materia_prima": "Rechazo de materia prima",
+    "servicio_no_conforme": "Servicio no conforme",
+    "comunicacion_ejecutivo": "Comunicación a ejecutivo de cuenta",
+}
+# The OM cause each PQRSF cause suggests (by cause code); the team can change it.
+CAUSE_OM_CAUSE: dict[str, str] = {
+    "organoleptico": "organolepticas",
+    "contaminacion_biologica": "biologica",
+    "contaminacion_fisica": "fisica",
+    "desviacion_microbiologica": "microbiologica",
+    "empaque_defectuoso": "especificaciones",
+    "averiado_calidad": "especificaciones",
+    "rotulado_incompleto": "normativo",
+    "vencido": "normativo",
+    "corta_fecha": "normativo",
+    "averiado_manipulacion": "transporte",
+    "contaminacion_cruzada": "transporte",
+    "cadena_frio": "transporte",
+    "vehiculo_higiene": "transporte",
+    "sin_epp": "transporte",
+    "presentacion_inadecuada": "transporte",
+    "actitud_conductor": "descontento",
+    "actitud_servicio": "descontento",
+    "sin_respuesta": "descontento",
+    "producto_trocado": "especificaciones",
+    "faltante": "especificaciones",
+    "error_cargue": "especificaciones",
+    "entrega_tardia": "entrega",
+    "precio_diferente": "facturacion",
+    "facturado_no_corresponde": "facturacion",
+    "datos_factura": "facturacion",
+    "riesgo_seguridad": "riesgo",
+}
+# The observations the P.06.F.04 V1 prints when the team writes none.
+DEFAULT_OBSERVATIONS = (
+    "Se recomienda un buen seguimiento y una respuesta formal, donde se pueda evaluar un plan "
+    "de acción y de mejoramiento más completo.\n"
+    "Favor revisar internamente en su CEDI y tener presente lo anterior en caso de "
+    "devoluciones o rechazos de nuestros clientes finales.\n"
+    "Se recomienda enviar todas las recomendaciones posibles y, si es el caso, hacer una "
+    "visita técnica."
+)
 # Every mark the template must use; checked when a new template version is uploaded.
 TEMPLATE_FIELDS = frozenset(
     {
+        "site",
+        "om_causes",
+        "actions",
+        "has_photos",
+        "observations",
         "code",
         "city",
         "address",
@@ -112,6 +187,11 @@ class ImprovementOpportunity:
     document_number: str | None = None
     document_date: date | None = None
     evidence_ids: list[UUID] = field(default_factory=list)
+    # «Causa de la OM» (a key of ``OM_CAUSES``) and «Acción tomada» (keys of ``OM_ACTIONS``).
+    om_cause: str | None = None
+    actions_taken: list[str] = field(default_factory=list)
+    # «Observaciones»; empty prints ``DEFAULT_OBSERVATIONS``.
+    observations: str | None = None
     signer: Signer | None = None
     template_id: UUID | None = None
     docx_key: str | None = None
@@ -230,6 +310,38 @@ def suggested_actions(case: TrackingCase) -> str:
     return ""
 
 
+def suggested_om_cause(case: TrackingCase) -> str | None:
+    """The «Causa de la OM» the case's cause suggests, if it has one."""
+
+    return CAUSE_OM_CAUSE.get(case.cause_ref.code) if case.cause_ref else None
+
+
+def clean_om_cause(value: str | None) -> str | None:
+    """Validate a «Causa de la OM»; blank clears it."""
+
+    value = (value or "").strip() or None
+    if value is not None and value not in OM_CAUSES:
+        raise InvalidInputError("La causa de la OM no está en la lista del formato")
+    return value
+
+
+def clean_actions(values: Sequence[str]) -> list[str]:
+    """Validate the «Acción tomada» boxes, in the format's order."""
+
+    chosen = {value.strip() for value in values if value.strip()}
+    unknown = chosen - OM_ACTIONS.keys()
+    if unknown:
+        raise InvalidInputError("Acción tomada no válida: " + ", ".join(sorted(unknown)))
+    return [key for key in OM_ACTIONS if key in chosen]
+
+
+def _boxes(options: dict[str, str], chosen: set[str]) -> list[dict]:
+    return [
+        {"label": label, "mark": "☒" if key in chosen else "☐", "checked": key in chosen}
+        for key, label in options.items()
+    ]
+
+
 def om_context(
     case: TrackingCase,
     om: ImprovementOpportunity,
@@ -251,6 +363,11 @@ def om_context(
     site = case.site
     signer = om.signer or Signer(None, None, None, None, None)
     return {
+        "site": (site.name if site else None) or "",
+        "om_causes": _boxes(OM_CAUSES, {om.om_cause} if om.om_cause else set()),
+        "actions": _boxes(OM_ACTIONS, set(om.actions_taken)),
+        "has_photos": "SÍ" if om.evidence_ids else "NO",
+        "observations": om.observations or DEFAULT_OBSERVATIONS,
         "code": om.code,
         "city": (site.city if site else None) or "",
         "address": (site.address if site else None) or "",

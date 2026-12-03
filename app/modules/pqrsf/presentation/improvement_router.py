@@ -25,6 +25,9 @@ from app.modules.pqrsf.application.improvement_opportunities import (
     OmFile,
 )
 from app.modules.pqrsf.domain.improvement import (
+    DEFAULT_OBSERVATIONS,
+    OM_ACTIONS,
+    OM_CAUSES,
     TEMPLATE_MAX_BYTES,
     DocumentTemplate,
     ImprovementOpportunity,
@@ -97,6 +100,27 @@ class OmRequest(BaseModel):
     evidence_ids: list[UUID] = Field(default_factory=list, max_length=6)
     document_number: str | None = Field(default=None, max_length=200)
     document_date: date | None = None
+    # «Causa de la OM» (a code of ``GET /om/options``); omitted keeps it, "" clears it.
+    om_cause: str | None = Field(default=None, max_length=30)
+    # «Acción tomada»: omitted keeps the boxes marked.
+    actions_taken: list[str] | None = Field(default=None, max_length=3)
+    # «Observaciones»: omitted keeps them; "" prints the format's default text.
+    observations: str | None = Field(default=None, max_length=2_000)
+
+
+class OmOptionResponse(BaseModel):
+    """One box of the P.06.F.04."""
+
+    code: str
+    label: str
+
+
+class OmOptionsResponse(BaseModel):
+    """The boxes of the format, and the observations it prints when none are written."""
+
+    causes: list[OmOptionResponse]
+    actions: list[OmOptionResponse]
+    default_observations: str
 
 
 class OmResponse(BaseModel):
@@ -113,6 +137,9 @@ class OmResponse(BaseModel):
     document_number: str | None
     document_date: date | None
     evidence_ids: list[UUID]
+    om_cause: str | None = None
+    actions_taken: list[str] = []
+    observations: str | None = None
     signer: SignerResponse | None
     has_docx: bool
     has_pdf: bool
@@ -141,6 +168,9 @@ def _om(value: ImprovementOpportunity) -> OmResponse:
         document_number=value.document_number,
         document_date=value.document_date,
         evidence_ids=value.evidence_ids,
+        om_cause=value.om_cause,
+        actions_taken=list(value.actions_taken),
+        observations=value.observations,
         signer=SignerResponse(
             name=signer.name, position=signer.position, email=signer.email, phone=signer.phone
         )
@@ -276,6 +306,22 @@ async def set_om_settings(
 
     return OmSettingsResponse(
         next_number=await service.set_next_number(payload.next_number, principal)
+    )
+
+
+@router.get(
+    "/om/options",
+    response_model=OmOptionsResponse,
+    summary="The boxes of the OM format",
+    dependencies=[_READ_GATE],
+)
+async def om_options() -> OmOptionsResponse:
+    """«Causa de la OM» and «Acción tomada» of the P.06.F.04, in the format's order."""
+
+    return OmOptionsResponse(
+        causes=[OmOptionResponse(code=k, label=v) for k, v in OM_CAUSES.items()],
+        actions=[OmOptionResponse(code=k, label=v) for k, v in OM_ACTIONS.items()],
+        default_observations=DEFAULT_OBSERVATIONS,
     )
 
 
@@ -427,6 +473,11 @@ async def generate_om(
             evidence_ids=tuple(payload.evidence_ids),
             document_number=payload.document_number,
             document_date=payload.document_date,
+            om_cause=payload.om_cause,
+            actions_taken=tuple(payload.actions_taken)
+            if payload.actions_taken is not None
+            else None,
+            observations=payload.observations,
         ),
         principal,
     )

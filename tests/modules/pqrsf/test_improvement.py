@@ -284,24 +284,38 @@ async def test_the_om_fills_the_p06_from_the_case_for_one_supplier() -> None:
     case = await w.case()
 
     om = await w.service.generate(
-        case.id, OmCommand(supplier_code="P1", evidence_ids=(w.photo.id,)), w.s.admin
+        case.id,
+        OmCommand(
+            supplier_code="P1",
+            evidence_ids=(w.photo.id,),
+            om_cause="biologica",
+            actions_taken=("comunicacion_ejecutivo",),
+        ),
+        w.s.admin,
     )
 
     assert (om.number, om.code) == (1181, "1181MED")
     assert om.supplier_name == "Parmalat" and om.status == "draft"
+    assert (om.om_cause, om.actions_taken) == ("biologica", ["comunicacion_ejecutivo"])
     document = w.bucket.objects[om.docx_key]
     text = _text(document)
     for value in (
-        "No. Consecutivo: 1181MED",
-        "Ciudad: Itagüí",
-        "Dirección Sede: Cra 42",
-        "Documento No: FEV-1",
-        "Clasificación (Q, R, S, F): Q",
-        "Razón social del Proveedor/usuario afectado: Parmalat",
-        "Nombre: Cristian Garzón",
-        "Cargo: Analista de Calidad",
+        "1181MED",
+        "Itagüí",
+        "Cra 42",
+        "FEV-1",
+        "Parmalat",
+        "Cristian Garzón",
+        "Analista de Calidad",
         "26081",
         "20/02/2026",
+        "Fotos adjuntas: SÍ",
+        # The boxes of the format: the cause and the action chosen are marked.
+        "\u2612\nContaminación biológica",
+        "\u2610\nError de facturación",
+        "\u2612\nComunicación a ejecutivo de cuenta",
+        # Without observations the format's default text prints.
+        "Se recomienda un buen seguimiento",
     ):
         assert value in text, value
     # Only the products of that supplier, and the chosen photo printed on it.
@@ -327,7 +341,7 @@ async def test_generating_again_keeps_the_number_and_a_second_supplier_takes_the
     other = await w.service.generate(case.id, OmCommand(supplier_code="P2"), w.s.admin)
 
     assert again.id == first.id and again.code == "1181MED"
-    assert "Acciones Inmediatas: Se recogió." in _text(w.bucket.objects[again.docx_key])
+    assert "Se recogió." in _text(w.bucket.objects[again.docx_key])
     assert other.code == "1182MED" and other.supplier_name == "Team Foods"
     assert {om.code for om in await w.service.list_for_case(case.id, w.s.admin)} == {
         "1181MED",

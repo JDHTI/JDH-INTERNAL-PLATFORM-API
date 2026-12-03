@@ -979,6 +979,12 @@ class ImprovementOpportunityModel(Base):
     evidence_ids: Mapped[list[uuid.UUID]] = mapped_column(
         ARRAY(UUID(as_uuid=True)), nullable=False, server_default="{}"
     )
+    # «Causa de la OM» and «Acción tomada» of the P.06.F.04, and its «Observaciones».
+    om_cause: Mapped[str | None] = mapped_column(String(30))
+    actions_taken: Mapped[list[str]] = mapped_column(
+        ARRAY(String(30)), nullable=False, server_default="{}"
+    )
+    observations: Mapped[str | None] = mapped_column(Text)
     signer_user_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True))
     signer_name: Mapped[str | None] = mapped_column(String(200))
     signer_position: Mapped[str | None] = mapped_column(String(200))

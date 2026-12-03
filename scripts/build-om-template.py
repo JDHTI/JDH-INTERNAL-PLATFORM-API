@@ -1,234 +1,377 @@
-"""Turn Calidad's filled P.06.F.04 (Oportunidad de Mejora) into the docxtpl template.
+"""Build the OM template (P.06.F.04) with the structure of Calidad's V1 and a clean layout.
 
-    python scripts/build-om-template.py "P.06.F.04 Oportunidad de Mejora JDH V2.docx" \
-        app/modules/pqrsf/assets/templates/om-p06-v02.docx
+    python scripts/build-om-template.py app/modules/pqrsf/assets/templates/om-p06-v03.docx \
+        --version 03 --date 03-12-26
 
-The sample is an OM already filled by hand. Every value becomes a ``{{ … }}`` mark, the
-product row loops over ``products``, the photos over ``photos`` and the signature takes
-whoever generates the OM. The header (code, version, date, logo) stays as Calidad left it;
-the sample photos are dropped so the template weighs only the logo.
+The V1 order is kept: internal number, business unit and report date, supplier and novelty,
+«Causa de la OM» (eleven boxes), description with the products, «Acción tomada», photos,
+observations and the signature of whoever follows the case. The V2 data (channel, pickup
+order, invoice, classification, dependency, executive) sit in a «Datos del caso» grid.
 
-Paragraphs are found by their label, so a new version of the format with the same labels
-builds the same way. Otherwise put the marks by hand in Word (the list is in
-``docs/pqrsf.md``, section «Oportunidad de mejora»).
+The layout uses the platform's logo (``assets/images/jdh-logo-full-black.png``), JDH black
+and greys, and Arial so the PDF converter (LibreOffice in Gotenberg) prints it the same.
+Every value is a docxtpl mark; the list is ``TEMPLATE_FIELDS`` in
+``app/modules/pqrsf/domain/improvement.py``.
 """
 
 from __future__ import annotations
 
-import copy
-import sys
-import unicodedata
+import argparse
 from pathlib import Path
 
 from docx import Document
+from docx.enum.table import WD_CELL_VERTICAL_ALIGNMENT, WD_TABLE_ALIGNMENT
+from docx.enum.text import WD_ALIGN_PARAGRAPH
+from docx.oxml import OxmlElement
 from docx.oxml.ns import qn
+from docx.shared import Cm, Pt, RGBColor
 
-_SPACE = "{http://www.w3.org/XML/1998/namespace}space"
+_ROOT = Path(__file__).resolve().parents[1]
+_LOGO = _ROOT / "app/modules/pqrsf/assets/images/jdh-logo-full-black.png"
 
-# Label the paragraph starts with -> mark that replaces its value.
-_LABELLED = {
-    "no. consecutivo": "{{ code }}",
-    "ciudad": "{{ city }}",
-    "direccion sede": "{{ address }}",
-    "fecha de reporte": "{{ report_date }}",
-    "descripcion medio recibo": "{{ channel }}",
-    "orden de recogida": "{{ pickup_order }}",
-    "documento no": "{{ document_number }}",
-    "fecha documento": "{{ document_date }}",
-    "clasificacion": "{{ classification }}",
-    "novedad de la salida": "{{ novelty }}",
-    "dependencia de la salida": "{{ dependency }}",
-    "usuario": "{{ requester }}",
-    "ejecutivo comercial": "{{ sales_executive }}",
-    "acciones inmediatas": "{{ immediate_actions }}",
-    "razon social del cliente": "{{ customer }}",
-    "razon social del proveedor": "{{ supplier }}",
-    "causa salida no conforme": "{{ cause }}",
-}
-_SIGNATURE = {
-    "nombre:": "Nombre: {{ signer_name }}",
-    "cargo:": "Cargo: {{ signer_position }}",
-    "correo:": "Correo: {{ signer_email }}",
-    "cel:": "Cel: {{ signer_phone }}",
-}
-_PRODUCT_FIELDS = ("p.sku", "p.description", "p.lot", "p.expiry", "p.quantity")
+BLACK = RGBColor(0x1D, 0x1D, 0x1B)
+GREY = RGBColor(0x6B, 0x6B, 0x66)
+WHITE = RGBColor(0xFF, 0xFF, 0xFF)
+FILL_DARK = "1D1D1B"
+FILL_LIGHT = "F2F2F2"
+BORDER = "D9D9D9"
+FONT = "Arial"
+# Usable width of an A4 page with 1.8 cm margins.
+WIDTH = Cm(17.4)
 
 
-def _fold(text: str) -> str:
-    plain = unicodedata.normalize("NFKD", text).encode("ascii", "ignore").decode()
-    return " ".join(plain.lower().split())
+def _shade(cell, fill: str) -> None:
+    properties = cell._tc.get_or_add_tcPr()
+    shading = OxmlElement("w:shd")
+    shading.set(qn("w:val"), "clear")
+    shading.set(qn("w:color"), "auto")
+    shading.set(qn("w:fill"), fill)
+    properties.append(shading)
 
 
-def _text(paragraph) -> str:
-    return "".join(node.text or "" for node in paragraph.iter(qn("w:t")))
+def _borders(table, color: str = BORDER, size: int = 4) -> None:
+    properties = table._tbl.tblPr
+    borders = OxmlElement("w:tblBorders")
+    for edge in ("top", "left", "bottom", "right", "insideH", "insideV"):
+        element = OxmlElement(f"w:{edge}")
+        element.set(qn("w:val"), "single" if size else "nil")
+        element.set(qn("w:sz"), str(size))
+        element.set(qn("w:space"), "0")
+        element.set(qn("w:color"), color)
+        borders.append(element)
+    properties.append(borders)
 
 
-def _text_runs(paragraph) -> list:
-    return [r for r in paragraph.findall(qn("w:r")) if r.find(qn("w:t")) is not None]
+def _cell_margins(table, top: int = 60, side: int = 100) -> None:
+    properties = table._tbl.tblPr
+    margins = OxmlElement("w:tblCellMar")
+    for edge, value in (("top", top), ("bottom", top), ("left", side), ("right", side)):
+        element = OxmlElement(f"w:{edge}")
+        element.set(qn("w:w"), str(value))
+        element.set(qn("w:type"), "dxa")
+        margins.append(element)
+    properties.append(margins)
 
 
-def _only(paragraph, mark: str) -> None:
-    """The whole paragraph becomes the mark, with the format of its first run."""
-
-    runs = _text_runs(paragraph)
-    for extra in runs[1:]:
-        paragraph.remove(extra)
-    node = runs[0].find(qn("w:t"))
-    node.text = mark
-    node.set(_SPACE, "preserve")
+def _widths(table, widths: list) -> None:
+    table.autofit = False
+    for row in table.rows:
+        for cell, width in zip(row.cells, widths, strict=False):
+            cell.width = width
 
 
-def _labelled(paragraph, mark: str) -> None:
-    """Keep «Label:» and put the mark in the value run (a new one if there is none)."""
-
-    runs = _text_runs(paragraph)
-    colon = next(i for i, r in enumerate(runs) if ":" in (r.find(qn("w:t")).text or ""))
-    values = [r for r in runs[colon + 1 :] if (r.find(qn("w:t")).text or "").strip()]
-    if values:
-        target = values[0]
-        for extra in values[1:]:
-            paragraph.remove(extra)
-        target.find(qn("w:t")).text = mark
-    else:
-        # A label with no value: the value takes the format of the label's last run, and the
-        # blank runs after the colon go (one space separates label and value).
-        for blank in runs[colon + 1 :]:
-            paragraph.remove(blank)
-        runs = runs[: colon + 1]
-        label_node = runs[colon].find(qn("w:t"))
-        label_node.text = label_node.text.rstrip() + " "
-        label_node.set(_SPACE, "preserve")
-        target = copy.deepcopy(runs[colon])
-        bold = target.find(qn("w:rPr"))
-        if bold is not None:
-            for tag in ("w:b", "w:bCs"):
-                found = bold.find(qn(tag))
-                if found is not None:
-                    bold.remove(found)
-        target.find(qn("w:t")).text = mark
-        runs[-1].addnext(target)
-    target.find(qn("w:t")).set(_SPACE, "preserve")
+def _text(
+    paragraph,
+    text: str,
+    *,
+    size: float = 9,
+    bold: bool = False,
+    color: RGBColor = BLACK,
+    italic: bool = False,
+):
+    run = paragraph.add_run(text)
+    run.font.name = FONT
+    run._element.rPr.rFonts.set(qn("w:eastAsia"), FONT)
+    run.font.size = Pt(size)
+    run.font.bold = bold
+    run.font.italic = italic
+    run.font.color.rgb = color
+    return run
 
 
-def _product_rows(row) -> None:
-    """The sample product row becomes ``{%tr for %}`` / its values / ``{%tr endfor %}``."""
-
-    for cell, field in zip(row.findall(qn("w:tc")), _PRODUCT_FIELDS, strict=True):
-        _only(cell.find(qn("w:p")), "{{ " + field + " }}")
-    opening, closing = copy.deepcopy(row), copy.deepcopy(row)
-    for copy_row, tag in ((opening, "{%tr for p in products %}"), (closing, "{%tr endfor %}")):
-        for index, cell in enumerate(copy_row.findall(qn("w:tc"))):
-            _only(cell.find(qn("w:p")), tag if index == 0 else "")
-    row.addprevious(opening)
-    row.addnext(closing)
+def _spacing(paragraph, before: float = 0, after: float = 0) -> None:
+    paragraph.paragraph_format.space_before = Pt(before)
+    paragraph.paragraph_format.space_after = Pt(after)
+    paragraph.paragraph_format.line_spacing = 1.1
 
 
-def _photos(paragraph) -> None:
-    """The sample pictures become a loop over the chosen evidence."""
-
-    runs = paragraph.findall(qn("w:r"))
-    model = copy.deepcopy(runs[0])
-    for run in runs:
-        paragraph.remove(run)
-    for child in list(model):
-        if child.tag != qn("w:rPr"):
-            model.remove(child)
-    for mark in ("{% for photo in photos %}", "{{ photo }}", " ", "{% endfor %}"):
-        run = copy.deepcopy(model)
-        node = run.makeelement(qn("w:t"), {})
-        node.text = mark
-        node.set(_SPACE, "preserve")
-        run.append(node)
-        paragraph.append(run)
+def _write(cell, text: str, **style) -> None:
+    paragraph = cell.paragraphs[0]
+    _spacing(paragraph)
+    _text(paragraph, text, **style)
+    cell.vertical_alignment = WD_CELL_VERTICAL_ALIGNMENT.CENTER
 
 
-def build(sample: Path, target: Path) -> None:
-    document = Document(str(sample))
-    body = document.element.body
-    paragraphs = [
-        p
-        for p in body.iter(qn("w:p"))
-        if _text(p).strip() or next(p.iter(qn("w:drawing")), None) is not None
-    ]
-    done: set[str] = set()
+def _section(document, title: str) -> None:
+    """A section title: small caps-like label with a dark rule under it."""
 
-    description_at = photos_at = None
-    for index, paragraph in enumerate(paragraphs):
-        folded = _fold(_text(paragraph))
-        for label, mark in _LABELLED.items():
-            if label not in done and folded.startswith(label):
-                _labelled(paragraph, mark)
-                done.add(label)
-                break
-        else:
-            for label, line in _SIGNATURE.items():
-                if label not in done and folded.startswith(label):
-                    _only(paragraph, line)
-                    done.add(label)
-                    break
-        if folded.startswith("descripcion detallada"):
-            description_at = index + 1
-        elif folded.startswith("es conveniente"):
-            _only(paragraph, "{{ request_note }}")
-            done.add("note")
-        elif folded.startswith("registro fotografico"):
-            photos_at = index + 1
+    table = document.add_table(rows=1, cols=1)
+    _borders(table, size=0)
+    cell = table.rows[0].cells[0]
+    _shade(cell, FILL_DARK)
+    _write(cell, title.upper(), size=8.5, bold=True, color=WHITE)
+    _cell_margins(table, top=50)
+    _widths(table, [WIDTH])
+    _gap(document, 2)
 
-    missing = (set(_LABELLED) | set(_SIGNATURE) | {"note"}) - done
-    if missing or description_at is None or photos_at is None:
-        sys.exit(f"No encontré en la muestra: {sorted(missing)}")
 
-    # The detailed description: the pasted email of the sample goes until the product table.
-    first = paragraphs[description_at]
-    _only(first, "{{ description }}")
-    header_cell = next(p for p in paragraphs if _fold(_text(p)) == "codigo")
-    for paragraph in paragraphs[description_at + 1 : paragraphs.index(header_cell)]:
-        parent = paragraph.getparent()
-        # A table cell must keep one paragraph; anything else of the sample email goes.
-        if parent is not None and not (
-            parent.tag == qn("w:tc") and len(parent.findall(qn("w:p"))) == 1
-        ):
-            parent.remove(paragraph)
+def _gap(document, points: float = 6) -> None:
+    paragraph = document.add_paragraph()
+    _spacing(paragraph)
+    paragraph.paragraph_format.line_spacing = Pt(points)
+    run = paragraph.add_run("")
+    run.font.size = Pt(1)
 
-    header_row = header_cell.getparent().getparent()
-    _product_rows(header_row.getnext())
 
-    photo_paragraph = next(
-        p for p in paragraphs[photos_at:] if next(p.iter(qn("w:drawing")), None) is not None
+def _grid(document, pairs: list[tuple[str, str]], columns: int = 2) -> None:
+    """Label/value pairs in ``columns`` pairs per row; labels on a light fill."""
+
+    rows = (len(pairs) + columns - 1) // columns
+    table = document.add_table(rows=rows, cols=columns * 2)
+    _borders(table)
+    _cell_margins(table)
+    label_width, value_width = Cm(3.3), WIDTH / columns - Cm(3.3)
+    _widths(table, [label_width, value_width] * columns)
+    for index, (label, value) in enumerate(pairs):
+        row, column = divmod(index, columns)
+        label_cell = table.rows[row].cells[column * 2]
+        value_cell = table.rows[row].cells[column * 2 + 1]
+        _shade(label_cell, FILL_LIGHT)
+        _write(label_cell, label, size=8, bold=True, color=GREY)
+        _write(value_cell, value, size=9)
+    _gap(document)
+
+
+def _header(document, version: str, issued: str) -> None:
+    section = document.sections[0]
+    header = section.header
+    header.is_linked_to_previous = False
+    table = header.add_table(rows=1, cols=3, width=WIDTH)
+    _borders(table)
+    _cell_margins(table, top=80)
+    _widths(table, [Cm(5.2), Cm(7.6), Cm(4.6)])
+    table.alignment = WD_TABLE_ALIGNMENT.LEFT
+    logo, title, meta = table.rows[0].cells
+    logo_paragraph = logo.paragraphs[0]
+    logo_paragraph.alignment = WD_ALIGN_PARAGRAPH.CENTER
+    logo_paragraph.add_run().add_picture(str(_LOGO), width=Cm(4.2))
+    logo.vertical_alignment = WD_CELL_VERTICAL_ALIGNMENT.CENTER
+    first = title.paragraphs[0]
+    first.alignment = WD_ALIGN_PARAGRAPH.CENTER
+    _spacing(first)
+    _text(first, "SISTEMA INTEGRADO DE GESTIÓN", size=8, bold=True, color=GREY)
+    second = title.add_paragraph()
+    second.alignment = WD_ALIGN_PARAGRAPH.CENTER
+    _spacing(second, before=2)
+    _text(second, "OPORTUNIDAD DE MEJORA (OM)", size=12, bold=True)
+    title.vertical_alignment = WD_CELL_VERTICAL_ALIGNMENT.CENTER
+    for position, (label, value) in enumerate(
+        (("Código", "P.06.F.04"), ("Versión", version), ("Fecha", issued))
+    ):
+        paragraph = meta.paragraphs[0] if position == 0 else meta.add_paragraph()
+        _spacing(paragraph)
+        _text(paragraph, f"{label}: ", size=8, bold=True, color=GREY)
+        _text(paragraph, value, size=8)
+    meta.vertical_alignment = WD_CELL_VERTICAL_ALIGNMENT.CENTER
+    spacer = header.paragraphs[0]
+    _spacing(spacer)
+
+
+def _footer(document) -> None:
+    footer = document.sections[0].footer
+    paragraph = footer.paragraphs[0]
+    paragraph.alignment = WD_ALIGN_PARAGRAPH.CENTER
+    _spacing(paragraph)
+    _text(
+        paragraph,
+        "Juan D. Hoyos Distribuciones S.A.S. · P.06.F.04 Oportunidad de mejora · OM {{ code }}",
+        size=7,
+        color=GREY,
     )
-    _photos(photo_paragraph)
 
-    # The blank paragraphs after the signature only push an empty last page.
-    trailing = body[-1].getprevious() if body[-1].tag == qn("w:sectPr") else body[-1]
-    while trailing is not None and trailing.tag == qn("w:p") and not _text(trailing).strip():
-        previous = trailing.getprevious()
-        if next(trailing.iter(qn("w:drawing")), None) is not None:
-            break
-        body.remove(trailing)
-        trailing = previous
 
-    # Drop the sample photos from the package: only the header logo stays.
-    used = {
-        value
-        for element in body.iter()
-        for key, value in element.attrib.items()
-        if key.endswith("}embed") or key.endswith("}id")
-    }
-    part = document.part
-    for rel_id, rel in list(part.rels.items()):
-        if rel.reltype.endswith("/image") and rel_id not in used:
-            part.drop_rel(rel_id)
-    # Who edited the sample stays out of the template (and of every OM made from it).
-    properties = document.core_properties
-    properties.author = "Juan D. Hoyos Distribuciones"
-    properties.last_modified_by = "Plataforma JDH"
-    properties.comments = ""
-    target.parent.mkdir(parents=True, exist_ok=True)
-    document.save(str(target))
+def _title(document) -> None:
+    table = document.add_table(rows=1, cols=2)
+    _borders(table, size=0)
+    _cell_margins(table, top=110, side=140)
+    _widths(table, [Cm(11.4), Cm(6.0)])
+    left, right = table.rows[0].cells
+    _shade(left, FILL_DARK)
+    _shade(right, FILL_DARK)
+    first = left.paragraphs[0]
+    _spacing(first)
+    _text(first, "OPORTUNIDAD DE MEJORA", size=13, bold=True, color=WHITE)
+    second = left.add_paragraph()
+    _spacing(second, before=1)
+    _text(second, "Queja, reclamo o salida no conforme", size=8.5, color=WHITE)
+    number = right.paragraphs[0]
+    number.alignment = WD_ALIGN_PARAGRAPH.RIGHT
+    _spacing(number)
+    _text(number, "N.º interno", size=8, color=WHITE)
+    code = right.add_paragraph()
+    code.alignment = WD_ALIGN_PARAGRAPH.RIGHT
+    _spacing(code)
+    _text(code, "{{ code }}", size=15, bold=True, color=WHITE)
+    for cell in (left, right):
+        cell.vertical_alignment = WD_CELL_VERTICAL_ALIGNMENT.CENTER
+    _gap(document, 8)
+
+
+def _boxes(document, variable: str, columns_text: str) -> None:
+    """One row per box: ☒/☐ and its label, looping over ``variable``."""
+
+    table = document.add_table(rows=3, cols=2)
+    _borders(table)
+    _cell_margins(table, top=40)
+    _widths(table, [Cm(1.0), WIDTH - Cm(1.0)])
+    table.rows[0].cells[0].paragraphs[0].add_run(f"{{%tr for item in {variable} %}}")
+    mark, label = table.rows[1].cells
+    mark.paragraphs[0].alignment = WD_ALIGN_PARAGRAPH.CENTER
+    _write(mark, "{{ item.mark }}", size=11, bold=True)
+    _write(label, columns_text, size=8.5)
+    table.rows[2].cells[0].paragraphs[0].add_run("{%tr endfor %}")
+    _gap(document)
+
+
+def _block(document, label: str, mark: str) -> None:
+    """A labelled free-text box (the mark is a multi-line ``Listing``)."""
+
+    table = document.add_table(rows=2, cols=1)
+    _borders(table)
+    _cell_margins(table, top=70, side=120)
+    _widths(table, [WIDTH])
+    _shade(table.rows[0].cells[0], FILL_LIGHT)
+    _write(table.rows[0].cells[0], label, size=8, bold=True, color=GREY)
+    _write(table.rows[1].cells[0], mark, size=9)
+    _gap(document)
+
+
+def _products(document) -> None:
+    headers = ("Referencia", "Descripción", "Lote", "Vencimiento", "Cantidad")
+    widths = [Cm(2.4), Cm(7.6), Cm(2.8), Cm(2.6), Cm(2.0)]
+    table = document.add_table(rows=4, cols=len(headers))
+    _borders(table)
+    _cell_margins(table, top=50)
+    _widths(table, widths)
+    for cell, text in zip(table.rows[0].cells, headers, strict=True):
+        _shade(cell, FILL_LIGHT)
+        _write(cell, text, size=8, bold=True, color=GREY)
+    table.rows[1].cells[0].paragraphs[0].add_run("{%tr for p in products %}")
+    for cell, mark in zip(
+        table.rows[2].cells,
+        ("{{ p.sku }}", "{{ p.description }}", "{{ p.lot }}", "{{ p.expiry }}", "{{ p.quantity }}"),
+        strict=True,
+    ):
+        _write(cell, mark, size=8.5)
+    table.rows[3].cells[0].paragraphs[0].add_run("{%tr endfor %}")
+    _gap(document)
+
+
+def _photos(document) -> None:
+    paragraph = document.add_paragraph()
+    _spacing(paragraph, after=4)
+    _text(paragraph, "Fotos adjuntas: ", size=9, bold=True)
+    _text(paragraph, "{{ has_photos }}", size=9)
+    pictures = document.add_paragraph()
+    pictures.alignment = WD_ALIGN_PARAGRAPH.CENTER
+    _spacing(pictures)
+    pictures.add_run("{% for photo in photos %}{{ photo }}  {% endfor %}")
+    _gap(document)
+
+
+def _signature(document) -> None:
+    lines = (
+        ("__________________________________________", False, BLACK),
+        ("{{ signer_name }}", True, BLACK),
+        ("{{ signer_position }}", False, BLACK),
+        ("Juan D. Hoyos Distribuciones", False, BLACK),
+        ("Correo: {{ signer_email }}", False, GREY),
+        ("Cel.: {{ signer_phone }}", False, GREY),
+        ("Nombre y firma de quien hace el seguimiento", False, GREY),
+    )
+    for index, (text, bold, color) in enumerate(lines):
+        paragraph = document.add_paragraph()
+        _spacing(paragraph, before=18 if index == 0 else 0)
+        _text(paragraph, text, size=8 if index == len(lines) - 1 else 9, bold=bold, color=color)
+
+
+def build(output: Path, version: str, issued: str) -> None:
+    document = Document()
+    section = document.sections[0]
+    section.page_width, section.page_height = Cm(21.0), Cm(29.7)
+    section.left_margin = section.right_margin = Cm(1.8)
+    section.top_margin, section.bottom_margin = Cm(1.4), Cm(1.4)
+    section.header_distance, section.footer_distance = Cm(0.8), Cm(0.7)
+    normal = document.styles["Normal"]
+    normal.font.name = FONT
+    normal.font.size = Pt(9)
+    normal.element.rPr.rFonts.set(qn("w:eastAsia"), FONT)
+
+    _header(document, version, issued)
+    _footer(document)
+    _title(document)
+    _grid(
+        document,
+        [
+            ("Unidad de negocio", "{{ site }} · {{ city }}"),
+            ("Fecha de reporte", "{{ report_date }}"),
+            ("Dirección", "{{ address }}"),
+            ("Clasificación", "{{ classification }}"),
+            ("Proveedor", "{{ supplier }}"),
+            ("Cliente", "{{ customer }}"),
+        ],
+    )
+    _section(document, "Novedad")
+    _grid(
+        document,
+        [
+            ("Novedad", "{{ novelty }}"),
+            ("Causa", "{{ cause }}"),
+            ("Medio de recibo", "{{ channel }}"),
+            ("Dependencia", "{{ dependency }}"),
+            ("Orden de recogida", "{{ pickup_order }}"),
+            ("Documento", "{{ document_number }} · {{ document_date }}"),
+            ("Usuario", "{{ requester }}"),
+            ("Ejecutivo comercial", "{{ sales_executive }}"),
+        ],
+    )
+    _section(document, "Causa de la OM (oportunidad de mejora)")
+    _boxes(document, "om_causes", "{{ item.label }}")
+    _section(document, "Descripción de la OM (oportunidad de mejora)")
+    _block(document, "Descripción detallada", "{{ description }}")
+    _products(document)
+    _block(document, "Acciones inmediatas", "{{ immediate_actions }}")
+    _block(document, "Solicitud al proveedor", "{{ request_note }}")
+    _section(document, "Acción tomada")
+    _boxes(document, "actions", "{{ item.label }}")
+    _section(document, "Registro fotográfico")
+    _photos(document)
+    _section(document, "Observaciones")
+    _block(document, "Observaciones", "{{ observations }}")
+    _signature(document)
+    output.parent.mkdir(parents=True, exist_ok=True)
+    document.save(output)
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser.add_argument("output", type=Path)
+    parser.add_argument("--version", default="03", help="Version printed in the header")
+    parser.add_argument("--date", default="03-12-26", help="Issue date printed in the header")
+    arguments = parser.parse_args()
+    build(arguments.output, arguments.version, arguments.date)
+    print(f"Template written to {arguments.output}")
 
 
 if __name__ == "__main__":
-    if len(sys.argv) != 3:
-        sys.exit(__doc__)
-    build(Path(sys.argv[1]), Path(sys.argv[2]))
-    print(f"Plantilla escrita en {sys.argv[2]}")
+    main()
