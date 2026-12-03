@@ -141,7 +141,7 @@ Calidad, Cartera, Tesorería, Contabilidad, Gestión Humana, Mercadeo y TI. Food
 inactiva (sus casos la conservan). `asks_responsible` marca las áreas cuyas solicitudes nombran
 un responsable en el formulario: Comercial, con el ejecutivo.
 
-**Catálogo** (`0103_pqrsf_intake_v2`, **provisional** hasta que Calidad lo valide; se edita como
+**Catálogo** (`0104_pqrsf_intake_v2`, **provisional** hasta que Calidad lo valide; se edita como
 datos en la administración):
 
 | Asunto | Causales (área) |
@@ -271,7 +271,7 @@ puertos), `application` (casos de uso), `infrastructure` (SQLAlchemy, Graph, Cla
 | `0027_pqrsf_sales_executive` | Código, correo, usuario y origen del ejecutivo comercial |
 | `0028_merge_pqrsf_app_monitoring` | Une la cadena de PQRSF con `0024_app_monitoring` |
 | `0038_pqrsf_case_classification` | Clasificación, orden de recogida y fecha de entrega en el caso; `pqrsf_case_products`; `delivery_date` en la solicitud. Copia lo de las solicitudes a los casos existentes |
-| `0103_pqrsf_intake_v2` | Áreas de toda la compañía (Food Market inactiva) y `asks_responsible`; clasificación por lo que pasó, con `requires_expiry`; vencimiento opcional en los productos; tipo SNC interno (`channel`) y origen `internal_form`; política de datos, canal, quien envía y responsable en la solicitud |
+| `0104_pqrsf_intake_v2` | Áreas de toda la compañía (Food Market inactiva) y `asks_responsible`; clasificación por lo que pasó, con `requires_expiry`; vencimiento opcional en los productos; tipo SNC interno (`channel`) y origen `internal_form`; política de datos, canal, quien envía y responsable en la solicitud |
 
 ---
 

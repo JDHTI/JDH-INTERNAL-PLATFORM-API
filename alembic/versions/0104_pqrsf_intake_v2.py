@@ -27,8 +27,8 @@ import sqlalchemy as sa
 from alembic import op
 from sqlalchemy.dialects import postgresql
 
-revision: str = "0103_pqrsf_intake_v2"
-down_revision: str | Sequence[str] | None = "0102_service_level_fulfilled_on"
+revision: str = "0104_pqrsf_intake_v2"
+down_revision: str | Sequence[str] | None = "0103_service_level_deleted_lines"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 
