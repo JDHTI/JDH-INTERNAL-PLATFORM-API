@@ -29,8 +29,20 @@ El módulo tiene dos vistas en el área `abastecimiento`:
   - `cant_pendiente` = pedida − remisionada.
   - `valor_subtotal` es bruto − descuentos, sin impuestos.
   - `valor_pendiente` es la parte del subtotal que no se despachó.
-  - Un pedido cumplido conserva las líneas que cerró sin despachar (estado de línea 0 a 3, el 2,8 %
-    de noviembre de 2026). Cuentan, porque son lo que no se sirvió.
+  - **Solo líneas en estado 4** (`estado_linea_codigo = 4`, 2026-12-03). En SIESA un pedido
+    cumplido no tiene líneas en estado 0 a 3: de junio a noviembre de 2026 hubo 0 de 1,13 M
+    líneas. Las que muestra la vista son líneas que el usuario **borró del pedido**, muchas veces
+    para volver a digitar la misma referencia con otra cantidad. Siguen ahí porque el staging de
+    t431 del DWH nunca retira filas. Antes se contaban, y eso causaba cuatro errores:
+    - cantidades duplicadas;
+    - pedidos completos que aparecían 100 % faltantes;
+    - líneas «sin motivo»;
+    - del 35 al 45 % del valor pendiente desde septiembre.
+  - La migración `0103` olvida los meses copiados desde junio de 2026, y el job los vuelve a
+    leer con el filtro nuevo.
+    - Una línea fantasma sin motivo se borra.
+    - Una con motivo queda anulada y fuera de todas las cifras.
+  - La corrección de fondo, que el DWH deje de publicar las líneas borradas, va en el DWH.
 - **Job `service-level-sync`:** corre después de `cartera_pedidos`.
   - Cada corrida relee `SERVICE_LEVEL_SYNC_DAYS` (45) días, la misma ventana que relee el DWH.
   - **Histórico:** los meses anteriores a esa ventana se copian enteros una sola vez, del más

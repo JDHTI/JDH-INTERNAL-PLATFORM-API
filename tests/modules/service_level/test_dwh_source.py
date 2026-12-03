@@ -60,7 +60,9 @@ async def test_the_lines_of_fulfilled_orders_are_read_with_bound_dates() -> None
     lines = await source.lines(date(2026, 11, 1), date(2026, 11, 30))
 
     query, args, options = connection.calls[0]
-    assert "consumo.pedidos_venta_lineas" in query and "estado_codigo = 4" in query
+    assert "consumo.pedidos_venta_lineas" in query and "l.estado_codigo = 4" in query
+    # Only live lines: the deleted ones stay in the view with state 0 to 3 (2026-12-03).
+    assert "l.estado_linea_codigo = 4" in query
     # Only the PV and PVR documents (2026-11-30): «OR» stays out.
     assert "split_part(l.nro_documento, '-', 1) = any($3::text[])" in query
     assert args == (date(2026, 11, 1), date(2026, 11, 30), ["PV", "PVR"])

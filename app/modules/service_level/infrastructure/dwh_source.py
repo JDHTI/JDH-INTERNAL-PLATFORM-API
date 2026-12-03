@@ -11,8 +11,12 @@ re-reading 45 days) over ``core.pedido_venta_linea`` (indexed by order date and 
 - The lines are read by order date (the warehouse's index and its 45-day re-read): an order
   enters the copy once fulfilled, with its fulfilled day, while its order date is in the window.
 - ``co`` / ``desc_co``, ``cod_bodega`` / ``bodega``.
-- A fulfilled order keeps the lines it closed without dispatching (line state 0 to 3, 2.8 % of
-  November 2026): they are the unserved part, so they count.
+- Only the lines in state 4 (``estado_linea_codigo``) are read (2026-12-03). In SIESA a
+  fulfilled order has no line in state 0 to 3 (0 of 1.13 M lines, June to November 2026): the
+  ones the view shows are lines deleted from the order (often typed again with another
+  quantity) that the warehouse's staging of t431 never removes. Counted, they doubled
+  quantities, showed complete orders 100 % short and made 35-45 % of the pending value from
+  September. The DWH is to stop publishing them; this filter keeps them out meanwhile.
 - Only the sales order documents that count are read: «PV» and «PVR» (2026-11-30). «OR» (about
   80 million a month, never dispatched) and the rest stay out.
 - ``sku``, ``descripcion``, ``cod_proveedor`` / ``proveedor`` (the commercial supplier).
@@ -46,7 +50,8 @@ select l.linea_key, l.pedido_key, l.nro_documento, l.co, l.desc_co as co_nombre,
        l.razon_social, l.id_sucursal, l.vendedor_key, l.nombre_vendedor, l.cant_pedida,
        l.cant_remisionada, l.cant_pendiente, l.valor_subtotal, l.valor_pendiente
 from {schema}.{view} l
-where l.estado_codigo = {fulfilled} and l.fecha_documento between $1 and $2
+where l.estado_codigo = {fulfilled} and l.estado_linea_codigo = {fulfilled}
+  and l.fecha_documento between $1 and $2
   and split_part(l.nro_documento, '-', 1) = any($3::text[])
 """
 
