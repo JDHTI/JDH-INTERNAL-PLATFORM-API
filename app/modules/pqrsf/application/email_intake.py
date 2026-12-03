@@ -336,6 +336,16 @@ class EmailIntakeService:
         )
         row.case_id, row.status = case.id, THREADED
         row.detail = {**row.detail, "code": case.code}
+        # The sales executive answering a pickup order request: «OR: número» goes to the case.
+        try:
+            number = await self.cases.register_pickup_order_reply(
+                case.id, row.id, message.sender_address, text
+            )
+        except Exception:
+            logger.exception("Could not read a pickup order from email %s", row.id)
+            number = None
+        if number:
+            row.detail = {**row.detail, "pickup_order": number}
         await self.emails.save_message(row)
 
     async def _open(self, message: InboundMessage, row: EmailMessage, related: str | None) -> None:

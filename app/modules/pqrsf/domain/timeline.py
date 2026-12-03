@@ -35,6 +35,9 @@ EVENT_OM_GENERATED = "om_generated"
 EVENT_OM_SENT = "om_sent"
 # A corrective action (P.04, module «Planes de acción») opened from the case.
 EVENT_ACTION_PLAN_OPENED = "action_plan_opened"
+# The pickup order (OR) asked of the sales executive by email, and the number they answered.
+EVENT_PICKUP_ORDER_REQUESTED = "pickup_order_request"
+EVENT_PICKUP_ORDER_RECEIVED = "pickup_order_received"
 SUPPLIER_MESSAGE_KINDS = {
     "request": "una solicitud de información",
     "response": "una respuesta",
@@ -199,6 +202,17 @@ def describe(
         target = _join(data.get("to", [])) or "el proveedor"
         return EventSummary(
             kind, name, f"Envió la OM {data.get('code') or ''} a {target}", COMMUNICATION
+        )
+    if event_type == EVENT_PICKUP_ORDER_REQUESTED:
+        target = _join(data.get("to", [])) or "el ejecutivo comercial"
+        return EventSummary(kind, name, f"Pidió la orden de recogida a {target}", COMMUNICATION)
+    if event_type == EVENT_PICKUP_ORDER_RECEIVED:
+        sender = data.get("from") or "El ejecutivo comercial"
+        return EventSummary(
+            SYSTEM,
+            "Sistema",
+            f"{sender} respondió la orden de recogida {data.get('number') or ''}".strip(),
+            CLASSIFICATION,
         )
     if event_type == EVENT_FORWARDED_TO_CUSTOMER:
         source = data.get("from") or "el proveedor"

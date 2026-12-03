@@ -165,6 +165,7 @@ from app.modules.pqrsf.application.improvement_opportunities import (
 )
 from app.modules.pqrsf.application.item_delivery import ItemDeliveryService
 from app.modules.pqrsf.application.notifications import NotificationService
+from app.modules.pqrsf.application.pickup_orders import PickupOrderService
 from app.modules.pqrsf.application.service import PqrsfService
 from app.modules.pqrsf.application.supplier_messages import SupplierMessageService
 from app.modules.pqrsf.application.tracking import CaseTrackingService
@@ -1586,6 +1587,12 @@ class V1Container(containers.DeclarativeContainer):
         contacts=pqrsf_supplier_contact_repository,
         wake=pqrsf_wakeup.provided.set,
         oms=pqrsf_om_service,
+    )
+    pqrsf_pickup_order_service = providers.Factory(
+        PickupOrderService,
+        tracking=pqrsf_tracking_service,
+        notifications=pqrsf_notification_repository,
+        wake=pqrsf_wakeup.provided.set,
     )
     pqrsf_case_attachment_service = providers.Factory(
         CaseAttachmentService,

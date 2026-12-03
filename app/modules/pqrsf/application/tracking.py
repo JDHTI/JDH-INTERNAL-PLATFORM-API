@@ -39,6 +39,7 @@ from app.modules.pqrsf.domain.entities import (
     clean_multiline,
     clean_optional,
 )
+from app.modules.pqrsf.domain.pickup_orders import find_pickup_order_number
 from app.modules.pqrsf.domain.ports import (
     AssignmentNotifier,
     BusinessCalendar,
@@ -58,6 +59,8 @@ from app.modules.pqrsf.domain.timeline import (
     EVENT_ACTION_PLAN_OPENED,
     EVENT_FORWARDED_TO_CUSTOMER,
     EVENT_OM_SENT,
+    EVENT_PICKUP_ORDER_RECEIVED,
+    EVENT_PICKUP_ORDER_REQUESTED,
     EVENT_SUPPLIER_MESSAGE,
     TimelineContext,
     describe,
@@ -1037,6 +1040,80 @@ class CaseTrackingService:
                 await self.notifier.case_news(case, sender, note)
         except Exception:
             logger.exception("Could not tell the team about the email on case %s", case_id)
+
+    async def record_pickup_order_request(
+        self, case_id: UUID, principal: Principal, note: str | None, data: dict
+    ) -> EventView:
+        """Write in the timeline that the pickup order was asked of the sales executive.
+
+        Args:
+            case_id (UUID): Case identifier.
+            principal (Principal): Who works the case and asked for it.
+            note (str | None): What they added to the email.
+            data (dict): Recipient and queued email.
+
+        Returns:
+            EventView: The new timeline entry.
+        """
+
+        case = await self._load_for_work(case_id, principal)
+        if case.is_closed:
+            raise ConflictError(_CLOSED_MESSAGE)
+        event = self._event(
+            case.id, EVENT_PICKUP_ORDER_REQUESTED, principal.user_id, note=note, data=data
+        )
+        await self.repository.add_event(event)
+        await self._progress_on_work(
+            case, principal.user_id, "Cambio automático al pedir la orden de recogida"
+        )
+        actor = (await self.people.get_users([principal.user_id])).get(principal.user_id)
+        return EventView(event, actor, describe(event, actor, TimelineContext()))
+
+    async def register_pickup_order_reply(
+        self, case_id: UUID, message_id: UUID, sender: str, text: str
+    ) -> str | None:
+        """Store the pickup order an executive answered by email, when it is one.
+
+        It counts only when the case asked that address for the order, the case is open
+        and the answer carries «OR: número». The number sets the pickup order of the case
+        (answered «yes») and the timeline says who answered it.
+
+        Args:
+            case_id (UUID): The case the email joined.
+            message_id (UUID): Stored message identifier.
+            sender (str): Sender address.
+            text (str): The answer without the quoted thread.
+
+        Returns:
+            str | None: The number stored, or ``None`` when the email was not an answer.
+        """
+
+        number = find_pickup_order_number(text)
+        if number is None:
+            return None
+        case = await self.repository.get_case(case_id)
+        if case is None or case.is_closed:
+            return None
+        address = sender.strip().lower()
+        asked = any(
+            event.event_type == EVENT_PICKUP_ORDER_REQUESTED
+            and address in {value.lower() for value in (event.data or {}).get("to", [])}
+            for event in await self.repository.list_events(case.id)
+        )
+        if not asked or (
+            case.pickup_order_requested == "yes" and case.pickup_order_number == number
+        ):
+            return None
+        case.pickup_order_requested = "yes"
+        case.pickup_order_number = number
+        event = self._event(
+            case.id,
+            EVENT_PICKUP_ORDER_RECEIVED,
+            None,
+            data={"from": address, "number": number, "message_id": str(message_id)},
+        )
+        await self.repository.save_case(case, [event])
+        return number
 
     async def find_case(self, case_id: UUID) -> TrackingCase | None:
         """Load a case without checking access (system use)."""

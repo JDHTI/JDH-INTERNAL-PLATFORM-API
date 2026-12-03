@@ -24,6 +24,8 @@ REQUEST_ACK = "request_ack"
 DOCUMENT_DELIVERY = "document_delivery"
 # A message to a supplier written from a case (request, response, improvement, notice).
 SUPPLIER_MESSAGE = "supplier_message"
+# The pickup order asked of the sales executive of a case.
+PICKUP_ORDER_REQUEST = "pickup_order_request"
 # A supplier's answer passed on to the customer by hand, from the no-reply mailbox.
 CUSTOMER_FORWARD = "customer_forward"
 

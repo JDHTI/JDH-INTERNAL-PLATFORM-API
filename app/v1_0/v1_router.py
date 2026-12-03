@@ -38,6 +38,7 @@ from app.modules.pqrsf.presentation.deliveries_router import router as pqrsf_del
 from app.modules.pqrsf.presentation.feedback_router import router as pqrsf_feedback_router
 from app.modules.pqrsf.presentation.improvement_router import router as pqrsf_improvement_router
 from app.modules.pqrsf.presentation.item_delivery_router import router as pqrsf_item_delivery_router
+from app.modules.pqrsf.presentation.pickup_orders_router import router as pqrsf_pickup_router
 from app.modules.pqrsf.presentation.router import admin_router as pqrsf_admin_router
 from app.modules.pqrsf.presentation.router import internal_router as pqrsf_internal_router
 from app.modules.pqrsf.presentation.router import public_router as pqrsf_public_router
@@ -158,6 +159,7 @@ v1_router.include_router(pqrsf_item_delivery_router, tags=["pqrsf-tracking"])
 v1_router.include_router(pqrsf_classification_router, tags=["pqrsf-classification"])
 v1_router.include_router(pqrsf_supplier_messages_router, tags=["pqrsf-tracking"])
 v1_router.include_router(pqrsf_improvement_router, tags=["pqrsf-tracking"])
+v1_router.include_router(pqrsf_pickup_router, tags=["pqrsf-tracking"])
 v1_router.include_router(action_plans_router, tags=["action-plans"])
 
 # Register every versioned module explicitly here. Example:
