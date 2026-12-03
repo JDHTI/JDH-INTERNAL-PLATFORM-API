@@ -45,6 +45,10 @@ _MARGIN_HEADERS: dict[str, str] = {
     "margen lista 1": "margin_list",
     "margen lista": "margin_list",
     "margen food service": "margin_list",
+    # BI's daily template calls Margen Lista 1 «Margen Food» (2026-12-03). It was not read: the
+    # column was ignored whole, so the products kept the margin they had and the ones coded
+    # since 2026-11-27 were left without it (no suggested price on the general lists).
+    "margen food": "margin_list",
     "margen mayorista": "margin_wholesale",
     "margen mayoristas": "margin_wholesale",
     "margen masivo food": "margin_mass_food",

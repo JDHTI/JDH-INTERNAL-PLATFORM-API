@@ -107,7 +107,13 @@ Para cambiar muchos márgenes a la vez se sube un archivo `.xlsx` o `.csv` con l
 | Columna | |
 | --- | --- |
 | `Referencia` | referencia JDH (SKU); obligatoria |
-| `Margen Lista 1`, `Margen Mayorista`, `Margen Masivo Food`, `Margen Market Apartadó` | al menos una; el resto de columnas se ignora (también `Margen Salsamentarias`, eliminado el 2026-11-23) |
+| `Margen Lista 1`, `Margen Mayorista`, `Margen Masivo Food`, `Margen Market Apartadó` | al menos una; el resto de columnas se ignora (también `Margen Salsamentarias`, eliminado el 2026-11-23). Margen Lista 1 se reconoce también como `Margen Lista`, `Margen Food Service` y `Margen Food` (el nombre de la plantilla diaria de BI, 2026-12-03) |
+
+> **Ojo (2026-12-03):** una columna con otro nombre se ignora entera, sin aviso. La plantilla diaria
+> traía «Margen Food» y desde el 2026-11-27 no se leía. Los productos conservaron el Margen Lista 1
+> que tenían, pero los codificados desde entonces (29072 en adelante, 121 al 2026-12-03)
+> quedaron sin él, y sin precio sugerido en las listas generales. Después del fix hay que subir el
+> archivo otra vez: primero en simulación, para ver qué cambia.
 | `IMPTOLIC` | opcional: impuesto al licor Nacional por unidad; 0 lo quita |
 | `Observaciones` | opcional |
 

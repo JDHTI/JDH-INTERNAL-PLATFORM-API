@@ -149,6 +149,22 @@ def test_an_old_file_with_the_salsamentarias_column_is_read_without_issues() -> 
     ]
 
 
+def test_margen_food_is_margen_lista_1() -> None:
+    # BI's daily template (2026-12-03): «Margen Food» is Margen Lista 1, not Masivo Food.
+    rows = rows_from_sheet(
+        [
+            ["Referencia", "Margen Food", "Margen Mayorista", "Margen Masivo Food"],
+            ["29077", 0.18, 0.13, 0.15],
+        ]
+    )
+
+    assert rows[0].values == {
+        "margin_list": D("0.18"),
+        "margin_wholesale": D("0.13"),
+        "margin_mass_food": D("0.15"),
+    }
+
+
 def test_blank_cells_leave_the_margin_and_bad_cells_flag_the_row() -> None:
     rows = rows_from_sheet(
         [["SKU", "Margen Lista", "Margen Mayoristas"], ["1", None, "n/a"], ["2", "20%", None]]
