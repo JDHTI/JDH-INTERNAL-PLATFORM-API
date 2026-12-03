@@ -288,7 +288,8 @@ def supplier_message(
         for product in products:
             lines.append(
                 f"- Producto {product.sku} {product.description or ''}".rstrip()
-                + f" · Lote {product.lot} · Vence {_day(product.expiry_date)}"
+                + f" · Lote {product.lot}"
+                + (f" · Vence {_day(product.expiry_date)}" if product.expiry_date else "")
                 + f" · Cantidad afectada {product.affected_quantity}"
                 + f" · Factura {product.invoice_number}"
             )

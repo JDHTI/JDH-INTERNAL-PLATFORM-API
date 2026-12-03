@@ -9,6 +9,10 @@ from dataclasses import dataclass
 SOURCE_INVOICE = "invoice"
 SOURCE_INTERNAL = "internal"
 SOURCE_MANUAL = "manual"
+# Picked by the requester on the form, where the area asks for a responsible.
+SOURCE_FORM = "form"
+# The executives the form offers have a mailbox of the company.
+CORPORATE_DOMAIN = "jdh.com.co"
 
 # Document types of a sale in the ERP (``consumo.ventas.nro_transaccion`` is
 # ``<tipo>-<consecutivo>``, for example ``FEV-1386163``). A number typed without its type is

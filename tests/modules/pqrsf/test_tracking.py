@@ -11,6 +11,7 @@ from app.modules.pqrsf.application.notification_templates import received_at_tex
 from app.modules.pqrsf.application.service import PqrsfService
 from app.modules.pqrsf.application.tracking import CaseTrackingService
 from app.modules.pqrsf.domain.entities import (
+    CHANNEL_INTERNAL,
     AreaRef,
     Cause,
     ClaimedProduct,
@@ -18,6 +19,7 @@ from app.modules.pqrsf.domain.entities import (
     PqrsfRequest,
     RequestedDocument,
     RequestType,
+    Responsible,
     Subject,
 )
 from app.modules.pqrsf.domain.sales import InvoiceSeller
@@ -595,6 +597,28 @@ async def test_public_request_opens_one_case_and_congratulations_have_no_due_dat
     congratulation = await s.service.open_for_request(_public_request(s.felicitacion))
     assert congratulation.code == "F26MD0001"
     assert congratulation.due_on is None
+
+
+@pytest.mark.asyncio
+async def test_the_executive_picked_on_the_internal_form_works_the_case() -> None:
+    s = Setup()
+    request = replace(
+        _public_request(s.peticion),
+        channel=CHANNEL_INTERNAL,
+        submitted_by_user_id=s.stranger.user_id,
+        responsible=Responsible("V01", "Carolina Aguilar", "carolina@jdh.com.co"),
+    )
+
+    case = await s.service.open_for_request(request)
+
+    assert case.origin == "internal_form"
+    assert case.created_by_user_id == s.stranger.user_id
+    assert (case.sales_executive_code, case.sales_executive_source) == ("V01", "form")
+    assert case.sales_executive_user_id == s.seller.user_id
+    # The executive picked is the responsible from the start.
+    assert case.assignee_user_id == s.seller.user_id
+    created = next(e for e in s.cases.events if e.event_type == EventType.CREATED)
+    assert created.actor_user_id == s.stranger.user_id
 
 
 @pytest.mark.asyncio

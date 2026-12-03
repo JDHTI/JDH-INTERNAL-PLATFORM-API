@@ -4,9 +4,10 @@ from uuid import uuid4
 
 import pytest
 
-from app.core.errors import ConflictError, InvalidInputError
+from app.core.errors import ConflictError, InvalidInputError, NotFoundError
 from app.modules.pqrsf.application.service import PqrsfService
 from app.modules.pqrsf.domain.entities import (
+    CHANNEL_INTERNAL,
     Cause,
     DocumentCategory,
     DocumentOption,
@@ -15,6 +16,7 @@ from app.modules.pqrsf.domain.entities import (
     ProductMaster,
     ProductOption,
     RequestType,
+    Responsible,
     SanitizedImage,
     Subject,
 )
@@ -62,12 +64,16 @@ class FakePqrsfRepository:
         self.request_type = request_type
         self.subjects = subjects or []
         self.requests = {}
+        self.areas: list[Dependency] = []
 
     async def list_request_types(self, active_only=True):
         return [self.request_type]
 
     async def list_subjects(self, active_only=True):
         return self.subjects
+
+    async def list_areas(self):
+        return self.areas
 
     async def list_document_categories(self):
         return [CATEGORY, OTHER_CATEGORY]
@@ -145,6 +151,7 @@ def _payload(request_type: RequestType, site: Site, key: str) -> dict[str, objec
 
 def _create(service: PqrsfService, request_type: RequestType, site: Site, values):
     return service.create_request(
+        accepts_data_policy=True,
         request_type_id=request_type.id,
         site_id=site.id,
         **{
@@ -250,6 +257,7 @@ async def test_a_document_request_takes_no_evidence() -> None:
 
     with pytest.raises(InvalidInputError, match="no admite evidencias"):
         await service.create_request(
+            accepts_data_policy=True,
             request_type_id=request_type.id,
             site_id=site.id,
             **{k: v for k, v in values.items() if k not in {"request_type_id", "site_id"}},
@@ -569,6 +577,7 @@ async def test_videos_follow_the_evidence_rules_of_the_type() -> None:
 
     with pytest.raises(InvalidInputError, match="Máximo 1 video"):
         await service.create_request(
+            accepts_data_policy=True,
             request_type_id=request_type.id,
             site_id=site.id,
             **{k: v for k, v in values.items() if k not in {"request_type_id", "site_id"}},
@@ -578,6 +587,7 @@ async def test_videos_follow_the_evidence_rules_of_the_type() -> None:
     documents = _document_values(request_type, site)
     with pytest.raises(InvalidInputError, match="no admite evidencias"):
         await service.create_request(
+            accepts_data_policy=True,
             request_type_id=request_type.id,
             site_id=site.id,
             **{k: v for k, v in documents.items() if k not in {"request_type_id", "site_id"}},
@@ -589,6 +599,7 @@ async def test_videos_follow_the_evidence_rules_of_the_type() -> None:
     plain = _payload(other_type, other_site, str(uuid4()))
     with pytest.raises(InvalidInputError, match="no admite videos"):
         await no_evidence.create_request(
+            accepts_data_policy=True,
             request_type_id=other_type.id,
             site_id=other_site.id,
             **{k: v for k, v in plain.items() if k not in {"request_type_id", "site_id"}},
@@ -653,3 +664,179 @@ async def test_the_document_category_outranks_the_area() -> None:
     assert created.request.dependency_id == COMMERCIAL  # the fake does not load categories
     request = replace(created.request, document_dependency_id=CATEGORY.dependency_id)
     assert request.dependency_id == CATEGORY.dependency_id
+
+
+# --- Intake v2: expiry, lots, data policy, responsible and the internal form ---
+
+SHORT_DATE = _cause(
+    "Producto con fecha corta",
+    dependency_id=DISTRIBUTION,
+    route="internal",
+    requires_product=True,
+    allows_product=True,
+    requires_expiry=True,
+)
+DAMAGED = _cause(
+    "Averiado por manipulación",
+    dependency_id=DISTRIBUTION,
+    route="internal",
+    requires_product=True,
+    allows_product=True,
+)
+PRICE = _cause("Precio diferente al pactado", dependency_id=COMMERCIAL, route="internal")
+INTAKE_SUBJECT = replace(PRODUCT_SUBJECT, causes=(SHORT_DATE, DAMAGED, PRICE))
+
+
+class FakeExecutives:
+    async def list_executives(self):
+        return [Responsible("V01", "Laura Gómez", "laura.gomez@jdh.com.co")]
+
+
+def _intake_service(**types) -> tuple[PqrsfService, RequestType, Site]:
+    request_type = replace(
+        _type(), code="queja", name="Queja", allows_document_request=False, **types
+    )
+    site = Site(uuid4(), "bogota", "Bogotá", True, NOW, NOW, "BG")
+    repository = FakePqrsfRepository(request_type, [INTAKE_SUBJECT])
+    repository.areas = [
+        Dependency(COMMERCIAL, "comercial", "Comercial", 1, True, NOW, NOW, asks_responsible=True),
+        Dependency(DISTRIBUTION, "distribucion", "Distribución", 2, True, NOW, NOW),
+    ]
+    service = PqrsfService(
+        repository,
+        SiteService(FakeSiteRepository(site)),
+        products=FakeProducts(),
+        executives=FakeExecutives(),
+        data_policy_url="https://tienda.jdh.com.co/privacidad",
+    )
+    return service, request_type, site
+
+
+def _intake_claim(request_type: RequestType, site: Site, **overrides) -> dict[str, object]:
+    return _claim(request_type, site, subject_id=INTAKE_SUBJECT.id, **overrides)
+
+
+@pytest.mark.asyncio
+async def test_the_expiry_date_is_optional_unless_the_cause_needs_it() -> None:
+    service, request_type, site = _intake_service()
+    chemical = [_line(expiry_date=None)]
+
+    created = await _create(
+        service,
+        request_type,
+        site,
+        _intake_claim(request_type, site, cause_id=DAMAGED.id, products=chemical),
+    )
+    assert created.request.products[0].expiry_date is None
+
+    with pytest.raises(InvalidInputError, match="fecha de vencimiento del producto 1"):
+        await _create(
+            service,
+            request_type,
+            site,
+            _intake_claim(request_type, site, cause_id=SHORT_DATE.id, products=chemical),
+        )
+
+
+def test_a_product_in_several_lots_is_one_line_per_lot() -> None:
+    lines = _product_lines(
+        '[{"invoice_number": "FEV-1", "sku": "9834", "lots": ['
+        '{"lot": "L1", "expiry_date": "2027-01-10", "affected_quantity": 2},'
+        '{"lot": "L2", "affected_quantity": 1}]},'
+        '{"invoice_number": "FEV-1", "sku": "77", "lot": "L9", "affected_quantity": 4}]'
+    )
+
+    assert [(line.sku, line.lot, line.expiry_date, line.affected_quantity) for line in lines] == [
+        ("9834", "L1", date(2027, 1, 10), 2),
+        ("9834", "L2", None, 1),
+        ("77", "L9", None, 4),
+    ]
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        '[{"invoice_number": "F", "sku": "1", "lots": []}]',
+        '[{"invoice_number": "F", "sku": "1", "lot": "L", "affected_quantity": 1, '
+        '"lots": [{"lot": "L2", "affected_quantity": 1}]}]',
+    ],
+)
+def test_a_product_needs_its_lots_in_one_shape(body: str) -> None:
+    with pytest.raises(InvalidInputError, match="lotes"):
+        _product_lines(body)
+
+
+@pytest.mark.asyncio
+async def test_nothing_is_sent_without_accepting_the_data_policy() -> None:
+    service, request_type, site = _intake_service()
+    values = _intake_claim(request_type, site, cause_id=DAMAGED.id)
+
+    with pytest.raises(InvalidInputError, match="política de tratamiento de datos"):
+        await service.create_request(
+            request_type_id=request_type.id,
+            site_id=site.id,
+            **{k: v for k, v in values.items() if k not in {"request_type_id", "site_id"}},
+            idempotency_payload=values,
+        )
+
+    created = await _create(service, request_type, site, values)
+    assert created.request.data_policy_accepted_at is not None
+    assert created.request.data_policy_url == "https://tienda.jdh.com.co/privacidad"
+
+
+@pytest.mark.asyncio
+async def test_a_request_for_comercial_names_its_executive() -> None:
+    service, request_type, site = _intake_service()
+    price = {
+        "cause_id": PRICE.id,
+        "products": [],
+        "pickup_order_requested": None,
+        "delivery_date": None,
+    }
+
+    with pytest.raises(InvalidInputError, match="ejecutivo comercial responsable"):
+        await _create(service, request_type, site, _intake_claim(request_type, site, **price))
+    with pytest.raises(InvalidInputError, match="no está disponible"):
+        await _create(
+            service,
+            request_type,
+            site,
+            _intake_claim(request_type, site, **price, responsible_code="V99"),
+        )
+    with pytest.raises(InvalidInputError, match="no lleva responsable"):
+        await _create(
+            service,
+            request_type,
+            site,
+            _intake_claim(request_type, site, cause_id=DAMAGED.id, responsible_code="V01"),
+        )
+
+    created = await _create(
+        service,
+        request_type,
+        site,
+        _intake_claim(request_type, site, **price, responsible_code="V01"),
+    )
+    assert created.request.responsible == Responsible(
+        "V01", "Laura Gómez", "laura.gomez@jdh.com.co"
+    )
+
+
+@pytest.mark.asyncio
+async def test_each_form_takes_only_its_own_request_types() -> None:
+    service, request_type, site = _intake_service(channel=CHANNEL_INTERNAL)
+    values = _intake_claim(request_type, site, cause_id=DAMAGED.id)
+
+    with pytest.raises(NotFoundError):
+        await _create(service, request_type, site, values)
+
+    created = await _create(
+        service,
+        request_type,
+        site,
+        {**values, "channel": CHANNEL_INTERNAL, "submitted_by_user_id": COMMERCIAL},
+    )
+    assert created.request.channel == CHANNEL_INTERNAL
+    assert created.request.submitted_by_user_id == COMMERCIAL
+    assert [t.code for t in (await service.catalog(CHANNEL_INTERNAL))[0]] == ["queja"]
+    assert (await service.catalog())[0] == []

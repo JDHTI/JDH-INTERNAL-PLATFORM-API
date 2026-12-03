@@ -48,6 +48,8 @@ class RequestTypeModel(Base):
     sla_days: Mapped[int | None] = mapped_column(Integer)
     # ``case`` opens a follow-up case; ``acknowledge`` is stored apart and thanked.
     handling: Mapped[str] = mapped_column(String(12), nullable=False, server_default="case")
+    # ``public``: offered on the public form; ``internal``: only on the intranet form.
+    channel: Mapped[str] = mapped_column(String(10), nullable=False, server_default="public")
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), nullable=False
     )
@@ -111,6 +113,16 @@ class PqrsfRequestModel(Base):
     )
     # [{"document_type_id": "<uuid>" | null, "description": "<text>" | null}, ...]
     document_items: Mapped[list | None] = mapped_column(JSONB)
+    # The data-treatment policy the requester accepted, and the page it pointed at.
+    data_policy_accepted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    data_policy_url: Mapped[str | None] = mapped_column(String(300))
+    # ``public`` form or ``internal`` (intranet) form, and who submitted an internal one.
+    channel: Mapped[str] = mapped_column(String(10), nullable=False, server_default="public")
+    submitted_by_user_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True))
+    # The responsible picked on the form where the area asks for one (a sales executive).
+    responsible_code: Mapped[str | None] = mapped_column(String(40))
+    responsible_name: Mapped[str | None] = mapped_column(String(200))
+    responsible_email: Mapped[str | None] = mapped_column(String(320))
     idempotency_key: Mapped[str] = mapped_column(String(36), nullable=False)
     idempotency_hash: Mapped[str] = mapped_column(String(64), nullable=False)
     created_at: Mapped[datetime] = mapped_column(
@@ -186,6 +198,8 @@ class DependencyModel(Base):
     is_active: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default="true")
     # The SIG process (action plans, P.04) the dependency belongs to: COM, DIS, ALM…
     process_code: Mapped[str | None] = mapped_column(String(8))
+    # Requests for this area name a responsible on the form (Comercial: the executive).
+    asks_responsible: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default="false")
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), nullable=False
     )
@@ -246,6 +260,8 @@ class CauseModel(Base):
     route: Mapped[str] = mapped_column(String(10), nullable=False, server_default="none")
     requires_product: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default="false")
     allows_product: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default="false")
+    # The product lines must carry their expiry date (expired, short date).
+    requires_expiry: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default="false")
     is_other: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default="false")
     sort_order: Mapped[int] = mapped_column(Integer, nullable=False, server_default="0")
     is_active: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default="true")
@@ -343,7 +359,8 @@ class CaseModel(Base):
             name="pqrsf_cases_type_year_series_number_key",
         ),
         CheckConstraint(
-            "origin IN ('public_form', 'internal', 'import', 'email')", name="ck_pqrsf_cases_origin"
+            "origin IN ('public_form', 'internal', 'import', 'email', 'internal_form')",
+            name="ck_pqrsf_cases_origin",
         ),
         Index("ix_pqrsf_cases_status", "status_id"),
         Index("ix_pqrsf_cases_assignee_status", "assignee_user_id", "status_id"),
@@ -370,7 +387,7 @@ class CaseModel(Base):
         ),
         CheckConstraint(
             "sales_executive_source IS NULL "
-            "OR sales_executive_source IN ('invoice', 'internal', 'manual')",
+            "OR sales_executive_source IN ('invoice', 'internal', 'manual', 'form')",
             name="ck_pqrsf_cases_sales_executive_source",
         ),
         Index(
@@ -489,7 +506,7 @@ class CaseProductModel(Base):
     supplier_code: Mapped[str | None] = mapped_column(String(60))
     supplier_name: Mapped[str | None] = mapped_column(String(300))
     lot: Mapped[str] = mapped_column(String(60), nullable=False)
-    expiry_date: Mapped[date] = mapped_column(Date, nullable=False)
+    expiry_date: Mapped[date | None] = mapped_column(Date)
     affected_quantity: Mapped[int] = mapped_column(Integer, nullable=False)
     sort_order: Mapped[int] = mapped_column(Integer, nullable=False, server_default="0")
     created_at: Mapped[datetime] = mapped_column(

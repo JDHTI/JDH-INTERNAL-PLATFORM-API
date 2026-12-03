@@ -1,7 +1,8 @@
-"""Public PQRSF form and protected administrator endpoints."""
+"""Public PQRSF form, the intranet (internal) form and protected administrator endpoints."""
 
 from __future__ import annotations
 
+from dataclasses import dataclass
 from datetime import date, datetime
 from typing import Literal
 from urllib.parse import quote
@@ -9,16 +10,28 @@ from uuid import UUID
 
 from dependency_injector.wiring import Provide, inject
 from fastapi import APIRouter, Depends, File, Form, Header, Query, Response, UploadFile, status
-from pydantic import BaseModel, EmailStr, Field, TypeAdapter, ValidationError
+from pydantic import (
+    BaseModel,
+    EmailStr,
+    Field,
+    TypeAdapter,
+    ValidationError,
+    model_validator,
+)
 
 from app.app_container import ApplicationContainer
 from app.core.errors import InvalidInputError
+from app.modules.identity.domain.principal import Principal
 from app.modules.identity.infrastructure.models import UserModel
+from app.modules.identity.presentation.principal import get_current_principal
 from app.modules.identity.presentation.router import require_admin
 from app.modules.pqrsf.application.service import PqrsfService
 from app.modules.pqrsf.domain.entities import (
+    CHANNEL_INTERNAL,
+    CHANNEL_PUBLIC,
     AreaRef,
     Cause,
+    CreateResult,
     ImageUpload,
     PqrsfFilters,
     PqrsfPage,
@@ -31,7 +44,10 @@ from app.modules.sites.domain.entities import Site
 
 public_router = APIRouter(prefix="/public/pqrsf")
 admin_router = APIRouter(prefix="/pqrsf")
+# The intranet form: any signed-in collaborator, without the PQRSF module.
+internal_router = APIRouter(prefix="/pqrsf")
 _service = Depends(Provide[ApplicationContainer.v1_container.pqrsf_service])
+_principal = Depends(get_current_principal)
 
 
 class RequestTypeResponse(BaseModel):
@@ -62,6 +78,10 @@ class CauseResponse(BaseModel):
     # Whether the form shows the product lines, and whether at least one is required.
     allows_product: bool
     requires_product: bool
+    # The product lines must carry their expiry date (otherwise it is optional).
+    requires_expiry: bool = False
+    # The area that attends it: the form lists the cause under this area.
+    dependency_id: UUID | None = None
 
 
 class SubjectResponse(BaseModel):
@@ -73,8 +93,10 @@ class SubjectResponse(BaseModel):
     description: str | None
     # Codes of the request types that offer it.
     request_type_codes: list[str]
-    # Area it is filed under on the form (a filter only: the cause decides the case's area).
+    # Area it is filed under when it has no causes (the cause decides the case's area).
     dependency_id: UUID | None = None
+    # Every area the subject shows under: its own and those of its causes.
+    dependency_ids: list[UUID] = []
     is_other: bool
     causes: list[CauseResponse]
 
@@ -83,6 +105,15 @@ class PublicDependencyResponse(BaseModel):
     """An area the form lets the requester narrow the subjects by."""
 
     id: UUID
+    code: str
+    name: str
+    # A request this area attends names its responsible (a sales executive).
+    asks_responsible: bool = False
+
+
+class ExecutiveResponse(BaseModel):
+    """A sales executive the requester can pick as the responsible (no email exposed)."""
+
     code: str
     name: str
 
@@ -94,14 +125,56 @@ class ProductOptionResponse(BaseModel):
     description: str | None
 
 
+class LotRequest(BaseModel):
+    """One lot of a product: the expiry date is optional unless the cause needs it."""
+
+    lot: str = Field(min_length=1, max_length=60)
+    expiry_date: date | None = None
+    affected_quantity: int = Field(ge=1, le=1_000_000)
+
+
 class ProductLineRequest(BaseModel):
-    """A product line of a complaint or claim, sent as JSON inside the form."""
+    """A product of a complaint or claim, sent as JSON inside the form.
+
+    A product delivered from several lots sends ``lots``; a single lot may still come as
+    ``lot``, ``expiry_date`` and ``affected_quantity`` on the line.
+    """
 
     invoice_number: str = Field(min_length=1, max_length=40)
     sku: str = Field(min_length=1, max_length=40)
-    lot: str = Field(min_length=1, max_length=60)
-    expiry_date: date
-    affected_quantity: int = Field(ge=1, le=1_000_000)
+    lot: str | None = Field(default=None, min_length=1, max_length=60)
+    expiry_date: date | None = None
+    affected_quantity: int | None = Field(default=None, ge=1, le=1_000_000)
+    lots: list[LotRequest] = Field(default=[], max_length=20)
+
+    @model_validator(mode="after")
+    def _one_shape(self) -> ProductLineRequest:
+        if self.lots and (self.lot or self.expiry_date or self.affected_quantity):
+            raise ValueError("Send the lots in «lots» or one lot on the line, not both")
+        if not self.lots and (self.lot is None or self.affected_quantity is None):
+            raise ValueError("Every product needs at least one lot with its quantity")
+        return self
+
+    def rows(self) -> list[ProductInput]:
+        """One product input per lot."""
+
+        lots = self.lots or [
+            LotRequest(
+                lot=self.lot or "",
+                expiry_date=self.expiry_date,
+                affected_quantity=self.affected_quantity or 0,
+            )
+        ]
+        return [
+            ProductInput(
+                invoice_number=self.invoice_number,
+                sku=self.sku,
+                lot=lot.lot,
+                expiry_date=lot.expiry_date,
+                affected_quantity=lot.affected_quantity,
+            )
+            for lot in lots
+        ]
 
 
 _PRODUCT_LINES = TypeAdapter(list[ProductLineRequest])
@@ -124,7 +197,7 @@ class ClaimedProductResponse(BaseModel):
     supplier_code: str | None
     supplier_name: str | None
     lot: str
-    expiry_date: date
+    expiry_date: date | None
     affected_quantity: int
 
 
@@ -165,6 +238,8 @@ class PqrsfCatalogResponse(BaseModel):
     # Active areas the requester can pick (and filter the subjects by).
     dependencies: list[PublicDependencyResponse] = []
     limits: AttachmentLimitsResponse | None = None
+    # The data-treatment policy the requester accepts before sending.
+    data_policy_url: str | None = None
 
 
 class AttachmentLimitsResponse(BaseModel):
@@ -226,6 +301,10 @@ class PqrsfRequestResponse(BaseModel):
     delivery_date: date | None = None
     # Area the requester picked on the form.
     selected_area: ClassificationRefResponse | None = None
+    # ``public`` or ``internal`` form; the responsible picked; when the policy was accepted.
+    channel: Literal["public", "internal"] = "public"
+    responsible_name: str | None = None
+    data_policy_accepted_at: datetime | None = None
     attachments: list[PqrsfAttachmentResponse]
     created_at: datetime
     updated_at: datetime
@@ -277,6 +356,13 @@ def _subject(value: Subject) -> SubjectResponse:
         description=value.description,
         request_type_codes=list(value.request_type_codes),
         dependency_id=value.dependency_id,
+        dependency_ids=list(
+            dict.fromkeys(
+                area
+                for area in (value.dependency_id, *(c.dependency_id for c in value.causes))
+                if area is not None
+            )
+        ),
         is_other=value.is_other,
         causes=[
             CauseResponse.model_validate(cause, from_attributes=True) for cause in value.causes
@@ -285,7 +371,7 @@ def _subject(value: Subject) -> SubjectResponse:
 
 
 def _product_lines(value: str | None) -> list[ProductInput]:
-    """Parse the JSON array of product lines sent in the multipart form."""
+    """Parse the JSON array of products sent in the multipart form: one input per lot."""
 
     if value is None or not value.strip():
         return []
@@ -293,10 +379,10 @@ def _product_lines(value: str | None) -> list[ProductInput]:
         lines = _PRODUCT_LINES.validate_json(value)
     except ValidationError as exc:
         raise InvalidInputError(
-            "Los productos deben ser una lista con número de factura, referencia, lote, "
-            "fecha de vencimiento (AAAA-MM-DD) y cantidad afectada mayor que cero"
+            "Los productos deben ser una lista con número de factura, referencia y sus lotes "
+            "(lote, fecha de vencimiento AAAA-MM-DD opcional y cantidad afectada mayor que cero)"
         ) from exc
-    return [ProductInput(**line.model_dump()) for line in lines]
+    return [row for line in lines for row in line.rows()]
 
 
 def _request(value: PqrsfRequest) -> PqrsfRequestResponse:
@@ -325,12 +411,47 @@ def _request(value: PqrsfRequest) -> PqrsfRequestResponse:
         pickup_order_number=value.pickup_order_number,
         delivery_date=value.delivery_date,
         selected_area=_ref(value.area),
+        channel=value.channel,
+        responsible_name=value.responsible.name if value.responsible else None,
+        data_policy_accepted_at=value.data_policy_accepted_at,
         attachments=[
             PqrsfAttachmentResponse.model_validate(attachment, from_attributes=True)
             for attachment in value.attachments
         ],
         created_at=value.created_at,
         updated_at=value.updated_at,
+    )
+
+
+async def _catalog(service: PqrsfService, channel: str) -> PqrsfCatalogResponse:
+    request_types, sites, categories = await service.catalog(channel)
+    return PqrsfCatalogResponse(
+        request_types=[_type(value) for value in request_types],
+        sites=[_site(value) for value in sites],
+        document_categories=[
+            DocumentCategoryResponse.model_validate(value, from_attributes=True)
+            for value in categories
+        ],
+        subjects=[_subject(value) for value in await service.subjects()],
+        dependencies=[
+            PublicDependencyResponse(
+                id=value.id,
+                code=value.code,
+                name=value.name,
+                asks_responsible=value.asks_responsible,
+            )
+            for value in await service.areas()
+        ],
+        limits=AttachmentLimitsResponse(
+            max_images=service.max_attachments,
+            max_image_mb=service.max_attachment_bytes // (1024 * 1024),
+            max_total_image_mb=service.max_total_attachment_bytes // (1024 * 1024),
+            image_extensions=["jpg", "jpeg", "png", "webp"],
+            max_videos=service.max_videos,
+            max_video_mb=service.max_video_bytes // (1024 * 1024),
+            video_extensions=["mp4", "mov", "webm"],
+        ),
+        data_policy_url=service.data_policy_url or None,
     )
 
 
@@ -343,29 +464,22 @@ def _request(value: PqrsfRequest) -> PqrsfRequestResponse:
 async def public_catalog(service: PqrsfService = _service) -> PqrsfCatalogResponse:
     """Return active types, sites, document categories and subjects for the public form."""
 
-    request_types, sites, categories = await service.catalog()
-    return PqrsfCatalogResponse(
-        request_types=[_type(value) for value in request_types],
-        sites=[_site(value) for value in sites],
-        document_categories=[
-            DocumentCategoryResponse.model_validate(value, from_attributes=True)
-            for value in categories
-        ],
-        subjects=[_subject(value) for value in await service.subjects()],
-        dependencies=[
-            PublicDependencyResponse(id=value.id, code=value.code, name=value.name)
-            for value in await service.areas()
-        ],
-        limits=AttachmentLimitsResponse(
-            max_images=service.max_attachments,
-            max_image_mb=service.max_attachment_bytes // (1024 * 1024),
-            max_total_image_mb=service.max_total_attachment_bytes // (1024 * 1024),
-            image_extensions=["jpg", "jpeg", "png", "webp"],
-            max_videos=service.max_videos,
-            max_video_mb=service.max_video_bytes // (1024 * 1024),
-            video_extensions=["mp4", "mov", "webm"],
-        ),
-    )
+    return await _catalog(service, CHANNEL_PUBLIC)
+
+
+@public_router.get(
+    "/executives",
+    response_model=list[ExecutiveResponse],
+    summary="Sales executives a request for Comercial picks as responsible",
+)
+@inject
+async def list_executives(service: PqrsfService = _service) -> list[ExecutiveResponse]:
+    """Active sales executives with a corporate email, by name (no email exposed)."""
+
+    return [
+        ExecutiveResponse(code=value.code, name=value.name)
+        for value in await service.list_executives()
+    ]
 
 
 @public_router.get(
@@ -387,25 +501,44 @@ async def search_public_products(
     ]
 
 
-@public_router.post(
-    "/requests",
-    response_model=PqrsfReceiptResponse,
-    status_code=status.HTTP_201_CREATED,
-    summary="Submit a public PQRSF request",
-    # Limits (per address, global, size, CAPTCHA) are enforced before the body is read by
-    # PublicIntakeGuard, see app/core/public_guard.py.
-)
-@inject
-async def create_public_request(
+@dataclass
+class _FormFields:
+    """The fields both forms send; the public one adds who writes (name and email)."""
+
+    request_type_id: UUID
+    site_id: UUID
+    business_name: str
+    nit: str
+    address: str
+    department: str
+    city: str
+    subject: str | None
+    description: str | None
+    document_request: bool
+    document_category_id: UUID | None
+    document_type_ids: list[UUID]
+    document_other: str | None
+    subject_id: UUID | None
+    cause_id: UUID | None
+    products: str | None
+    pickup_order_requested: Literal["yes", "no", "unknown"] | None
+    pickup_order_number: str | None
+    delivery_date: date | None
+    dependency_id: UUID | None
+    responsible_code: str | None
+    accepts_data_policy: bool
+    images: list[UploadFile]
+    videos: list[UploadFile]
+
+
+def _form_fields(
     request_type_id: UUID = Form(...),  # noqa: B008
     site_id: UUID = Form(...),  # noqa: B008
-    full_name: str = Form(...),  # noqa: B008
     business_name: str = Form(...),  # noqa: B008
     nit: str = Form(...),  # noqa: B008
     address: str = Form(...),  # noqa: B008
     department: str = Form(...),  # noqa: B008
     city: str = Form(...),  # noqa: B008
-    email: EmailStr = Form(...),  # noqa: B008
     subject: str | None = Form(default=None),  # noqa: B008
     description: str | None = Form(default=None),  # noqa: B008
     document_request: bool = Form(default=False),  # noqa: B008
@@ -419,65 +552,86 @@ async def create_public_request(
     pickup_order_number: str | None = Form(default=None, max_length=40),  # noqa: B008
     delivery_date: date | None = Form(default=None),  # noqa: B008
     dependency_id: UUID | None = Form(default=None),  # noqa: B008
+    responsible_code: str | None = Form(default=None, max_length=40),  # noqa: B008
+    accepts_data_policy: bool = Form(default=False),  # noqa: B008
     images: list[UploadFile] = File(default=[]),  # noqa: B008
     videos: list[UploadFile] = File(default=[]),  # noqa: B008
-    idempotency_key: str = Header(alias="Idempotency-Key"),
-    service: PqrsfService = _service,
+) -> _FormFields:
+    """Collect the multipart fields shared by the public and the internal form."""
+
+    return _FormFields(**{k: v for k, v in locals().items()})
+
+
+_FORM = Depends(_form_fields)
+
+
+async def _submit(
+    service: PqrsfService,
+    form: _FormFields,
+    *,
+    full_name: str,
+    email: str,
+    idempotency_key: str,
+    channel: str,
+    submitted_by: UUID | None = None,
 ) -> PqrsfReceiptResponse:
-    """Create a request without requiring an Entra session.
-
-    The endpoint accepts multipart form fields and optional images and videos. ``products`` is a
-    JSON array of product lines (see ``ProductLineRequest``).
-    """
-
-    product_lines = _product_lines(products)
+    product_lines = _product_lines(form.products)
     values = {
-        "request_type_id": str(request_type_id),
-        "site_id": str(site_id),
+        "channel": channel,
+        "request_type_id": str(form.request_type_id),
+        "site_id": str(form.site_id),
         "full_name": full_name,
-        "business_name": business_name,
-        "nit": nit,
-        "address": address,
-        "department": department,
-        "city": city,
-        "email": str(email),
-        "subject": subject,
-        "description": description,
-        "document_request": document_request,
-        "document_category_id": str(document_category_id) if document_category_id else None,
-        "document_type_ids": sorted(str(value) for value in document_type_ids),
-        "document_other": document_other,
-        "subject_id": str(subject_id) if subject_id else None,
-        "cause_id": str(cause_id) if cause_id else None,
+        "business_name": form.business_name,
+        "nit": form.nit,
+        "address": form.address,
+        "department": form.department,
+        "city": form.city,
+        "email": email,
+        "subject": form.subject,
+        "description": form.description,
+        "document_request": form.document_request,
+        "document_category_id": str(form.document_category_id)
+        if form.document_category_id
+        else None,
+        "document_type_ids": sorted(str(value) for value in form.document_type_ids),
+        "document_other": form.document_other,
+        "subject_id": str(form.subject_id) if form.subject_id else None,
+        "cause_id": str(form.cause_id) if form.cause_id else None,
         "products": [line.__dict__ for line in product_lines],
-        "pickup_order_requested": pickup_order_requested,
-        "pickup_order_number": pickup_order_number,
-        "delivery_date": delivery_date.isoformat() if delivery_date else None,
-        "dependency_id": str(dependency_id) if dependency_id else None,
+        "pickup_order_requested": form.pickup_order_requested,
+        "pickup_order_number": form.pickup_order_number,
+        "delivery_date": form.delivery_date.isoformat() if form.delivery_date else None,
+        "dependency_id": str(form.dependency_id) if form.dependency_id else None,
+        "responsible_code": form.responsible_code,
+        "accepts_data_policy": form.accepts_data_policy,
     }
     result = await service.create_request(
-        request_type_id=request_type_id,
-        site_id=site_id,
+        request_type_id=form.request_type_id,
+        site_id=form.site_id,
         full_name=full_name,
-        business_name=business_name,
-        nit=nit,
-        address=address,
-        department=department,
-        city=city,
-        email=str(email),
-        subject=subject,
-        description=description,
-        document_request=document_request,
-        document_category_id=document_category_id,
-        document_type_ids=document_type_ids,
-        document_other=document_other,
-        subject_id=subject_id,
-        cause_id=cause_id,
+        business_name=form.business_name,
+        nit=form.nit,
+        address=form.address,
+        department=form.department,
+        city=form.city,
+        email=email,
+        subject=form.subject,
+        description=form.description,
+        document_request=form.document_request,
+        document_category_id=form.document_category_id,
+        document_type_ids=form.document_type_ids,
+        document_other=form.document_other,
+        subject_id=form.subject_id,
+        cause_id=form.cause_id,
         products=product_lines,
-        pickup_order_requested=pickup_order_requested,
-        pickup_order_number=pickup_order_number,
-        delivery_date=delivery_date,
-        area_id=dependency_id,
+        pickup_order_requested=form.pickup_order_requested,
+        pickup_order_number=form.pickup_order_number,
+        delivery_date=form.delivery_date,
+        area_id=form.dependency_id,
+        accepts_data_policy=form.accepts_data_policy,
+        responsible_code=form.responsible_code,
+        channel=channel,
+        submitted_by_user_id=submitted_by,
         idempotency_key=idempotency_key,
         idempotency_payload=values,
         images=[
@@ -486,7 +640,7 @@ async def create_public_request(
                 content_type=image.content_type,
                 content=await image.read(service.max_attachment_bytes + 1),
             )
-            for image in images
+            for image in form.images
         ],
         videos=[
             ImageUpload(
@@ -494,9 +648,93 @@ async def create_public_request(
                 content_type=video.content_type,
                 content=await video.read(service.max_video_bytes + 1),
             )
-            for video in videos
+            for video in form.videos
         ],
     )
+    return _receipt(result)
+
+
+@public_router.post(
+    "/requests",
+    response_model=PqrsfReceiptResponse,
+    status_code=status.HTTP_201_CREATED,
+    summary="Submit a public PQRSF request",
+    # Limits (per address, global, size, CAPTCHA) are enforced before the body is read by
+    # PublicIntakeGuard, see app/core/public_guard.py.
+)
+@inject
+async def create_public_request(
+    full_name: str = Form(...),  # noqa: B008
+    email: EmailStr = Form(...),  # noqa: B008
+    form: _FormFields = _FORM,
+    idempotency_key: str = Header(alias="Idempotency-Key"),
+    service: PqrsfService = _service,
+) -> PqrsfReceiptResponse:
+    """Create a request without requiring an Entra session.
+
+    The endpoint accepts multipart form fields and optional images and videos. ``products`` is a
+    JSON array of products, each with its lots (see ``ProductLineRequest``).
+    ``accepts_data_policy`` must be true; ``responsible_code`` is a code of
+    ``GET /public/pqrsf/executives`` where the area asks for a responsible.
+    """
+
+    return await _submit(
+        service,
+        form,
+        full_name=full_name,
+        email=str(email),
+        idempotency_key=idempotency_key,
+        channel=CHANNEL_PUBLIC,
+    )
+
+
+@internal_router.get(
+    "/internal-requests/catalog",
+    response_model=PqrsfCatalogResponse,
+    summary="Catalog of the intranet form",
+)
+@inject
+async def internal_catalog(
+    _: Principal = _principal, service: PqrsfService = _service
+) -> PqrsfCatalogResponse:
+    """The public catalog with the internal request types (producto o servicio no conforme)."""
+
+    return await _catalog(service, CHANNEL_INTERNAL)
+
+
+@internal_router.post(
+    "/internal-requests",
+    response_model=PqrsfReceiptResponse,
+    status_code=status.HTTP_201_CREATED,
+    summary="Submit a request from the intranet form",
+)
+@inject
+async def create_internal_request(
+    form: _FormFields = _FORM,
+    idempotency_key: str = Header(alias="Idempotency-Key"),
+    principal: Principal = _principal,
+    service: PqrsfService = _service,
+) -> PqrsfReceiptResponse:
+    """Create an internal request (producto o servicio no conforme) as the signed-in person.
+
+    Any signed-in collaborator may report; the name and email come from the session, so the
+    form does not ask for them. The rest is the public form's.
+    """
+
+    if "@" not in principal.email:
+        raise InvalidInputError("Tu cuenta no tiene correo: no se puede registrar la solicitud")
+    return await _submit(
+        service,
+        form,
+        full_name=principal.display_name or principal.email,
+        email=principal.email,
+        idempotency_key=idempotency_key,
+        channel=CHANNEL_INTERNAL,
+        submitted_by=principal.user_id,
+    )
+
+
+def _receipt(result: CreateResult) -> PqrsfReceiptResponse:
     return PqrsfReceiptResponse(
         id=result.request.id,
         reference=result.request.reference,
@@ -594,4 +832,4 @@ def _page(value: PqrsfPage) -> PqrsfPageResponse:
     )
 
 
-__all__ = ["admin_router", "public_router"]
+__all__ = ["admin_router", "internal_router", "public_router"]

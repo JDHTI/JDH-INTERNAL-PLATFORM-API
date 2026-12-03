@@ -383,6 +383,8 @@ Agregar una `Rule` en `app/core/rate_policy.py` y regenerar la tabla de abajo co
 | `GET` | `/v1/pqrsf/feedback/{feedback_id}` | `read` |  |
 | `GET` | `/v1/pqrsf/feedback/{feedback_id}/files/{file_id}/download` | `read` |  |
 | `GET` | `/v1/pqrsf/improvement-opportunities` | `read` |  |
+| `POST` | `/v1/pqrsf/internal-requests` | `relaxed` |  |
+| `GET` | `/v1/pqrsf/internal-requests/catalog` | `read` |  |
 | `GET` | `/v1/pqrsf/om/settings` | `read` |  |
 | `PUT` | `/v1/pqrsf/om/settings` | `relaxed` |  |
 | `GET` | `/v1/pqrsf/people` | `read` |  |
@@ -428,6 +430,7 @@ Agregar una `Rule` en `app/core/rate_policy.py` y regenerar la tabla de abajo co
 | `PUT` | `/v1/price-list-updates/{quotation_id}/review` | `relaxed` |  |
 | `GET` | `/v1/price-list-updates/{quotation_id}/stock` | `read` |  |
 | `GET` | `/v1/public/pqrsf/catalogs` | `read` |  |
+| `GET` | `/v1/public/pqrsf/executives` | `read` |  |
 | `GET` | `/v1/public/pqrsf/products` | `read` |  |
 | `POST` | `/v1/public/pqrsf/requests` | `strict` | Abierto a cualquiera: además tamaño, tope global y CAPTCHA (public_guard) |
 | `GET` | `/v1/quotations` | `read` |  |

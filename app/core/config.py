@@ -185,6 +185,8 @@ class Settings(BaseSettings):
     PQRSF_UI_BASE_URL: str = ""
     # Testing: send every PQRSF email to this address instead of its recipient.
     PQRSF_NOTIFY_REDIRECT: str = ""
+    # Data-treatment policy the forms link to; the requester must accept it to send.
+    PQRSF_DATA_POLICY_URL: str = "https://tienda.jdh.com.co/privacidad"
     # Automatic thank-yous one address can get per 24 hours (suggestions and compliments).
     PQRSF_FEEDBACK_REPLIES_PER_EMAIL_PER_DAY: int = 3
     # Certificates answered automatically come from files of this area of the document manager.
@@ -732,6 +734,7 @@ class Settings(BaseSettings):
                 "notifications_enabled": self.PQRSF_NOTIFICATIONS_ENABLED,
                 "ui_base_url": self.PQRSF_UI_BASE_URL,
                 "notify_redirect": self.PQRSF_NOTIFY_REDIRECT,
+                "data_policy_url": self.PQRSF_DATA_POLICY_URL,
                 "feedback_replies_per_email": self.PQRSF_FEEDBACK_REPLIES_PER_EMAIL_PER_DAY,
                 "certificates_area_slug": self.PQRSF_CERTIFICATES_AREA_SLUG,
                 "document_emails_per_address": self.PQRSF_DOCUMENT_EMAILS_PER_ADDRESS_PER_DAY,

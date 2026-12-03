@@ -132,6 +132,7 @@ def _dependency(model: DependencyModel) -> Dependency:
         created_at=model.created_at,
         updated_at=model.updated_at,
         process_code=model.process_code,
+        asks_responsible=model.asks_responsible,
     )
 
 
@@ -564,6 +565,7 @@ class SqlAlchemyCaseRepository:
             model.name = dependency.name
             model.sort_order = dependency.sort_order
             model.is_active = dependency.is_active
+            model.asks_responsible = dependency.asks_responsible
             try:
                 await session.commit()
             except IntegrityError as exc:

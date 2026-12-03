@@ -28,12 +28,14 @@ from app.modules.pqrsf.application.dto import (
 )
 from app.modules.pqrsf.domain.email import EVENT_EMAIL_RECEIVED, EmailCaseInput
 from app.modules.pqrsf.domain.entities import (
+    CHANNEL_INTERNAL,
     HANDLING_ACKNOWLEDGE,
     HANDLING_CASE,
     MAX_TYPE_DESCRIPTION,
     PICKUP_ORDER_ANSWERS,
     PqrsfRequest,
     RequestType,
+    Responsible,
     clean_multiline,
     clean_optional,
 )
@@ -46,7 +48,12 @@ from app.modules.pqrsf.domain.ports import (
     PqrsfRepository,
     SalesLookup,
 )
-from app.modules.pqrsf.domain.sales import SOURCE_INVOICE, SOURCE_MANUAL, invoice_candidates
+from app.modules.pqrsf.domain.sales import (
+    SOURCE_FORM,
+    SOURCE_INVOICE,
+    SOURCE_MANUAL,
+    invoice_candidates,
+)
 from app.modules.pqrsf.domain.timeline import (
     EVENT_ACTION_PLAN_OPENED,
     EVENT_FORWARDED_TO_CUSTOMER,
@@ -541,6 +548,7 @@ class CaseTrackingService:
         name: str | None = None,
         sort_order: int | None = None,
         is_active: bool | None = None,
+        asks_responsible: bool | None = None,
     ) -> Dependency:
         """Edit a dependency; its code is immutable.
 
@@ -551,6 +559,7 @@ class CaseTrackingService:
             name (str | None): Visible name.
             sort_order (int | None): Position.
             is_active (bool | None): Offer it in selectors.
+            asks_responsible (bool | None): Its requests name a responsible on the form.
 
         Returns:
             Dependency: The updated dependency.
@@ -566,6 +575,8 @@ class CaseTrackingService:
             dependency.sort_order = sort_order
         if "is_active" in fields and is_active is not None:
             dependency.is_active = is_active
+        if "asks_responsible" in fields and asks_responsible is not None:
+            dependency.asks_responsible = asks_responsible
         dependency.updated_at = datetime.now(UTC)
         return await self.repository.save_dependency(dependency)
 
@@ -812,12 +823,13 @@ class CaseTrackingService:
         existing = await self.repository.get_case_by_request(request.id)
         if existing is not None:
             return existing
+        internal = request.channel == CHANNEL_INTERNAL
         case = self._blank_case(
             request.request_type,
             await self._initial_status(),
             self.calendar.local_date(request.created_at),
-            "public_form",
-            None,
+            "internal_form" if internal else "public_form",
+            request.submitted_by_user_id if internal else None,
         )
         case.request_id = request.id
         case.site = request.site
@@ -832,7 +844,10 @@ class CaseTrackingService:
         )
         case.supplier_name = ", ".join(suppliers)[:200] or None
         _classify_from_request(case, request)
-        await self._seller_from_invoices(case, request)
+        if request.responsible is not None:
+            await self._responsible_from_form(case, request.responsible)
+        else:
+            await self._seller_from_invoices(case, request)
         # The cause picked (or the category of the documents) says who attends it.
         dependency = (
             await self.repository.get_dependency(request.dependency_id)
@@ -850,14 +865,53 @@ class CaseTrackingService:
                 for position, item in enumerate(request.documents)
             ]
         self._refresh_dates(case)
-        event = self._event(case.id, EventType.CREATED, None, data={"origin": case.origin})
+        event = self._event(
+            case.id,
+            EventType.CREATED,
+            request.submitted_by_user_id if internal else None,
+            data={"origin": case.origin},
+        )
         try:
-            return await self.repository.create_case(case, event)
+            stored = await self.repository.create_case(case, event)
         except ConflictError:
             existing = await self.repository.get_case_by_request(request.id)
             if existing is None:
                 raise
             return existing
+        if stored.assignee_user_id is not None:
+            assignee = (await self.people.get_users([stored.assignee_user_id])).get(
+                stored.assignee_user_id
+            )
+            # Nobody assigned it: the requester picked the executive on the form.
+            form = Principal(
+                user_id=request.submitted_by_user_id or stored.id,
+                email=request.email,
+                display_name="El formulario PQRSF",
+                is_platform_admin=False,
+            )
+            await self._notify_assigned(stored, assignee, form, None)
+        return stored
+
+    async def _responsible_from_form(self, case: TrackingCase, responsible: Responsible) -> None:
+        """Make the executive picked on the form the case's sales executive and responsible.
+
+        The platform user is found by the corporate email; one that has not signed in yet
+        keeps the name and email, and the case waits for a manager to assign it.
+        """
+
+        case.sales_executive_name = responsible.name[:200]
+        case.sales_executive_code = responsible.code
+        case.sales_executive_email = responsible.email
+        case.sales_executive_source = SOURCE_FORM
+        if not responsible.email:
+            return
+        try:
+            user = await self.people.require_user(responsible.email)
+        except NotFoundError:
+            return
+        case.sales_executive_user_id = user.id
+        if user.is_active:
+            case.assignee_user_id = user.id
 
     async def _seller_from_invoices(self, case: TrackingCase, request: PqrsfRequest) -> None:
         """Take the sales executive of a case from the invoices of its products.

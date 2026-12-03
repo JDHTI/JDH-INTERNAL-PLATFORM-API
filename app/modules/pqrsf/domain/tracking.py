@@ -18,7 +18,7 @@ from app.core.errors import InvalidInputError
 from app.modules.pqrsf.domain.entities import RequestType
 from app.modules.sites.domain.entities import GENERIC_SITE_ABBREVIATION, Site
 
-CASE_ORIGINS = frozenset({"public_form", "internal", "import"})
+CASE_ORIGINS = frozenset({"public_form", "internal", "import", "internal_form"})
 _CODE_PATTERN = re.compile(r"^[a-z0-9]+(?:[-_][a-z0-9]+)*$")
 _COLOR_PATTERN = re.compile(r"^#[0-9a-fA-F]{6}$")
 _PREFIX_PATTERN = re.compile(r"^[A-Z]{1,5}$")
@@ -31,7 +31,7 @@ IN_PROGRESS_STATUS_CODE = "en_curso"
 # How a case ended: JDH answers for the product, or not.
 RESOLUTIONS = {"procede": "Procede", "no_procede": "No procede"}
 # Request types whose closing must say how it ended (salidas no conformes).
-RESOLUTION_REQUIRED_TYPES = frozenset({"queja", "reclamo"})
+RESOLUTION_REQUIRED_TYPES = frozenset({"queja", "reclamo", "snc"})
 
 
 class EventType:
@@ -92,6 +92,8 @@ class Dependency:
     updated_at: datetime
     # The SIG process of the dependency (action plans): COM, DIS, ALM…
     process_code: str | None = None
+    # Requests for it name a responsible on the form (Comercial: the sales executive).
+    asks_responsible: bool = False
 
 
 @dataclass
@@ -167,7 +169,7 @@ class CaseProduct:
     invoice_number: str
     sku: str
     lot: str
-    expiry_date: date
+    expiry_date: date | None
     affected_quantity: int
     description: str | None
     supplier_code: str | None

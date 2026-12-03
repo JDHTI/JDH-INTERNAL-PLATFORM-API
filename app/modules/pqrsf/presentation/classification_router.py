@@ -22,7 +22,7 @@ router = APIRouter(prefix="/pqrsf")
 _classification = Depends(Provide[ApplicationContainer.v1_container.pqrsf_classification_service])
 _principal = Depends(get_current_principal)
 
-RequestTypeCode = Literal["peticion", "queja", "reclamo", "sugerencia", "felicitacion"]
+RequestTypeCode = Literal["peticion", "queja", "reclamo", "sugerencia", "felicitacion", "snc"]
 Route = Literal["supplier", "internal", "none"]
 
 
@@ -40,6 +40,8 @@ class CauseAdminResponse(BaseModel):
     route: Route
     requires_product: bool
     allows_product: bool
+    # The product lines must carry their expiry date.
+    requires_expiry: bool = False
     is_other: bool
     sort_order: int
     is_active: bool
@@ -67,7 +69,7 @@ class CreateSubjectRequest(BaseModel):
     name: str = Field(max_length=120)
     description: str | None = Field(default=None, max_length=MAX_OPTION_DESCRIPTION)
     # Validated by the service, so a mistake comes back with a message in Spanish.
-    request_type_codes: list[str] = Field(default_factory=list, max_length=5)
+    request_type_codes: list[str] = Field(default_factory=list, max_length=6)
     dependency_id: UUID | None = None
     is_other: bool = False
     sort_order: int = 0
@@ -78,7 +80,7 @@ class UpdateSubjectRequest(BaseModel):
 
     name: str | None = Field(default=None, max_length=120)
     description: str | None = Field(default=None, max_length=MAX_OPTION_DESCRIPTION)
-    request_type_codes: list[str] | None = Field(default=None, max_length=5)
+    request_type_codes: list[str] | None = Field(default=None, max_length=6)
     dependency_id: UUID | None = None
     is_other: bool | None = None
     sort_order: int | None = None
@@ -95,6 +97,7 @@ class CreateCauseRequest(BaseModel):
     route: str = Field(default="none", max_length=10)
     requires_product: bool = False
     allows_product: bool = False
+    requires_expiry: bool = False
     is_other: bool = False
     sort_order: int = 0
 
@@ -108,6 +111,7 @@ class UpdateCauseRequest(BaseModel):
     route: str | None = Field(default=None, max_length=10)
     requires_product: bool | None = None
     allows_product: bool | None = None
+    requires_expiry: bool | None = None
     is_other: bool | None = None
     sort_order: int | None = None
     is_active: bool | None = None
