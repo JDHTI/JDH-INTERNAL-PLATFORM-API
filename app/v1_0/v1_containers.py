@@ -237,6 +237,12 @@ from app.modules.service_level.infrastructure.report_file import report_workbook
 from app.modules.service_level.infrastructure.repository import SqlAlchemyServiceLevelRepository
 from app.modules.sites.application.service import SiteService
 from app.modules.sites.infrastructure.repository import SqlAlchemySiteRepository
+from app.modules.supplier_service_level.application.access import SupplierServiceLevelAccess
+from app.modules.supplier_service_level.application.service import SupplierServiceLevelService
+from app.modules.supplier_service_level.infrastructure.dwh_source import WarehousePurchaseSource
+from app.modules.supplier_service_level.infrastructure.repository import (
+    SqlAlchemySupplierServiceLevelRepository,
+)
 from app.modules.supplier_supports.application.attachments import SupportAttachmentService
 from app.modules.supplier_supports.application.bulk import QuietHours, SupportBulkService
 from app.modules.supplier_supports.application.costs import SupportCostService
@@ -1263,6 +1269,44 @@ class V1Container(containers.DeclarativeContainer):
         reader=providers.Object(read_reason_workbook),
         max_upload_bytes=config.service_level.max_upload_bytes,
     )
+    # --- Nivel de servicio de proveedores (Abastecimiento): purchase orders on time ---
+    supplier_service_level_service = providers.Factory(
+        SupplierServiceLevelService,
+        repository=providers.Factory(
+            SqlAlchemySupplierServiceLevelRepository,
+            database=database,
+            business_days=config.supplier_service_level.business_days,
+        ),
+        source=providers.Factory(
+            WarehousePurchaseSource,
+            connection=data_provider,
+            schema=settings.provided.DWH_SCHEMA,
+            view=config.supplier_service_level.dwh_view,
+            entries_view=config.supplier_service_level.entries_view,
+            timeout=config.supplier_service_level.dwh_timeout,
+            document_types=config.supplier_service_level.document_types,
+        ),
+        access=providers.Factory(
+            SupplierServiceLevelAccess,
+            service_level=providers.Factory(
+                PermissionPolicy,
+                areas=area_service,
+                area_slug=None,
+                module="nivel-servicio-proveedores",
+            ),
+            novelties=providers.Factory(
+                PermissionPolicy,
+                areas=area_service,
+                area_slug=None,
+                module="novedades-entrega-proveedores",
+            ),
+        ),
+        sync_days=config.supplier_service_level.sync_days,
+        orders_days=config.supplier_service_level.orders_days,
+        start_date=config.supplier_service_level.start_date,
+        max_range_days=config.supplier_service_level.max_range_days,
+        backfill_months=config.supplier_service_level.backfill_months,
+    )
     # --- Liquidación de apoyos (BI): what each supplier owes for a month of sales ---
     support_settlement_service = providers.Factory(
         SettlementService,
@@ -1430,6 +1474,7 @@ class V1Container(containers.DeclarativeContainer):
         support_settlements=support_settlement_service.provider,
         commercial_budget=commercial_budget_service.provider,
         service_level=service_level_service.provider,
+        supplier_service_level=supplier_service_level_service.provider,
     )
     job_service = providers.Factory(
         JobService,

@@ -183,6 +183,29 @@ JOBS: tuple[JobDefinition, ...] = (
         "cartera_pedidos",
         MONDAY_TO_SATURDAY,
     ),
+    # After the supply load (2026-12-03): the lines of the fulfilled purchase orders of Nivel de
+    # servicio de proveedores with their entries and original orders (the DWH builds the view
+    # Mon-Sat 04:45).
+    JobDefinition(
+        "supplier-service-level-sync",
+        "Nivel de servicio de proveedores: órdenes cumplidas",
+        "Copia del DWH las líneas de las órdenes de compra cumplidas de los últimos 45 días (y "
+        "unos meses de historia por corrida) con sus entradas y la orden original de su "
+        "referencia; conserva motivos, observaciones y correcciones",
+        "abastecimiento",
+        MONDAY_TO_SATURDAY,
+    ),
+    # Sundays (no supply load runs): every purchase order header since the start, so an
+    # original order older than the daily window is found too.
+    JobDefinition(
+        "supplier-orders-history",
+        "Nivel de servicio de proveedores: histórico de órdenes",
+        "Copia del DWH el encabezado de todas las órdenes de compra desde el inicio (número, "
+        "C.O., fecha, proveedor y referencia). Corre los domingos a las 06:00",
+        None,
+        frozenset({7}),
+        at=time(6, 0),
+    ),
 )
 JOBS_BY_KEY = {job.key: job for job in JOBS}
 
