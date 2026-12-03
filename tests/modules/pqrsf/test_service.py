@@ -19,6 +19,7 @@ from app.modules.pqrsf.domain.entities import (
     Responsible,
     SanitizedImage,
     Subject,
+    SupplierOption,
 )
 from app.modules.pqrsf.domain.tracking import Dependency
 from app.modules.pqrsf.presentation.router import _product_lines
@@ -840,3 +841,79 @@ async def test_each_form_takes_only_its_own_request_types() -> None:
     assert created.request.submitted_by_user_id == COMMERCIAL
     assert [t.code for t in (await service.catalog(CHANNEL_INTERNAL))[0]] == ["queja"]
     assert (await service.catalog())[0] == []
+
+
+# --- The supplier involved in an internal request ---
+
+
+class FakeSupplierDirectory:
+    def __init__(self) -> None:
+        self.known = {"800116299": SupplierOption("800116299", "Unilever Andina S.A.", "Cali")}
+
+    async def search(self, query, limit):
+        return [o for o in self.known.values() if query in o.nit or query in o.name][:limit]
+
+    async def find(self, nit):
+        return self.known.get(nit)
+
+
+def _internal_service() -> tuple[PqrsfService, RequestType, Site]:
+    service, request_type, site = _intake_service(channel=CHANNEL_INTERNAL)
+    service.suppliers = FakeSupplierDirectory()
+    return service, request_type, site
+
+
+def _internal(values: dict, **overrides) -> dict:
+    return {**values, "channel": CHANNEL_INTERNAL, **overrides}
+
+
+@pytest.mark.asyncio
+async def test_a_supplier_the_master_knows_takes_its_legal_name() -> None:
+    service, request_type, site = _internal_service()
+    values = _internal(
+        _intake_claim(request_type, site, cause_id=DAMAGED.id),
+        supplier_nit="800.116.299-1",
+        supplier_name="unilever",
+    )
+
+    request = (await _create(service, request_type, site, values)).request
+
+    assert (request.supplier_nit, request.supplier_name) == ("800116299", "Unilever Andina S.A.")
+
+
+@pytest.mark.asyncio
+async def test_a_supplier_missing_from_the_master_is_kept_as_typed() -> None:
+    service, request_type, site = _internal_service()
+    base = _intake_claim(request_type, site, cause_id=DAMAGED.id)
+
+    by_nit = await _create(service, request_type, site, _internal(base, supplier_nit="901 222 333"))
+    by_name = await _create(
+        service,
+        request_type,
+        site,
+        _internal({**base, "idempotency_key": str(uuid4())}, supplier_name="Distribuidora Nueva"),
+    )
+
+    assert (by_nit.request.supplier_nit, by_nit.request.supplier_name) == ("901222333", None)
+    assert (by_name.request.supplier_nit, by_name.request.supplier_name) == (
+        None,
+        "Distribuidora Nueva",
+    )
+
+
+@pytest.mark.asyncio
+async def test_the_public_form_does_not_name_a_supplier() -> None:
+    service, request_type, site = _intake_service()
+    values = {**_intake_claim(request_type, site, cause_id=DAMAGED.id), "supplier_nit": "800116299"}
+
+    with pytest.raises(InvalidInputError, match="solo se indica en el formulario interno"):
+        await _create(service, request_type, site, values)
+
+
+@pytest.mark.asyncio
+async def test_suppliers_are_searched_by_nit_or_name() -> None:
+    service, _, _ = _internal_service()
+
+    assert [o.nit for o in await service.search_suppliers("Unilever")] == ["800116299"]
+    with pytest.raises(InvalidInputError, match="al menos 2"):
+        await service.search_suppliers(" a ")

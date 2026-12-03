@@ -199,6 +199,7 @@ from app.modules.pqrsf.infrastructure.signer_directory import DirectorySigner
 from app.modules.pqrsf.infrastructure.supplier_contact_repository import (
     SqlAlchemySupplierContactRepository,
 )
+from app.modules.pqrsf.infrastructure.supplier_directory import MasterSupplierDirectory
 from app.modules.pqrsf.infrastructure.tracking_repository import SqlAlchemyCaseRepository
 from app.modules.pqrsf.infrastructure.word_renderer import DocxTemplateRenderer
 from app.modules.projects.application.live import ProjectLiveService
@@ -705,6 +706,9 @@ class V1Container(containers.DeclarativeContainer):
     )
     master_lookup = providers.Factory(MasterLookup, repository=commercial_master_repository)
     pqrsf_product_catalog = providers.Factory(MasterProductCatalog, masters=master_lookup)
+    pqrsf_supplier_directory = providers.Factory(
+        MasterSupplierDirectory, masters=commercial_master_service
+    )
     warehouse_master_source = providers.Factory(
         WarehouseMasterSource, connection=data_provider, schema=settings.provided.DWH_SCHEMA
     )
@@ -1648,4 +1652,5 @@ class V1Container(containers.DeclarativeContainer):
         wake=pqrsf_wakeup.provided.set,
         executives=pqrsf_sales_lookup,
         data_policy_url=config.pqrsf.data_policy_url,
+        suppliers=pqrsf_supplier_directory,
     )

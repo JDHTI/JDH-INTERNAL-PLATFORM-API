@@ -22,6 +22,7 @@ from app.modules.pqrsf.application import notification_templates as templates
 from app.modules.pqrsf.application.document_delivery import DocumentDeliveryService
 from app.modules.pqrsf.application.feedback import FeedbackService
 from app.modules.pqrsf.domain.entities import (
+    CHANNEL_INTERNAL,
     CHANNEL_PUBLIC,
     HANDLING_ACKNOWLEDGE,
     PICKUP_ORDER_ANSWERS,
@@ -43,6 +44,7 @@ from app.modules.pqrsf.domain.entities import (
     Responsible,
     SanitizedImage,
     Subject,
+    SupplierOption,
     clean_optional,
     clean_required,
     storage_key_for,
@@ -59,8 +61,10 @@ from app.modules.pqrsf.domain.ports import (
     PqrsfRepository,
     ProductCatalog,
     SalesExecutives,
+    SupplierDirectory,
     VideoInspector,
 )
+from app.modules.pqrsf.domain.sales import nit_core
 from app.modules.pqrsf.domain.tracking import Dependency, TrackingCase
 from app.modules.sites.application.service import SiteService
 
@@ -118,6 +122,7 @@ class PqrsfService:
         clock: Callable[[], datetime] = lambda: datetime.now(UTC),
         executives: SalesExecutives | None = None,
         data_policy_url: str = "",
+        suppliers: SupplierDirectory | None = None,
     ) -> None:
         """Create the service.
 
@@ -149,8 +154,11 @@ class PqrsfService:
             executives (SalesExecutives | None): The sales executives a request for an area
                 that asks for a responsible picks from; without it those areas cannot send.
             data_policy_url (str): The data-treatment policy the forms link to.
+            suppliers (SupplierDirectory | None): The legal supplier master, to find the
+                supplier involved in an internal request; without it the typed one is kept.
         """
 
+        self.suppliers = suppliers
         self.executives = executives
         self.data_policy_url = data_policy_url
         self.notifications = notifications
@@ -196,6 +204,56 @@ class PqrsfService:
         if self.executives is None:
             raise DependencyUnavailableError("La lista de ejecutivos no está configurada")
         return await self.executives.list_executives()
+
+    async def search_suppliers(self, query: str, limit: int = 10) -> list[SupplierOption]:
+        """Find the supplier involved in an internal request by NIT or legal name.
+
+        Args:
+            query (str): NIT or part of the legal name; at least 2 characters.
+            limit (int): Most results (1 to 20).
+
+        Returns:
+            list[SupplierOption]: Active legal suppliers, one per NIT.
+        """
+
+        term = " ".join(query.split())
+        if len(term) < 2:
+            raise InvalidInputError("Escribe al menos 2 caracteres del NIT o la razón social")
+        if self.suppliers is None:
+            raise DependencyUnavailableError("El maestro de proveedores no está configurado")
+        return await self.suppliers.search(term, max(1, min(limit, _MAX_PRODUCT_RESULTS)))
+
+    async def _involved_supplier(
+        self, channel: str, nit: str | None, name: str | None
+    ) -> tuple[str | None, str | None]:
+        """Validate the supplier involved: only on the internal form, both fields optional.
+
+        A NIT the master knows takes its legal name from the master; anything else is kept
+        as typed, so a supplier missing from the master can still be named.
+        """
+
+        nit = clean_optional(nit, "NIT del proveedor", 30)
+        name = clean_optional(name, "razón social del proveedor", 300)
+        if nit is None and name is None:
+            return None, None
+        if channel != CHANNEL_INTERNAL:
+            raise InvalidInputError(
+                "El proveedor involucrado solo se indica en el formulario interno"
+            )
+        if nit is not None:
+            digits = nit_core(nit)
+            if not digits:
+                raise InvalidInputError("El NIT del proveedor debe tener números")
+            found = None
+            if self.suppliers is not None:
+                try:
+                    found = await self.suppliers.find(digits)
+                except Exception:
+                    logger.exception("Could not read the supplier master for NIT %s", digits)
+            if found is not None:
+                return found.nit, found.name
+            nit = digits
+        return nit, name
 
     async def subjects(self) -> list[Subject]:
         """Return the active subjects, with their causes, offered on the public form.
@@ -285,6 +343,8 @@ class PqrsfService:
         responsible_code: str | None = None,
         channel: str = CHANNEL_PUBLIC,
         submitted_by_user_id: UUID | None = None,
+        supplier_nit: str | None = None,
+        supplier_name: str | None = None,
     ) -> CreateResult:
         """Validate and persist an idempotent public request.
 
@@ -334,6 +394,8 @@ class PqrsfService:
             channel (str): ``public`` (the public form) or ``internal`` (the intranet form);
                 each only takes its own request types.
             submitted_by_user_id (UUID | None): Who submitted an internal request.
+            supplier_nit (str | None): NIT of the supplier involved (internal form only).
+            supplier_name (str | None): Its legal name; a NIT the master knows replaces it.
 
         Returns:
             CreateResult: The stored request and whether it was replayed.
@@ -370,6 +432,8 @@ class PqrsfService:
             responsible_code=responsible_code,
             channel=channel,
             submitted_by_user_id=submitted_by_user_id,
+            supplier_nit=supplier_nit,
+            supplier_name=supplier_name,
         )
         return await self._with_case(result)
 
@@ -587,6 +651,8 @@ class PqrsfService:
         responsible_code: str | None = None,
         channel: str = CHANNEL_PUBLIC,
         submitted_by_user_id: UUID | None = None,
+        supplier_nit: str | None = None,
+        supplier_name: str | None = None,
     ) -> CreateResult:
         key = validate_idempotency_key(idempotency_key)
         request_type = await self.repository.get_request_type(request_type_id)
@@ -621,6 +687,9 @@ class PqrsfService:
         )
         responsible = await self._responsible(
             None if document_request else classification, area, responsible_code
+        )
+        supplier_nit, supplier_name = await self._involved_supplier(
+            channel, supplier_nit, supplier_name
         )
 
         processed_images = await self._process_images(request_type.allows_attachments, images)
@@ -675,6 +744,8 @@ class PqrsfService:
             channel=channel,
             submitted_by_user_id=submitted_by_user_id,
             responsible=responsible,
+            supplier_nit=supplier_nit,
+            supplier_name=supplier_name,
         )
         try:
             stored = await self.repository.create_request(request)

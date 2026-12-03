@@ -32,6 +32,7 @@ from app.modules.pqrsf.domain.entities import (
     Responsible,
     SanitizedImage,
     Subject,
+    SupplierOption,
 )
 from app.modules.pqrsf.domain.feedback import (
     Feedback,
@@ -174,6 +175,33 @@ class SalesLookup(Protocol):
 
         Returns:
             list[InvoiceSeller]: One per invoice found.
+        """
+        ...
+
+
+class SupplierDirectory(Protocol):
+    """The legal supplier master, for the supplier involved in an internal request."""
+
+    async def search(self, query: str, limit: int) -> list[SupplierOption]:
+        """Active suppliers whose NIT is the text or whose legal name contains it.
+
+        Args:
+            query (str): NIT (with or without check digit) or part of the legal name.
+            limit (int): Most results.
+
+        Returns:
+            list[SupplierOption]: One per NIT, by name.
+        """
+        ...
+
+    async def find(self, nit: str) -> SupplierOption | None:
+        """The supplier with a NIT (any branch), or ``None``.
+
+        Args:
+            nit (str): NIT digits without check digit.
+
+        Returns:
+            SupplierOption | None: The supplier, if the master has it.
         """
         ...
 
