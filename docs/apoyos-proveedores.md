@@ -212,9 +212,21 @@ sola.
 
 - `POST /supplier-supports/retire`: anula o vence hasta 2.000 apoyos (elegidos o por filtro) con
   observación obligatoria; todo o nada.
-- `POST /supplier-supports/delete` (2026-11-23): **elimina** hasta 2.000 apoyos para siempre.
+- `POST /supplier-supports/delete` (2026-11-23): **elimina** apoyos para siempre, **sin límite**
+  desde el 2026-12-04 (antes, hasta 2.000).
   - Selección: los elegidos, con `version`, o los de un filtro (anulados incluidos). Pide un
     motivo y es todo o nada.
+  - Corre por tandas de 5.000 dentro de una sola transacción: si una tanda falla, no se borra
+    nada.
+  - **En segundo plano** (`POST /supplier-supports/delete/jobs`, mismo cuerpo, responde 202
+    `procesando`): es lo que debe usar la pantalla. En una base de prueba, 15.000 apoyos
+    tardaron 38 s, y el proxy de infraestructura corta a los 30 s (504).
+    - `GET /supplier-supports/delete/jobs/{id}` dice si quedó `terminada` (con `deleted`) o
+      `fallida` (con `error`; por ser todo o nada, no borró ninguno).
+    - El permiso, el motivo y una selección vacía se revisan de una vez (403 o 422).
+    - El trabajo vive un día en Redis y solo lo ve quien lo envió o un administrador. Si sigue
+      `procesando` después de 30 minutos, se perdió en un reinicio y sale `fallida`.
+  - `POST /supplier-supports/delete` sigue respondiendo directo; sirve para pocos.
   - Se borran con sus solicitudes, su historial JDH, costos, escalas y vínculos a documentos. Los
     documentos quedan en el gestor.
   - El DWH no tiene borrado: cada apoyo que no estaba anulado se publica antes como anulado

@@ -559,6 +559,8 @@ Agregar una `Rule` en `app/core/rate_policy.py` y regenerar la tabla de abajo co
 | `POST` | `/v1/supplier-supports/by-group` | `relaxed` |  |
 | `GET` | `/v1/supplier-supports/catalogs` | `read` |  |
 | `POST` | `/v1/supplier-supports/delete` | `relaxed` |  |
+| `POST` | `/v1/supplier-supports/delete/jobs` | `relaxed` |  |
+| `GET` | `/v1/supplier-supports/delete/jobs/{job_id}` | `read` |  |
 | `GET` | `/v1/supplier-supports/form-schema` | `read` |  |
 | `GET` | `/v1/supplier-supports/permissions` | `read` |  |
 | `POST` | `/v1/supplier-supports/preview` | `relaxed` |  |

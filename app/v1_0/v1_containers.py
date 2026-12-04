@@ -250,6 +250,7 @@ from app.modules.supplier_supports.application.attachments import SupportAttachm
 from app.modules.supplier_supports.application.bulk import QuietHours, SupportBulkService
 from app.modules.supplier_supports.application.bulk_jobs import SupportBulkJobs
 from app.modules.supplier_supports.application.costs import SupportCostService
+from app.modules.supplier_supports.application.deletion_jobs import SupportDeletionJobs
 from app.modules.supplier_supports.application.deletions import SupportDeletionService
 from app.modules.supplier_supports.application.internal_requests import (
     InternalRequestLinks,
@@ -267,6 +268,9 @@ from app.modules.supplier_supports.infrastructure.bulk_job_store import RedisBul
 from app.modules.supplier_supports.infrastructure.costs import (
     SqlAlchemyCostRepository,
     WarehouseCostSource,
+)
+from app.modules.supplier_supports.infrastructure.deletion_job_store import (
+    RedisDeletionJobStore,
 )
 from app.modules.supplier_supports.infrastructure.deletions_repository import (
     SqlAlchemySupportDeletionRepository,
@@ -1064,6 +1068,12 @@ class V1Container(containers.DeclarativeContainer):
             area_slug=config.supplier_supports.manager_area_slug,
         ),
         supports=supplier_support_service,
+    )
+    # Deletions without limit run in the background (2026-12-04): 15,000 take ~40 s.
+    supplier_support_deletion_jobs = providers.Factory(
+        SupportDeletionJobs,
+        deletions=supplier_support_deletion_service,
+        store=providers.Factory(RedisDeletionJobStore, redis=redis),
     )
     internal_support_request_service = providers.Factory(
         InternalRequestService,

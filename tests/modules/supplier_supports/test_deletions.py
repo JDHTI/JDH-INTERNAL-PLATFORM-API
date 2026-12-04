@@ -77,7 +77,8 @@ class FakeSearch:
 
     async def search_ids(self, limit, **criteria):
         self.criteria = criteria
-        return self.found[:limit]
+        self.limit = limit
+        return self.found if limit is None else self.found[:limit]
 
     async def with_group_copies(self, ids):
         return list(ids)
@@ -104,10 +105,25 @@ async def test_deleting_supports_takes_a_selection_or_a_filter_with_a_reason() -
     assert search.criteria == {"supplier_codes": ["233"], "include_voided": True}
     with pytest.raises(InvalidInputError, match="por qué"):
         await service.delete_supports(leader, {chosen: 3}, None, "  ")
-    with pytest.raises(InvalidInputError, match="entre 1 y"):
+    with pytest.raises(InvalidInputError, match="al menos un apoyo"):
         await service.delete_supports(leader, {}, None, "x y z")
     with pytest.raises(ForbiddenError, match="líder del área"):
         await service.delete_supports(person("analista@x"), {chosen: 3}, None, "x y z")
+
+
+async def test_deleting_supports_has_no_limit() -> None:
+    """2026-12-04, BI: «que se puedan eliminar más de 2000 apoyos, sin límite»."""
+
+    repository, many = FakeDeletions(), [uuid4() for _ in range(12_345)]
+    search = FakeSearch(many)
+    leader = person("lider.bi@x")
+    service = SupportDeletionService(repository, FakeManagers([leader.email]), search)
+    picked = {support_id: 1 for support_id in many[:3000]}
+
+    assert await service.delete_supports(leader, picked, None, "Limpieza") == 3000
+    assert await service.delete_supports(leader, {}, {"supplier_codes": ["233"]}, "Todo") == 12_345
+    # The filter's search asks for every match, not a capped page.
+    assert search.limit is None
 
 
 async def test_deleting_requests_is_for_the_leader_too() -> None:
