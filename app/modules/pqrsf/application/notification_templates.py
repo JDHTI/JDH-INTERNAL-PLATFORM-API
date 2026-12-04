@@ -14,7 +14,7 @@ from zoneinfo import ZoneInfo
 from app.modules.mail.layout import BrandedEmail
 from app.modules.pqrsf.domain.email import FORWARD_SUBJECT
 from app.modules.pqrsf.domain.entities import ClaimedProduct
-from app.modules.pqrsf.domain.tracking import TrackingCase
+from app.modules.pqrsf.domain.tracking import CaseProduct, TrackingCase
 
 _LIST_LIMIT = 30
 _FOOTER = "\n\n— PQRSF JDH · mensaje automático, no respondas a este correo."
@@ -294,6 +294,58 @@ def supplier_message(
                 + f" · Factura {product.invoice_number}"
             )
     lines += ["", f"Por favor responda conservando el consecutivo {case.code} en el asunto."]
+    return subject, "\n".join(lines) + f"\n\n{SIGNATURE}"
+
+
+def pickup_order_request(
+    case: TrackingCase,
+    products: Sequence[CaseProduct | ClaimedProduct],
+    requested_by: str,
+    note: str | None,
+) -> tuple[str, str]:
+    """Ask the sales executive of a case to raise the pickup order (OR) in the ERP.
+
+    The consecutive opens the subject so the answer threads into the case; the executive
+    answers with a line «OR: número» that the mailbox reads by itself.
+    """
+
+    subject = f"[{case.code}] Solicitud de orden de recogida"
+    if case.customer_name:
+        subject += f": {case.customer_name[:80]}"
+    lines = [
+        "Cordial saludo,",
+        "",
+        f"{requested_by} solicita generar la orden de recogida (OR) del caso {case.code}.",
+    ]
+    if note:
+        lines += ["", note.strip()]
+    lines += ["", f"Datos del caso {case.code}:"]
+    if case.customer_name:
+        nit = f" (NIT {case.customer_nit})" if case.customer_nit else ""
+        lines.append(f"- Cliente: {case.customer_name}{nit}")
+    if case.site:
+        lines.append(f"- Sede: {case.site.name}")
+    if case.subject:
+        lines.append(f"- Novedad: {case.subject}")
+    if case.delivery_date:
+        lines.append(f"- Fecha de entrega del pedido: {_day(case.delivery_date)}")
+    for product in products:
+        lines.append(
+            f"- Producto {product.sku} {product.description or ''}".rstrip()
+            + f" · Lote {product.lot}"
+            + (f" · Vence {_day(product.expiry_date)}" if product.expiry_date else "")
+            + f" · Cantidad {product.affected_quantity}"
+            + f" · Factura {product.invoice_number}"
+        )
+    lines += [
+        "",
+        "Cuando generes la orden, responde este correo con una línea así:",
+        "",
+        "OR: número de la orden",
+        "",
+        "Por ejemplo «OR: 12347». La plataforma la registra en el caso automáticamente.",
+        f"Conserva el consecutivo {case.code} en el asunto.",
+    ]
     return subject, "\n".join(lines) + f"\n\n{SIGNATURE}"
 
 

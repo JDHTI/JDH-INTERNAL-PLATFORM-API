@@ -1173,6 +1173,30 @@ saca de las ventas del DWH; no se le pide al cliente.
   cercana está en `consumo.planillas_entregas`.
 - **Pendiente:** respaldo por el vendedor asignado al cliente en el maestro comercial.
 
+### Orden de recogida pedida al ejecutivo
+
+PQRSF no genera órdenes de recogida (OR): las monta el equipo comercial en el ERP. Si el caso
+no tiene OR, quien lo trabaja se la pide al ejecutivo por correo y la respuesta se registra
+sola.
+
+| Método | Ruta | Qué hace | Quién |
+|---|---|---|---|
+| POST | `/pqrsf/cases/{id}/pickup-order-requests` | `{to?, note?}`. Escribe desde el buzón PQRSF al ejecutivo del caso (o a `to`), solo a correos `@jdh.com.co`, con el cliente, la sede, la novedad, la fecha de entrega y los productos con sus lotes | Quien trabaja el caso abierto, mientras no tenga número de OR |
+| GET | `/pqrsf/cases/{id}/pickup-order-requests` | Las solicitudes enviadas y su estado de entrega | Quien ve el caso |
+| POST | `/pqrsf/cases/{id}/pickup-order-requests/{notification_id}/retry` | Reintenta una que falló | Quien trabaja el caso |
+
+- El asunto es `[Q26BG0001] Solicitud de orden de recogida: Cliente`, así la respuesta vuelve
+  al hilo del caso. El correo le pide al ejecutivo responder con una línea `OR: número`.
+- La solicitud queda en la línea de tiempo («Pidió la orden de recogida a …», evento
+  `pickup_order_request`) y cuenta como trabajo («En curso» automático).
+- **Respuesta:** cuando entra al caso un correo de una dirección a la que se le pidió la OR,
+  el buzón busca el número después de «OR» (`OR: 12347`, `OR 12347`, `O.R. #12347`,
+  `OR No. 12347`, «se genera OR con #12347»; al menos 3 dígitos). Si lo encuentra, el caso
+  queda con «¿Ya se solicitó la orden de recogida?» = sí y ese número, y la línea de tiempo
+  dice «… respondió la orden de recogida 12347» (`pickup_order_received`). El correo también
+  queda como novedad del caso, como cualquier otro.
+- Un correo sin el número, o de otra dirección, queda solo como correo recibido.
+
 ---
 
 ## 13. Seguridad del formulario público

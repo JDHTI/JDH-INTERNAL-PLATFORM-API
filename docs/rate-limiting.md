@@ -360,6 +360,9 @@ Agregar una `Rule` en `app/core/rate_policy.py` y regenerar la tabla de abajo co
 | `PATCH` | `/v1/pqrsf/cases/{case_id}/items/{item_id}` | `relaxed` |  |
 | `POST` | `/v1/pqrsf/cases/{case_id}/items/{item_id}/delivery` | `relaxed` |  |
 | `GET` | `/v1/pqrsf/cases/{case_id}/openings` | `read` |  |
+| `GET` | `/v1/pqrsf/cases/{case_id}/pickup-order-requests` | `read` |  |
+| `POST` | `/v1/pqrsf/cases/{case_id}/pickup-order-requests` | `relaxed` |  |
+| `POST` | `/v1/pqrsf/cases/{case_id}/pickup-order-requests/{notification_id}/retry` | `relaxed` |  |
 | `POST` | `/v1/pqrsf/cases/{case_id}/read` | `relaxed` |  |
 | `POST` | `/v1/pqrsf/cases/{case_id}/status` | `relaxed` |  |
 | `GET` | `/v1/pqrsf/cases/{case_id}/supplier-messages` | `read` |  |

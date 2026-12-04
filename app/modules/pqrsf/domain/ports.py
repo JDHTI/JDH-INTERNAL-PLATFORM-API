@@ -451,6 +451,12 @@ class EmailCases(Protocol):
         """Add a received email to the case timeline."""
         ...
 
+    async def register_pickup_order_reply(
+        self, case_id: UUID, message_id: UUID, sender: str, text: str
+    ) -> str | None:
+        """Store the «OR: número» an executive answered; ``None`` when it was not one."""
+        ...
+
     async def find_case(self, case_id: UUID) -> TrackingCase | None:
         """Load a case, or ``None`` when it was deleted."""
         ...
