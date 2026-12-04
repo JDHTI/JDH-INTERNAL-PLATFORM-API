@@ -11,12 +11,14 @@ from collections import defaultdict
 from collections.abc import Sequence
 from datetime import date, datetime
 from decimal import Decimal
+from types import SimpleNamespace
 from typing import Any
 from uuid import UUID, uuid4
 
 from sqlalchemy import (
     Date,
     Integer,
+    Numeric,
     Text,
     and_,
     case,
@@ -39,12 +41,16 @@ from app.modules.supplier_service_level.domain.entities import (
     DATE_FROM_ORDER,
     DATE_MANUAL,
     DATE_TO_REVIEW,
+    DEFAULT_CLASS,
     LATE,
     NO_ENTRY,
     NO_LEAD_TIME,
+    NO_REASON_LABEL,
     ON_TIME,
     REFERENCE_FOUND,
     REFERENCE_REVIEW,
+    Cuts,
+    DashboardGroup,
     LeadTime,
     LineFilters,
     LineRow,
@@ -52,6 +58,7 @@ from app.modules.supplier_service_level.domain.entities import (
     OrderFilters,
     OrderGroup,
     OrderHeader,
+    OtifTotals,
     PurchaseLine,
     Reason,
     Totals,
@@ -122,6 +129,8 @@ DATE_SOURCE = case(
     else_=DATE_FROM_ORDER,
 )
 ORIGINAL_DOCUMENT = func.coalesce(C.original_document, L.original_document)
+# The day the supplier first delivered the line: what «on time» counts.
+ARRIVED = L.first_entry_on
 _PENDING = L.qty_pending > 0
 
 
@@ -144,7 +153,12 @@ def _business_deadline(start: Any, days: Any) -> Any:
 
 
 class _Rules:
-    """The SQL of the status of a line, by calendar or working days."""
+    """The SQL of the status of a line, by calendar or working days.
+
+    On time is the first delivery (2026-12-04, «llega a tiempo parcial»): the line's first
+    entry by the deadline, even if it brought only part. Whether it came complete («in full»)
+    is the quantity pending.
+    """
 
     def __init__(self, business_days: bool) -> None:
         self.deadline = (
@@ -153,26 +167,20 @@ class _Rules:
             else cast(EFFECTIVE_DATE + T.days, Date)
         )
         self.status = case(
-            (L.last_entry_on.is_(None), NO_ENTRY),
+            (ARRIVED.is_(None), NO_ENTRY),
             (T.days.is_(None), NO_LEAD_TIME),
-            (L.last_entry_on <= self.deadline, ON_TIME),
+            (ARRIVED <= self.deadline, ON_TIME),
             else_=LATE,
         )
-        self.is_late = and_(
-            L.last_entry_on.is_not(None), T.days.is_not(None), L.last_entry_on > self.deadline
-        )
-        self.days_late = case(
-            (self.is_late, cast(L.last_entry_on - self.deadline, Integer)), else_=None
-        )
+        self.is_late = and_(ARRIVED.is_not(None), T.days.is_not(None), ARRIVED > self.deadline)
+        self.days_late = case((self.is_late, cast(ARRIVED - self.deadline, Integer)), else_=None)
         late = self.is_late
         self.aggregates = (
             func.count().label("lines"),
             func.count().filter(self.status == ON_TIME).label("on_time"),
             func.count().filter(late).label("late"),
-            func.count().filter(L.last_entry_on.is_(None)).label("no_entry"),
-            func.count()
-            .filter(L.last_entry_on.is_not(None), T.days.is_(None))
-            .label("no_lead_time"),
+            func.count().filter(ARRIVED.is_(None)).label("no_entry"),
+            func.count().filter(ARRIVED.is_not(None), T.days.is_(None)).label("no_lead_time"),
             func.count().filter(_PENDING).label("lines_pending"),
             func.count().filter(late, M.delay_reason_id.is_(None)).label("late_without_reason"),
             func.count()
@@ -188,7 +196,7 @@ class _Rules:
             "fulfilled": (L.fulfilled_on, L.document),
             "order_date": (L.order_date, L.document),
             "effective_date": (EFFECTIVE_DATE, L.document),
-            "entry_date": (L.last_entry_on, L.document),
+            "entry_date": (ARRIVED, L.document),
             "document": (L.co, L.document),
             "co": (L.co, L.fulfilled_on),
             "supplier": (L.supplier_label, L.document),
@@ -214,12 +222,15 @@ class _Rules:
             self.days_late.label("days_late"),
         )
 
-    def conditions(self, filters: LineFilters) -> list[Any]:
+    def conditions(self, filters: LineFilters, classes: Any = None) -> list[Any]:
+        """The filters as SQL; ``classes`` (the ABCD subquery joined) for the class filters."""
+
         conditions = _period(filters.since, filters.until)
         equal = (
             (L.co, filters.co),
             (L.supplier_nit, filters.supplier),
             (L.document, filters.document),
+            (L.sku, filters.sku),
             (self.status, filters.status),
             (M.delay_reason_id, filters.delay_reason_id),
             (M.shortage_reason_id, filters.shortage_reason_id),
@@ -235,6 +246,15 @@ class _Rules:
             conditions.append(L.qty_pending <= 0)
         if filters.dates_to_review:
             conditions.append(DATE_SOURCE == DATE_TO_REVIEW)
+        if classes is not None:
+            if filters.supplier_class:
+                conditions.append(classes.supplier_class == filters.supplier_class)
+            if filters.item_class:
+                conditions.append(classes.item_class == filters.item_class)
+        if filters.delay_responsible:
+            conditions.extend([self.is_late, RD.responsible == filters.delay_responsible])
+        if filters.shortage_responsible:
+            conditions.extend([_PENDING, RS.responsible == filters.shortage_responsible])
         if filters.q and filters.q.strip():
             like = _like(filters.q.strip())
             conditions.append(
@@ -282,6 +302,26 @@ def _totals(row: Any) -> Totals:
         dates_automatic=int(row.dates_automatic or 0),
         dates_manual=int(row.dates_manual or 0),
         dates_to_review=int(row.dates_to_review or 0),
+    )
+
+
+def _otif_totals(row: Any) -> OtifTotals:
+    return OtifTotals(
+        orders=int(row.orders or 0),
+        admitted=int(row.admitted or 0),
+        on_time=int(row.on_time or 0),
+        in_full=int(row.in_full or 0),
+        otif=int(row.otif or 0),
+        lines=int(row.lines or 0),
+        lines_pending=int(row.lines_pending or 0),
+        lines_on_time=int(row.lines_on_time or 0),
+        lines_late=int(row.lines_late or 0),
+        qty=Decimal(row.qty or 0),
+        qty_pending=Decimal(row.qty_pending or 0),
+        value=Decimal(row.value or 0),
+        value_pending=Decimal(row.value_pending or 0),
+        items=int(row.items or 0),
+        suppliers=int(row.suppliers or 0),
     )
 
 
@@ -366,17 +406,21 @@ def _row(row: Any) -> LineRow:
 class SqlAlchemySupplierServiceLevelRepository:
     """The copied lines and orders, the reasons, the corrections and the delivery times."""
 
-    def __init__(self, database: Database, business_days: bool = True) -> None:
+    def __init__(
+        self, database: Database, business_days: bool = True, cuts: Cuts | None = None
+    ) -> None:
         """Create the repository.
 
         Args:
             database (Database): The platform database.
             business_days (bool): The delivery days are working days, Monday to Saturday
                 (``False``: calendar days).
+            cuts (Cuts | None): The running shares of the ABCD classes (80/95/99).
         """
 
         self.database = database
         self.business_days = business_days
+        self.cuts = cuts or Cuts()
         self.rules = _Rules(business_days)
 
     # --- reasons ---
@@ -564,33 +608,314 @@ class SqlAlchemySupplierServiceLevelRepository:
 
     # --- reading ---
 
+    def _filtered(self, columns: Sequence[Any], filters: LineFilters):
+        """``select`` of the columns over the lines of the filters (the ABCD classes joined
+        when a class narrows them)."""
+
+        statement = _join(select(*columns).select_from(L))
+        classes = None
+        if filters.supplier_class or filters.item_class:
+            statement, classes = self._with_classes(statement, filters.since, filters.until)
+        return statement.where(*self.rules.conditions(filters, classes))
+
+    def _with_classes(self, statement, since: date, until: date):
+        suppliers = self._ranking(L.supplier_nit, since, until, "supplier_classes")
+        items = self._ranking(L.sku, since, until, "item_classes")
+        statement = statement.outerjoin(suppliers, suppliers.c.key == L.supplier_nit).outerjoin(
+            items, items.c.key == L.sku
+        )
+        classes = SimpleNamespace(
+            supplier_class=func.coalesce(suppliers.c.klass, DEFAULT_CLASS),
+            item_class=func.coalesce(items.c.klass, DEFAULT_CLASS),
+        )
+        return statement, classes
+
+    def _ranking(self, key: Any, since: date, until: date, name: str):
+        """Each key (a supplier's NIT, a reference) with its ABCD class: ranked by the value
+        ordered in the period, the largest first, by the running share of the total."""
+
+        value = func.sum(L.value_ordered)
+        totals = (
+            select(key.label("key"), value.label("value"))
+            .where(*_period(since, until), key.is_not(None))
+            .group_by(key)
+            .subquery(f"{name}_value")
+        )
+        running = func.sum(totals.c.value).over(order_by=(totals.c.value.desc(), totals.c.key))
+        share = running / func.nullif(func.sum(totals.c.value).over(), 0)
+        cuts = self.cuts
+        klass = case(
+            (share <= cuts.a, "A"), (share <= cuts.b, "B"), (share <= cuts.c, "C"), else_="D"
+        )
+        return select(totals.c.key, klass.label("klass")).subquery(name)
+
     async def page(
         self, filters: LineFilters, sort: str, descending: bool, page: int, size: int
     ) -> tuple[list[LineRow], int]:
-        conditions = self.rules.conditions(filters)
         order = [
             column.desc().nulls_last() if descending else column.asc().nulls_last()
             for column in self.rules.line_sorts[sort]
         ]
         statement = (
-            _join(select(*self.rules.row_columns).select_from(L))
-            .where(*conditions)
+            self._filtered(self.rules.row_columns, filters)
             .order_by(*order, L.line_key)
             .limit(size)
             .offset((page - 1) * size)
         )
-        count = _join(select(func.count()).select_from(L)).where(*conditions)
+        count = self._filtered([func.count()], filters)
         async with self.database.session_factory() as session:
             total = int(await session.scalar(count) or 0)
             rows = (await session.execute(statement)).all()
         return [_row(row) for row in rows], total
 
     async def totals(self, filters: LineFilters) -> Totals:
-        statement = _join(select(*self.rules.aggregates).select_from(L)).where(
-            *self.rules.conditions(filters)
-        )
+        statement = self._filtered(self.rules.aggregates, filters)
         async with self.database.session_factory() as session:
             return _totals((await session.execute(statement)).one())
+
+    # --- dashboard ---
+
+    def _base(self, filters: LineFilters):
+        """The lines of the filters with their classes and status, and one row per order with
+        whether it was admitted, on time and in full (CTEs)."""
+
+        statement, classes = self._with_classes(
+            _join(select().select_from(L)), filters.since, filters.until
+        )
+        base = (
+            statement.add_columns(
+                L.co.label("co"),
+                L.document.label("document"),
+                func.concat(L.co, "/", L.document).label("order_id"),
+                L.supplier_nit.label("supplier_nit"),
+                L.supplier_name.label("supplier_name"),
+                L.supplier_label.label("supplier_label"),
+                L.sku.label("sku"),
+                L.description.label("description"),
+                L.qty_ordered.label("qty_ordered"),
+                L.qty_pending.label("qty_pending"),
+                L.value_ordered.label("value_ordered"),
+                L.value_pending.label("value_pending"),
+                ARRIVED.label("arrived"),
+                T.days.label("lead_days"),
+                self.rules.deadline.label("deadline"),
+                self.rules.is_late.label("late"),
+                (self.rules.status == ON_TIME).label("line_on_time"),
+                M.delay_reason_id.label("delay_reason_id"),
+                M.shortage_reason_id.label("shortage_reason_id"),
+                RD.name.label("delay_name"),
+                RD.responsible.label("delay_responsible"),
+                RS.name.label("shortage_name"),
+                RS.responsible.label("shortage_responsible"),
+                classes.supplier_class.label("supplier_class"),
+                classes.item_class.label("item_class"),
+            )
+            .where(*self.rules.conditions(filters, classes))
+            .cte("base")
+        )
+        orders = (
+            select(
+                base.c.order_id,
+                func.bool_and(base.c.lead_days.is_not(None)).label("admitted"),
+                func.coalesce(func.min(base.c.arrived) <= func.min(base.c.deadline), False).label(
+                    "on_time"
+                ),
+                func.bool_and(base.c.qty_pending <= 0).label("in_full"),
+            )
+            .group_by(base.c.order_id)
+            .cte("orders")
+        )
+        return base, orders
+
+    @staticmethod
+    def _otif(base, orders) -> dict[str, Any]:
+        order = base.c.order_id
+        admitted = orders.c.admitted.is_(True)
+        on_time = and_(admitted, orders.c.on_time.is_(True))
+        in_full = orders.c.in_full.is_(True)
+        return {
+            "orders": func.count(distinct(order)),
+            "admitted": func.count(distinct(order)).filter(admitted),
+            "on_time": func.count(distinct(order)).filter(on_time),
+            "in_full": func.count(distinct(order)).filter(in_full),
+            "otif": func.count(distinct(order)).filter(on_time, in_full),
+            "lines": func.count(),
+            "lines_pending": func.count().filter(base.c.qty_pending > 0),
+            "lines_on_time": func.count().filter(base.c.line_on_time.is_(True)),
+            "lines_late": func.count().filter(base.c.late.is_(True)),
+            "qty": func.coalesce(func.sum(base.c.qty_ordered), 0),
+            "qty_pending": func.coalesce(func.sum(base.c.qty_pending), 0),
+            "value": func.coalesce(func.sum(base.c.value_ordered), 0),
+            "value_pending": func.coalesce(func.sum(base.c.value_pending), 0),
+            "items": func.count(distinct(base.c.sku)),
+            "suppliers": func.count(distinct(base.c.supplier_nit)),
+        }
+
+    async def dashboard_totals(self, filters: LineFilters) -> OtifTotals:
+        base, orders = self._base(filters)
+        measures = self._otif(base, orders)
+        statement = select(*(value.label(name) for name, value in measures.items())).select_from(
+            base.join(orders, orders.c.order_id == base.c.order_id)
+        )
+        async with self.database.session_factory() as session:
+            return _otif_totals((await session.execute(statement)).one())
+
+    async def dashboard_groups(
+        self,
+        filters: LineFilters,
+        dimension: str,
+        sort: str,
+        descending: bool,
+        limit: int | None,
+        offset: int,
+    ) -> tuple[list[DashboardGroup], int]:
+        base, orders = self._base(filters)
+        b = base.c
+        reason_name = NO_REASON_LABEL
+        # Dimension → (keys, key, name, detail key, detail name, extra columns, condition).
+        shapes: dict[str, tuple[Any, ...]] = {
+            "co": ((b.co,), b.co, func.max(b.co), None, None, {}, None),
+            "supplier": (
+                (b.supplier_nit,),
+                b.supplier_nit,
+                func.max(b.supplier_name),
+                None,
+                None,
+                {"label": func.max(b.supplier_label), "supplier_class": func.max(b.supplier_class)},
+                None,
+            ),
+            "item": (
+                (b.sku,),
+                b.sku,
+                func.max(b.description),
+                None,
+                None,
+                {"item_class": func.max(b.item_class), "label": func.max(b.supplier_label)},
+                None,
+            ),
+            "supplier_item": (
+                (b.supplier_nit, b.sku),
+                b.supplier_nit,
+                func.max(b.supplier_name),
+                b.sku,
+                func.max(b.description),
+                {
+                    "label": func.max(b.supplier_label),
+                    "supplier_class": func.max(b.supplier_class),
+                    "item_class": func.max(b.item_class),
+                },
+                None,
+            ),
+            "co_supplier": (
+                (b.co, b.supplier_nit),
+                b.co,
+                func.max(b.co),
+                b.supplier_nit,
+                func.max(b.supplier_name),
+                {"label": func.max(b.supplier_label), "supplier_class": func.max(b.supplier_class)},
+                None,
+            ),
+            "supplier_class": (
+                (b.supplier_class,),
+                b.supplier_class,
+                func.max(b.supplier_class),
+                None,
+                None,
+                {},
+                None,
+            ),
+            "item_class": (
+                (b.item_class,),
+                b.item_class,
+                func.max(b.item_class),
+                None,
+                None,
+                {},
+                None,
+            ),
+            "supplier_item_class": (
+                (b.supplier_nit, b.item_class),
+                b.supplier_nit,
+                func.max(b.supplier_name),
+                b.item_class,
+                func.max(b.item_class),
+                {"label": func.max(b.supplier_label), "supplier_class": func.max(b.supplier_class)},
+                None,
+            ),
+            "delay_reason": (
+                (b.delay_reason_id,),
+                cast(b.delay_reason_id, Text),
+                func.coalesce(func.max(b.delay_name), reason_name),
+                None,
+                None,
+                {"responsible": func.max(b.delay_responsible)},
+                b.late.is_(True),
+            ),
+            "shortage_reason": (
+                (b.shortage_reason_id,),
+                cast(b.shortage_reason_id, Text),
+                func.coalesce(func.max(b.shortage_name), reason_name),
+                None,
+                None,
+                {"responsible": func.max(b.shortage_responsible)},
+                b.qty_pending > 0,
+            ),
+        }
+        keys, key, name, detail_key, detail_name, extra, condition = shapes[dimension]
+        measures = self._otif(base, orders)
+        ratio = {
+            "on_time": cast(measures["on_time"], Numeric) / func.nullif(measures["admitted"], 0),
+            "in_full": cast(measures["in_full"], Numeric) / func.nullif(measures["orders"], 0),
+        }
+        measure = {
+            "value": measures["value"],
+            "value_pending": measures["value_pending"],
+            "lines": measures["lines"],
+            "orders": measures["orders"],
+            "on_time": ratio["on_time"],
+            "in_full": ratio["in_full"],
+            "otif": ratio["on_time"] * ratio["in_full"],
+            "name": name,
+            "key": key,
+        }[sort]
+        ordered = measure.desc().nulls_last() if descending else measure.asc().nulls_last()
+        columns = [key.label("key"), name.label("name")]
+        if detail_key is not None:
+            columns += [detail_key.label("detail_key"), detail_name.label("detail_name")]
+        columns += [value.label(label) for label, value in extra.items()]
+        columns += [value.label(label) for label, value in measures.items()]
+        joined = base.join(orders, orders.c.order_id == base.c.order_id)
+        where = [] if condition is None else [condition]
+        statement = (
+            select(*columns)
+            .select_from(joined)
+            .where(*where)
+            .group_by(*keys)
+            .order_by(ordered, *[column.asc().nulls_last() for column in keys])
+            .offset(offset)
+        )
+        if limit is not None:
+            statement = statement.limit(limit)
+        counted = select(*keys).select_from(joined).where(*where).group_by(*keys).subquery()
+        async with self.database.session_factory() as session:
+            rows = (await session.execute(statement)).all()
+            total = int(await session.scalar(select(func.count()).select_from(counted)) or 0)
+        return [
+            DashboardGroup(
+                key=None if row.key is None else str(row.key),
+                name=None if row.name is None else str(row.name),
+                totals=_otif_totals(row),
+                detail_key=None
+                if detail_key is None or row.detail_key is None
+                else str(row.detail_key),
+                detail_name=None if detail_key is None else row.detail_name,
+                label=getattr(row, "label", None),
+                supplier_class=getattr(row, "supplier_class", None),
+                item_class=getattr(row, "item_class", None),
+                responsible=getattr(row, "responsible", None),
+            )
+            for row in rows
+        ], total
 
     async def choices(self, since: date, until: date) -> FilterChoices:
         period = _period(since, until)

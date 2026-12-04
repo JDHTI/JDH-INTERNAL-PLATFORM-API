@@ -7,7 +7,8 @@ proveedores.md``):
 
 - **Delivery date** («Fecha entrega real»): the purchase entries («EA», ENTRADA POR COMPRAS) of
   the line: same C.O., order, reference and warehouse. A line delivered in parts has a first and
-  a last entry; the line is delivered when its last entry arrives.
+  a last entry. *On time* is the first one (2026-12-04, OTIF: «llega a tiempo parcial»); *in
+  full* is nothing pending («llega completo»).
 - **Order date that counts** («Fecha orden original»): a supplier that delivers in parts gets a
   new order for the rest, whose «Docto. referencia» names the original order. When that
   reference is an order of the same supplier, older than this one, its date counts
@@ -19,9 +20,15 @@ proveedores.md``):
   with ``SUPPLIER_SERVICE_LEVEL_BUSINESS_DAYS=false``). On the area's base of 2026-12-01, 81 % of
   the lines with an entry and a delivery time were on time by working days, 70 % by calendar
   days; the area's own board showed 78 % (to confirm with the area).
-- **Status of a line**: *cumplida* when the last entry arrived by the deadline, *incumplida*
+- **Status of a line**: *cumplida* when the first entry arrived by the deadline, *incumplida*
   after it, *sin_entrada* when nothing arrived (the whole line is short) and *sin_tiempo* when
   the supplier has no delivery days in that C.O.
+- **Dashboard (OTIF)**: by order. An order is *admitted* when its supplier has delivery days in
+  the C.O.; *on time* when its first entry arrived by the deadline; *in full* when no line is
+  pending; *complete (OTIF)* when both. OTIF = on time % × in full %.
+- **ABCD**: suppliers (NIT) and references (SKU) ranked by the value ordered in the period, the
+  largest first: A while the running share is at most 80 %, B up to 95 %, C up to 99 %, D after
+  (the cuts of Nivel de servicio).
 - **KPIs**: lines on time out of every line; value received out of the value ordered (gross:
   price × quantity ordered; the pending value is price × quantity pending); order dates
   corrected automatically and the ones to review.
@@ -353,20 +360,20 @@ def deadline(
 
 
 def delivery_status(
-    last_entry_on: date | None,
+    first_entry_on: date | None,
     effective_date: date,
     lead_days: int | None,
     business_days: bool = False,
 ) -> str:
-    """``cumplida``, ``incumplida``, ``sin_entrada`` or ``sin_tiempo`` (the SQL of the
-    repository says the same)."""
+    """``cumplida``, ``incumplida``, ``sin_entrada`` or ``sin_tiempo`` by the first delivery
+    (the SQL of the repository says the same)."""
 
-    if last_entry_on is None:
+    if first_entry_on is None:
         return NO_ENTRY
     limit = deadline(effective_date, lead_days, business_days)
     if limit is None:
         return NO_LEAD_TIME
-    return ON_TIME if last_entry_on <= limit else LATE
+    return ON_TIME if first_entry_on <= limit else LATE
 
 
 @dataclass(frozen=True)
@@ -454,6 +461,14 @@ class LineFilters:
     pending: bool | None = None
     # Only the lines whose order date has to be reviewed.
     dates_to_review: bool = False
+    # One reference, exactly (a click on an item row of the dashboard).
+    sku: str | None = None
+    # The ABCD class of the supplier or of the reference in the period.
+    supplier_class: str | None = None
+    item_class: str | None = None
+    # Who answers for the reason of the late or short lines.
+    delay_responsible: str | None = None
+    shortage_responsible: str | None = None
 
 
 @dataclass(frozen=True)
@@ -525,6 +540,190 @@ class OrderGroup:
     reason: Reason | None
     # The late lines have different reasons (or some none and some one).
     mixed_reasons: bool
+
+
+# --- Dashboard ---
+
+CLASSES = ("A", "B", "C", "D")
+# A supplier or reference with nothing ordered in the period.
+DEFAULT_CLASS = "D"
+# What the dashboard's tables group by. A pair (``supplier_item``) also gives the second key in
+# ``detail_key``. Each one narrows the dashboard with the filters of :data:`DIMENSION_FILTERS`
+# (the hierarchy of the tables, like Nivel de servicio).
+DIMENSIONS = (
+    "co",
+    "supplier",
+    "item",
+    "supplier_item",
+    "co_supplier",
+    "supplier_class",
+    "item_class",
+    "supplier_item_class",
+    "delay_reason",
+    "shortage_reason",
+)
+# Dimension → (filter of the key, filter of the detail key).
+DIMENSION_FILTERS: dict[str, tuple[str, str | None]] = {
+    "co": ("co", None),
+    "supplier": ("supplier", None),
+    "item": ("sku", None),
+    "supplier_item": ("supplier", "sku"),
+    "co_supplier": ("co", "supplier"),
+    "supplier_class": ("supplier_class", None),
+    "item_class": ("item_class", None),
+    "supplier_item_class": ("supplier", "item_class"),
+    "delay_reason": ("delay_reason", None),
+    "shortage_reason": ("shortage_reason", None),
+}
+GROUP_SORTS = (
+    "value",
+    "value_pending",
+    "lines",
+    "orders",
+    "on_time",
+    "in_full",
+    "otif",
+    "name",
+    "key",
+)
+NO_REASON_LABEL = "SIN MOTIVO"
+
+
+@dataclass(frozen=True)
+class Cuts:
+    """The running shares that close classes A, B and C; the rest is D."""
+
+    a: Decimal = Decimal("0.80")
+    b: Decimal = Decimal("0.95")
+    c: Decimal = Decimal("0.99")
+
+    def __post_init__(self) -> None:
+        if not ZERO < self.a < self.b < self.c < ONE:
+            raise ValueError("ABCD cuts must satisfy 0 < A < B < C < 1")
+
+    @classmethod
+    def parse(cls, text: str) -> Cuts:
+        """``"0.80,0.95,0.99"`` → the cuts.
+
+        Raises:
+            ValueError: Not three ascending fractions.
+        """
+
+        parts = [Decimal(part.strip()) for part in text.split(",") if part.strip()]
+        if len(parts) != 3:
+            raise ValueError("ABCD cuts need three fractions, e.g. 0.80,0.95,0.99")
+        return cls(*parts)
+
+    def of(self, cumulative: Decimal) -> str:
+        if cumulative <= self.a:
+            return "A"
+        if cumulative <= self.b:
+            return "B"
+        return "C" if cumulative <= self.c else "D"
+
+
+def _ratio(part: Decimal | int, whole: Decimal | int) -> Decimal | None:
+    whole = Decimal(whole)
+    if whole <= 0:
+        return None
+    return min(max(Decimal(part) / whole, ZERO), ONE)
+
+
+@dataclass(frozen=True)
+class OtifTotals:
+    """The sums behind the dashboard's cards, by order and by line.
+
+    - Orders: ``orders`` issued (fulfilled in the period), ``admitted`` (the supplier has
+      delivery days in the C.O.), ``on_time`` (admitted, first entry by the deadline),
+      ``in_full`` (no line pending) and ``otif`` (admitted, on time and in full).
+    - Lines: asked, with something pending; quantities and values asked and pending.
+    """
+
+    orders: int = 0
+    admitted: int = 0
+    on_time: int = 0
+    in_full: int = 0
+    otif: int = 0
+    lines: int = 0
+    lines_pending: int = 0
+    lines_on_time: int = 0
+    lines_late: int = 0
+    qty: Decimal = ZERO
+    qty_pending: Decimal = ZERO
+    value: Decimal = ZERO
+    value_pending: Decimal = ZERO
+    items: int = 0
+    suppliers: int = 0
+
+    @property
+    def qty_received(self) -> Decimal:
+        return self.qty - self.qty_pending
+
+    @property
+    def value_received(self) -> Decimal:
+        return self.value - self.value_pending
+
+    @property
+    def lines_received(self) -> int:
+        """Lines with nothing pending."""
+
+        return self.lines - self.lines_pending
+
+    @property
+    def late(self) -> int:
+        """Admitted orders not on time."""
+
+        return self.admitted - self.on_time
+
+    @property
+    def qty_ratio(self) -> Decimal | None:
+        return _ratio(self.qty_received, self.qty)
+
+    @property
+    def value_ratio(self) -> Decimal | None:
+        return _ratio(self.value_received, self.value)
+
+    @property
+    def lines_ratio(self) -> Decimal | None:
+        return _ratio(self.lines_received, self.lines)
+
+    @property
+    def on_time_ratio(self) -> Decimal | None:
+        """Orders on time out of the admitted ones (NS of «Tiempo de entrega»)."""
+
+        return _ratio(self.on_time, self.admitted)
+
+    @property
+    def in_full_ratio(self) -> Decimal | None:
+        """Orders with nothing pending out of the issued ones."""
+
+        return _ratio(self.in_full, self.orders)
+
+    @property
+    def otif_ratio(self) -> Decimal | None:
+        """On time × in full, as the area's board."""
+
+        if self.on_time_ratio is None or self.in_full_ratio is None:
+            return None
+        return self.on_time_ratio * self.in_full_ratio
+
+
+@dataclass(frozen=True)
+class DashboardGroup:
+    """The lines that share a key (a supplier, a reference, a class, a reason …)."""
+
+    key: str | None
+    name: str | None
+    totals: OtifTotals
+    detail_key: str | None = None
+    detail_name: str | None = None
+    # The commercial supplier label (``"396 - NESTLE"``), on supplier rows.
+    label: str | None = None
+    # The ABCD class of the supplier and of the reference, on their rows.
+    supplier_class: str | None = None
+    item_class: str | None = None
+    # Who answers for the reason, on reason rows.
+    responsible: str | None = None
 
 
 @dataclass(frozen=True)
@@ -600,6 +799,14 @@ def months_to_copy(start: date, window_since: date, loaded: set[date], limit: in
 
 
 __all__ = [
+    "CLASSES",
+    "DIMENSIONS",
+    "DIMENSION_FILTERS",
+    "GROUP_SORTS",
+    "NO_REASON_LABEL",
+    "Cuts",
+    "DashboardGroup",
+    "OtifTotals",
     "DATE_AUTOMATIC",
     "DATE_FROM_ORDER",
     "DATE_MANUAL",

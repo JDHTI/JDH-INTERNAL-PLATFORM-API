@@ -241,6 +241,7 @@ from app.modules.sites.application.service import SiteService
 from app.modules.sites.infrastructure.repository import SqlAlchemySiteRepository
 from app.modules.supplier_service_level.application.access import SupplierServiceLevelAccess
 from app.modules.supplier_service_level.application.service import SupplierServiceLevelService
+from app.modules.supplier_service_level.domain.entities import Cuts as SupplierCuts
 from app.modules.supplier_service_level.infrastructure.dwh_source import WarehousePurchaseSource
 from app.modules.supplier_service_level.infrastructure.repository import (
     SqlAlchemySupplierServiceLevelRepository,
@@ -1281,6 +1282,7 @@ class V1Container(containers.DeclarativeContainer):
             SqlAlchemySupplierServiceLevelRepository,
             database=database,
             business_days=config.supplier_service_level.business_days,
+            cuts=providers.Callable(SupplierCuts.parse, config.supplier_service_level.abcd_cuts),
         ),
         source=providers.Factory(
             WarehousePurchaseSource,
@@ -1304,6 +1306,12 @@ class V1Container(containers.DeclarativeContainer):
                 areas=area_service,
                 area_slug=None,
                 module="novedades-entrega-proveedores",
+            ),
+            dashboard=providers.Factory(
+                PermissionPolicy,
+                areas=area_service,
+                area_slug=None,
+                module="tablero-proveedores",
             ),
         ),
         sync_days=config.supplier_service_level.sync_days,
