@@ -274,6 +274,9 @@ class Settings(BaseSettings):
     SUPPLIER_SERVICE_LEVEL_MAX_RANGE_DAYS: int = 370
     # The suppliers' delivery days are working days, Monday to Saturday (false: calendar days).
     SUPPLIER_SERVICE_LEVEL_BUSINESS_DAYS: bool = True
+    # The dashboard ranks suppliers and references by the value ordered in the period: A up to
+    # the first running share, B the second, C the third, the rest D.
+    SUPPLIER_SERVICE_LEVEL_ABCD_CUTS: str = "0.80,0.95,0.99"
 
     # Liquidación de apoyos. A month of sales reads in seconds warm but minutes cold, so the
     # warehouse query waits long; months before the start were not loaded in the platform.
@@ -837,6 +840,7 @@ class Settings(BaseSettings):
                 ),
                 "max_range_days": self.SUPPLIER_SERVICE_LEVEL_MAX_RANGE_DAYS,
                 "business_days": self.SUPPLIER_SERVICE_LEVEL_BUSINESS_DAYS,
+                "abcd_cuts": self.SUPPLIER_SERVICE_LEVEL_ABCD_CUTS,
             },
             "support_settlements": {
                 "dwh_timeout": self.SUPPORT_SETTLEMENTS_DWH_TIMEOUT_SECONDS,

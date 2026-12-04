@@ -8,6 +8,7 @@ from app.core.errors import ForbiddenError
 from app.modules.identity.domain.principal import Principal
 from app.modules.supplier_service_level.domain.modules import (
     DELIVERY_NOVELTIES,
+    SUPPLIER_DASHBOARD,
     SUPPLIER_SERVICE_LEVEL,
 )
 from app.modules.supplier_service_level.domain.ports import ModulePolicy
@@ -19,20 +20,37 @@ class ModuleAccess:
     can_manage: bool
 
 
+class _NoPolicy:
+    """A key nobody holds (tests that do not care for the dashboard)."""
+
+    async def is_manager(self, principal: Principal) -> bool:
+        return False
+
+    async def can_read(self, principal: Principal) -> bool:
+        return False
+
+
 class SupplierServiceLevelAccess:
     """The permission policy of each key of the module, asked by key."""
 
-    def __init__(self, service_level: ModulePolicy, novelties: ModulePolicy) -> None:
+    def __init__(
+        self,
+        service_level: ModulePolicy,
+        novelties: ModulePolicy,
+        dashboard: ModulePolicy | None = None,
+    ) -> None:
         """Create the access.
 
         Args:
             service_level (ModulePolicy): ``nivel-servicio-proveedores``.
             novelties (ModulePolicy): ``novedades-entrega-proveedores``.
+            dashboard (ModulePolicy | None): ``tablero-proveedores`` (read only).
         """
 
         self.policies: dict[str, ModulePolicy] = {
             SUPPLIER_SERVICE_LEVEL: service_level,
             DELIVERY_NOVELTIES: novelties,
+            SUPPLIER_DASHBOARD: dashboard or _NoPolicy(),
         }
 
     async def permissions(self, principal: Principal) -> dict[str, ModuleAccess]:

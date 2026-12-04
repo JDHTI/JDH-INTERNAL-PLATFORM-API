@@ -18,8 +18,11 @@ from app.modules.supplier_service_level.application.access import (
     SupplierServiceLevelAccess,
 )
 from app.modules.supplier_service_level.domain.entities import (
+    CLASSES,
     DELAY,
     DELIVERY_TYPES,
+    DIMENSIONS,
+    GROUP_SORTS,
     LATE,
     LINE_SORTS,
     MAX_LEAD_DAYS,
@@ -32,6 +35,7 @@ from app.modules.supplier_service_level.domain.entities import (
     REFERENCE_FOUND,
     REFERENCE_REVIEW,
     STATUSES,
+    DashboardGroup,
     EntrySummary,
     LeadTime,
     LineFilters,
@@ -40,6 +44,7 @@ from app.modules.supplier_service_level.domain.entities import (
     OrderFilters,
     OrderGroup,
     OrderHeader,
+    OtifTotals,
     PurchaseLine,
     Reason,
     SyncReport,
@@ -85,6 +90,24 @@ class LinesPage:
     since: date
     until: date
     as_of: datetime | None
+
+
+@dataclass(frozen=True)
+class Dashboard:
+    since: date
+    until: date
+    totals: OtifTotals
+    by_co: list[DashboardGroup]
+    as_of: datetime | None
+
+
+@dataclass(frozen=True)
+class GroupPage:
+    dimension: str
+    items: list[DashboardGroup]
+    total: int
+    page: int
+    size: int
 
 
 @dataclass(frozen=True)
@@ -204,6 +227,57 @@ class SupplierServiceLevelService:
         self.period(filters.since, filters.until)
         if filters.status is not None and filters.status not in STATUSES:
             raise InvalidInputError("Estado de cumplimiento desconocido")
+        for value in (filters.supplier_class, filters.item_class):
+            if value is not None and value not in CLASSES:
+                raise InvalidInputError("Clase ABCD desconocida")
+
+    # --- dashboard ---
+
+    async def dashboard(self, filters: LineFilters) -> Dashboard:
+        """The cards (quantities, orders, delivery time, OTIF, value and lines) of the filter
+        and the same by C.O. (the horizontal bars of the OTIF).
+
+        Raises:
+            InvalidInputError: Bad period, status or class.
+        """
+
+        self._check(filters)
+        totals = await self.repository.dashboard_totals(filters)
+        by_co, _ = await self.repository.dashboard_groups(filters, "co", "key", False, None, 0)
+        return Dashboard(
+            filters.since,
+            filters.until,
+            totals,
+            by_co,
+            await self.repository.data_as_of(),
+        )
+
+    async def breakdown(
+        self,
+        filters: LineFilters,
+        dimension: str,
+        sort: str,
+        descending: bool,
+        page: int,
+        size: int,
+    ) -> GroupPage:
+        """One table of the dashboard: the lines grouped by supplier, reference, supplier ×
+        reference, C.O. × supplier, ABCD class or reason, with the same sums as the cards.
+
+        Raises:
+            InvalidInputError: Bad period, status, class, grouping, sort or page.
+        """
+
+        self._check(filters)
+        if dimension not in DIMENSIONS:
+            raise InvalidInputError("Agrupación desconocida")
+        if sort not in GROUP_SORTS:
+            raise InvalidInputError("Orden desconocido")
+        self._page(page, size)
+        items, total = await self.repository.dashboard_groups(
+            filters, dimension, sort, descending, size, (page - 1) * size
+        )
+        return GroupPage(dimension, items, total, page, size)
 
     @staticmethod
     def _page(page: int, size: int) -> None:

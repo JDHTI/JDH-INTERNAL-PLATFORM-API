@@ -11,6 +11,7 @@ from uuid import UUID
 
 from app.modules.identity.domain.principal import Principal
 from app.modules.supplier_service_level.domain.entities import (
+    DashboardGroup,
     EntrySummary,
     LeadTime,
     LineFilters,
@@ -19,6 +20,7 @@ from app.modules.supplier_service_level.domain.entities import (
     OrderFilters,
     OrderGroup,
     OrderHeader,
+    OtifTotals,
     PurchaseLine,
     Reason,
     Totals,
@@ -135,6 +137,22 @@ class SupplierServiceLevelRepository(Protocol):
     async def totals(self, filters: LineFilters) -> Totals: ...
 
     async def choices(self, since: date, until: date) -> FilterChoices: ...
+
+    async def dashboard_totals(self, filters: LineFilters) -> OtifTotals:
+        """The sums of the dashboard's cards (by order and by line)."""
+        ...
+
+    async def dashboard_groups(
+        self,
+        filters: LineFilters,
+        dimension: str,
+        sort: str,
+        descending: bool,
+        limit: int | None,
+        offset: int,
+    ) -> tuple[list[DashboardGroup], int]:
+        """The lines grouped by one dimension (:data:`DIMENSIONS`), with the same sums."""
+        ...
 
     async def order_groups(
         self, filters: OrderFilters, sort: str, descending: bool, page: int, size: int

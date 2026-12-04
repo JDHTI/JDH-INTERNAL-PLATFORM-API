@@ -25,18 +25,22 @@ from app.modules.supplier_service_level.application.service import (
     SupplierServiceLevelService,
 )
 from app.modules.supplier_service_level.domain.entities import (
+    DIMENSION_FILTERS,
     WITHOUT_REASON,
+    DashboardGroup,
     LeadTime,
     LineFilters,
     LineRow,
     OrderFilters,
     OrderGroup,
+    OtifTotals,
     Reason,
     Totals,
     order_document,
 )
 from app.modules.supplier_service_level.domain.modules import (
     DELIVERY_NOVELTIES,
+    SUPPLIER_DASHBOARD,
     SUPPLIER_SERVICE_LEVEL,
 )
 from app.modules.supplier_service_level.infrastructure.lead_time_file import (
@@ -46,6 +50,10 @@ from app.modules.supplier_service_level.infrastructure.lead_time_file import (
 router = APIRouter()
 _LEVEL_GATE = Depends(require_permission(SUPPLIER_SERVICE_LEVEL))
 _EITHER_GATE = Depends(require_permission(SUPPLIER_SERVICE_LEVEL, DELIVERY_NOVELTIES))
+# The dashboard, its options and the reasons: any of the three views.
+_ANY_GATE = Depends(
+    require_permission(SUPPLIER_SERVICE_LEVEL, DELIVERY_NOVELTIES, SUPPLIER_DASHBOARD)
+)
 _service = Depends(Provide[ApplicationContainer.v1_container.supplier_service_level_service])
 _principal = Depends(get_current_principal)
 MAX_UPLOAD_BYTES = 10 * 1024 * 1024
@@ -71,6 +79,31 @@ OrderSort = Literal[
     "late_lines", "late_value", "value", "order_date", "entry_date", "document", "co", "supplier"
 ]
 Order = Literal["asc", "desc"]
+ClassFilter = Literal["A", "B", "C", "D"]
+Dimension = Literal[
+    "co",
+    "supplier",
+    "item",
+    "supplier_item",
+    "co_supplier",
+    "supplier_class",
+    "item_class",
+    "supplier_item_class",
+    "delay_reason",
+    "shortage_reason",
+]
+GroupSort = Literal[
+    "value", "value_pending", "lines", "orders", "on_time", "in_full", "otif", "name", "key"
+]
+_SKU = Query(default=None, max_length=40, description="One reference, exactly")
+_SUPPLIER_CLASS = Query(default=None, description="ABCD class of the supplier in the period")
+_ITEM_CLASS = Query(default=None, description="ABCD class of the reference in the period")
+_DELAY_RESPONSIBLE = Query(default=None, max_length=60, description="Who answers for the delay")
+_SHORTAGE_RESPONSIBLE = Query(
+    default=None, max_length=60, description="Who answers for the shortage"
+)
+_DIMENSION = Query()
+_GROUP_SORT = Query(default="value")
 
 _SINCE = Query(default=None, description="First day the orders were fulfilled (YYYY-MM-DD)")
 _UNTIL = Query(default=None, description="Last day the orders were fulfilled (YYYY-MM-DD)")
@@ -358,6 +391,82 @@ class Choice(BaseModel):
     name: str
 
 
+class OtifResponse(BaseModel):
+    """The sums of the dashboard's cards. Fractions (0 to 1, ``null`` with nothing to divide):
+
+    - Cantidades: ``qty_ratio`` = received / asked.
+    - Órdenes de compra: ``in_full_ratio`` = orders with nothing pending / issued.
+    - Tiempo de entrega: ``on_time_ratio`` = on time / admitted (the supplier has delivery
+      days in the C.O.; on time is the first delivery by the deadline).
+    - OTIF: ``otif_ratio`` = on time × in full; ``otif`` counts the orders both.
+    - Valor: ``value_ratio`` = received / asked.
+    - Líneas: ``lines_ratio`` = lines with nothing pending / asked.
+    """
+
+    orders: int
+    admitted: int
+    on_time: int
+    late: int
+    in_full: int
+    otif: int
+    lines: int
+    lines_pending: int
+    lines_received: int
+    lines_on_time: int
+    lines_late: int
+    qty: Decimal
+    qty_pending: Decimal
+    qty_received: Decimal
+    value: Decimal
+    value_pending: Decimal
+    value_received: Decimal
+    # Distinct references and suppliers.
+    items: int
+    suppliers: int
+    qty_ratio: Decimal | None
+    in_full_ratio: Decimal | None
+    on_time_ratio: Decimal | None
+    otif_ratio: Decimal | None
+    value_ratio: Decimal | None
+    lines_ratio: Decimal | None
+
+
+class DashboardGroupResponse(BaseModel):
+    """A row of a dashboard table: the key, its name, the second key of a pair and the same
+    sums as the cards."""
+
+    key: str | None
+    name: str | None
+    detail_key: str | None
+    detail_name: str | None
+    # The commercial supplier label on supplier and reference rows.
+    label: str | None
+    supplier_class: str | None
+    item_class: str | None
+    # Who answers for the reason, on reason rows.
+    responsible: str | None
+    totals: OtifResponse
+
+
+class DashboardResponse(BaseModel):
+    since: date
+    until: date
+    kpis: OtifResponse
+    # The horizontal bars of the OTIF by C.O. (and the C.O. detail).
+    by_co: list[DashboardGroupResponse]
+    as_of: datetime | None
+
+
+class BreakdownResponse(BaseModel):
+    dimension: str
+    # The filters a click on a row sets: key → ``filters[0]``, detail key → ``filters[1]``.
+    filters: list[str | None]
+    items: list[DashboardGroupResponse]
+    total: int
+    page: int
+    size: int
+
+
 class OptionsResponse(BaseModel):
     cos: list[Choice]
     suppliers: list[Choice]
@@ -513,6 +622,11 @@ class FilterParams:
         shortage_reason: str | None = _SHORTAGE_REASON,
         pending: bool | None = _PENDING,
         dates_to_review: bool = _REVIEW,
+        sku: str | None = _SKU,
+        supplier_class: ClassFilter | None = _SUPPLIER_CLASS,
+        item_class: ClassFilter | None = _ITEM_CLASS,
+        delay_responsible: str | None = _DELAY_RESPONSIBLE,
+        shortage_responsible: str | None = _SHORTAGE_RESPONSIBLE,
     ) -> None:
         self.since = since
         self.until = until
@@ -525,6 +639,11 @@ class FilterParams:
         self.shortage_reason = shortage_reason
         self.pending = pending
         self.dates_to_review = dates_to_review
+        self.sku = sku
+        self.supplier_class = supplier_class
+        self.item_class = item_class
+        self.delay_responsible = delay_responsible
+        self.shortage_responsible = shortage_responsible
 
     def build(self, service: SupplierServiceLevelService) -> LineFilters:
         since, until = service.period(self.since, self.until)
@@ -545,10 +664,59 @@ class FilterParams:
             shortage_without_reason=shortage_without,
             pending=self.pending,
             dates_to_review=self.dates_to_review,
+            sku=(self.sku or "").strip() or None,
+            supplier_class=self.supplier_class,
+            item_class=self.item_class,
+            delay_responsible=(self.delay_responsible or "").strip().upper() or None,
+            shortage_responsible=(self.shortage_responsible or "").strip().upper() or None,
         )
 
 
 _filters = Depends(FilterParams)
+
+
+def _otif(totals: OtifTotals) -> OtifResponse:
+    return OtifResponse(
+        orders=totals.orders,
+        admitted=totals.admitted,
+        on_time=totals.on_time,
+        late=totals.late,
+        in_full=totals.in_full,
+        otif=totals.otif,
+        lines=totals.lines,
+        lines_pending=totals.lines_pending,
+        lines_received=totals.lines_received,
+        lines_on_time=totals.lines_on_time,
+        lines_late=totals.lines_late,
+        qty=totals.qty,
+        qty_pending=totals.qty_pending,
+        qty_received=totals.qty_received,
+        value=totals.value,
+        value_pending=totals.value_pending,
+        value_received=totals.value_received,
+        items=totals.items,
+        suppliers=totals.suppliers,
+        qty_ratio=totals.qty_ratio,
+        in_full_ratio=totals.in_full_ratio,
+        on_time_ratio=totals.on_time_ratio,
+        otif_ratio=totals.otif_ratio,
+        value_ratio=totals.value_ratio,
+        lines_ratio=totals.lines_ratio,
+    )
+
+
+def _dashboard_group(item: DashboardGroup) -> DashboardGroupResponse:
+    return DashboardGroupResponse(
+        key=item.key,
+        name=item.name,
+        detail_key=item.detail_key,
+        detail_name=item.detail_name,
+        label=item.label,
+        supplier_class=item.supplier_class,
+        item_class=item.item_class,
+        responsible=item.responsible,
+        totals=_otif(item.totals),
+    )
 
 
 # --- Endpoints ---
@@ -573,7 +741,54 @@ async def permissions(
     )
 
 
-@router.get("/reasons", response_model=list[ReasonResponse], dependencies=[_EITHER_GATE])
+@router.get("/dashboard", response_model=DashboardResponse, dependencies=[_ANY_GATE])
+@inject
+async def dashboard(
+    filters: FilterParams = _filters, service: SupplierServiceLevelService = _service
+) -> DashboardResponse:
+    """The cards of the period (the current month by default): quantities, purchase orders,
+    delivery time, OTIF, value and lines, and the same by C.O. Every filter narrows them."""
+
+    board = await service.dashboard(filters.build(service))
+    return DashboardResponse(
+        since=board.since,
+        until=board.until,
+        kpis=_otif(board.totals),
+        by_co=[_dashboard_group(item) for item in board.by_co],
+        as_of=board.as_of,
+    )
+
+
+@router.get("/dashboard/breakdown", response_model=BreakdownResponse, dependencies=[_ANY_GATE])
+@inject
+async def breakdown(
+    dimension: Dimension = _DIMENSION,
+    filters: FilterParams = _filters,
+    sort: GroupSort = _GROUP_SORT,
+    order: Order = _ORDER,
+    page: int = _PAGE,
+    size: int = _SIZE,
+    service: SupplierServiceLevelService = _service,
+) -> BreakdownResponse:
+    """A table of the dashboard: the lines grouped by C.O., supplier, reference, supplier ×
+    reference, C.O. × supplier, supplier class, reference class, supplier × reference class,
+    delay reason (late lines) or shortage reason (lines with something pending). ``filters``
+    says which filters a click on a row sets."""
+
+    result = await service.breakdown(
+        filters.build(service), dimension, sort, order == "desc", page, size
+    )
+    return BreakdownResponse(
+        dimension=result.dimension,
+        filters=list(DIMENSION_FILTERS[result.dimension]),
+        items=[_dashboard_group(item) for item in result.items],
+        total=result.total,
+        page=result.page,
+        size=result.size,
+    )
+
+
+@router.get("/reasons", response_model=list[ReasonResponse], dependencies=[_ANY_GATE])
 @inject
 async def list_reasons(
     kind: ReasonKind | None = _KIND,
@@ -585,7 +800,7 @@ async def list_reasons(
     return [_reason(item) for item in await service.reasons(kind, include_inactive)]
 
 
-@router.get("/reasons/responsibles", response_model=list[str], dependencies=[_EITHER_GATE])
+@router.get("/reasons/responsibles", response_model=list[str], dependencies=[_ANY_GATE])
 @inject
 async def list_responsibles(service: SupplierServiceLevelService = _service) -> list[str]:
     """Who answers for the active reasons (PROVEEDOR, JDH, COMPRAS, EXTERNO …)."""
@@ -631,7 +846,7 @@ async def update_reason(
     )
 
 
-@router.get("/options", response_model=OptionsResponse, dependencies=[_EITHER_GATE])
+@router.get("/options", response_model=OptionsResponse, dependencies=[_ANY_GATE])
 @inject
 async def options(
     filters: FilterParams = _filters, service: SupplierServiceLevelService = _service

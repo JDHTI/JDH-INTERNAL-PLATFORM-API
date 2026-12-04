@@ -23,6 +23,8 @@ from app.modules.supplier_service_level.application.access import SupplierServic
 from app.modules.supplier_service_level.application.service import SupplierServiceLevelService
 from app.modules.supplier_service_level.domain.entities import (
     DELAY,
+    DIMENSIONS,
+    GROUP_SORTS,
     LATE,
     LINE_SORTS,
     NO_ENTRY,
@@ -126,7 +128,8 @@ class World:
             ],
             entries=[
                 entry(self.on_time, date(2001, 5, 4)),
-                entry(self.late_short, date(2001, 5, 3), date(2001, 5, 7)),
+                # Late by its first delivery (on time is the first one, even partial).
+                entry(self.late_short, date(2001, 5, 7), date(2001, 5, 9)),
                 entry(self.rest, date(2001, 5, 8)),
                 entry(self.review, date(2001, 5, 6)),
             ],
@@ -212,8 +215,8 @@ async def test_the_job_copies_lines_with_their_entries_and_original_orders(world
     assert rows[world.on_time.line_key].status == ON_TIME
     late = rows[world.late_short.line_key]
     assert late.status == LATE and late.days_late == 1
-    assert late.line.first_entry_on == date(2001, 5, 3)
-    assert late.line.last_entry_on == date(2001, 5, 7)
+    assert late.line.first_entry_on == date(2001, 5, 7)
+    assert late.line.last_entry_on == date(2001, 5, 9)
     rest = rows[world.rest.line_key]
     assert rest.date_source == "automatica" and rest.original_document == world.doc["a"]
     assert rest.effective_date == date(2001, 5, 1) and rest.status == LATE
@@ -405,3 +408,47 @@ async def test_the_sql_counts_working_days_like_python() -> None:
                 assert found == deadline(start, days, business_days=True), (start, days)
     finally:
         await database.dispose()
+
+
+async def test_the_dashboard_counts_otif_by_order(world) -> None:
+    await _set_up(world)
+
+    board = await world.service.dashboard(world.mine(supplier=world.nit_a))
+
+    kpis = board.totals
+    # Orders a (on time by its first delivery, short), b (late, complete) and d (nothing came).
+    assert (kpis.orders, kpis.admitted, kpis.on_time, kpis.in_full, kpis.otif) == (3, 3, 1, 1, 0)
+    assert kpis.on_time_ratio == kpis.in_full_ratio == Decimal(1) / 3
+    assert kpis.otif_ratio == Decimal(1) / 9
+    assert (kpis.lines, kpis.lines_pending, kpis.lines_on_time, kpis.lines_late) == (4, 2, 1, 2)
+    assert (kpis.qty, kpis.qty_pending, kpis.value, kpis.value_pending) == (40, 14, 4000, 1400)
+    assert kpis.lines_ratio == Decimal("0.5") and kpis.items == 4
+    assert [(row.key, row.totals.orders) for row in board.by_co] == [("001", 3)]
+
+
+async def test_the_dashboard_tables_and_their_filters(world) -> None:
+    await _set_up(world)
+    mine = world.mine(supplier=world.nit_a)
+
+    suppliers = await world.service.breakdown(
+        world.mine(co="001"), "supplier", "value", True, 1, 50
+    )
+    by_class = await world.service.breakdown(mine, "item_class", "key", False, 1, 50)
+    a_only = await world.service.dashboard(world.mine(supplier_class="A"))
+    delay = await world.service.breakdown(mine, "delay_reason", "lines", True, 1, 50)
+    shortage = await world.service.breakdown(mine, "shortage_reason", "lines", True, 1, 50)
+    pairs = await world.service.breakdown(mine, "supplier_item", "key", False, 1, 50)
+
+    # 4,000 of 5,000 ordered in the period: supplier A (80 %); the other one D.
+    assert [(row.key, row.supplier_class) for row in suppliers.items] == [(world.nit_a, "A")]
+    assert [(row.key, row.totals.items) for row in by_class.items] == [("A", 3), ("D", 1)]
+    assert a_only.totals.lines == 4
+    assert [(row.name, row.totals.lines) for row in delay.items] == [("SIN MOTIVO", 2)]
+    assert [(row.name, row.totals.lines) for row in shortage.items] == [("SIN MOTIVO", 2)]
+    assert sorted(row.detail_key for row in pairs.items) == ["s1", "s2", "s3", "s5"]
+    for dimension in DIMENSIONS:
+        for sort in GROUP_SORTS:
+            await world.service.breakdown(mine, dimension, sort, True, 1, 5)
+    lines = await world.service.lines(world.mine(item_class="D"), "sku", False, 1, 50)
+    # Five references of 1,000 each: the first four reach 80 % (A), the last one is D.
+    assert [row.line.sku for row in lines.items] == ["s5"]

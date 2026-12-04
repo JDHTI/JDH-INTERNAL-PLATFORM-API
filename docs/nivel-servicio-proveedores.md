@@ -3,13 +3,14 @@
 Reemplaza el aplicativo propio del área (2026-12-03). Mide si los proveedores entregan las
 órdenes de compra a tiempo y completas, y guarda por qué no.
 
-Rutas bajo `/api/v1/supplier-service-level`. Hay dos vistas, cada una con su clave del catálogo
+Rutas bajo `/api/v1/supplier-service-level`. Hay tres vistas, cada una con su clave del catálogo
 (área por defecto `abastecimiento`):
 
 | Clave | Vista | `read` | `manage` |
 | --- | --- | --- | --- |
-| `nivel-servicio-proveedores` | Nivel de servicio (por ítem) | líneas, KPIs, motivos, opciones, novedades y tiempos de entrega | motivos de incumplimiento y de faltante, observaciones, corrección de la orden original, catálogo de motivos, tiempos de entrega |
-| `novedades-entrega-proveedores` | Novedades por incumplimiento de entrega (por orden) | órdenes con líneas incumplidas y sus líneas | motivo de incumplimiento a todas las líneas incumplidas de una o varias órdenes |
+| `nivel-servicio-proveedores` | Nivel de servicio (por ítem) | líneas, KPIs, motivos, opciones, novedades, tablero y tiempos de entrega | motivos de incumplimiento y de faltante, observaciones, corrección de la orden original, catálogo de motivos, tiempos de entrega |
+| `novedades-entrega-proveedores` | Novedades por incumplimiento de entrega (por orden) | órdenes con líneas incumplidas, sus líneas y el tablero | motivo de incumplimiento a todas las líneas incumplidas de una o varias órdenes |
+| `tablero-proveedores` | Tablero de proveedores (2026-12-04) | tablero, opciones y motivos; no ve líneas ni órdenes | — |
 
 `GET /permissions` es abierto y responde `can_manage` (gestiona la vista por ítem) y
 `can_manage_novelties` (asigna motivos por orden).
@@ -33,8 +34,10 @@ Rutas bajo `/api/v1/supplier-service-level`. Hay dos vistas, cada una con su cla
 ## Reglas
 
 1. **Periodo:** día de cumplido de la orden (hora de Bogotá). Por defecto, el mes en curso.
-2. **Fecha entrega real:** la primera y la última entrada de la línea. La línea se da por
-   entregada con su **última** entrada.
+2. **Fecha entrega real:** la primera y la última entrada de la línea.
+   - **A tiempo** se mide con la **primera** entrada, aunque traiga solo una parte (OTIF: «llega a
+     tiempo parcial», 2026-12-04).
+   - **Completa** («in full») es que no quede cantidad pendiente.
 3. **Fecha orden original:** cuando el proveedor entrega por partes, el resto va en otra orden
    cuyo «Docto. referencia» es la orden original. Hay cuatro casos (`date_source`):
 
@@ -53,7 +56,7 @@ Rutas bajo `/api/v1/supplier-service-level`. Hay dos vistas, cada una con su cla
 
    | Estado | Cuándo |
    | --- | --- |
-   | `cumplida` | la última entrada llegó hasta la fecha límite |
+   | `cumplida` | la primera entrada llegó hasta la fecha límite |
    | `incumplida` | llegó después; `days_late` dice cuántos días |
    | `sin_entrada` | no llegó nada |
    | `sin_tiempo` | el proveedor no tiene días de entrega en ese C.O. |
@@ -76,16 +79,74 @@ Las fracciones van de 0 a 1 y son `null` cuando no hay líneas o valor.
 
 ### Comprobado con el archivo del 2026-12-01
 
-De las 695 líneas con entrada y tiempo de entrega, llegaron a tiempo:
-- **81 %** contando días hábiles;
-- **70 %** contando días calendario.
+De las 695 líneas con entrada y tiempo de entrega, llegaron a tiempo por su primera entrada:
+- **82 %** contando días hábiles (572);
+- **71 %** contando días calendario (496).
 
-El tablero del área mostraba 78 % en su captura. **Por confirmar con el área** (revisión del
-2026-12-04):
+El tablero del área mostraba 78 % en su captura. **Por confirmar con el área:**
 - días hábiles o calendario, y si se descuentan festivos;
-- si la línea cuenta con la última o la primera entrada;
 - qué hacer con los proveedores sin tiempo de entrega;
 - si las «OCI» (importaciones) entran.
+
+## Tablero (`tablero-proveedores`, 2026-12-04)
+
+Como el tablero de Nivel de servicio interno: tarjetas, tablas que filtran en jerarquía y
+barras de OTIF por C.O.
+
+### Tarjetas (`GET /dashboard` → `kpis`)
+
+| Tarjeta | Campos | Indicador |
+| --- | --- | --- |
+| **Cantidades** | `qty` (solicitada), `qty_pending`, `qty_received` (entregada) | `qty_ratio` = entregada / solicitada |
+| **Órdenes de compra** | `orders` (emitidas), `in_full` (sin pendientes), `otif` (completas) | `in_full_ratio` = sin pendientes / emitidas |
+| **Tiempo de entrega** | `admitted` (órdenes admitidas), `on_time` (entregadas a tiempo), `late` (incumplidas) | `on_time_ratio` = a tiempo / admitidas |
+| **OTIF** | `on_time_ratio`, `in_full_ratio`, `value`, `value_pending` | `otif_ratio` = on time × in full |
+| **Valor** | `value` (solicitado), `value_pending`, `value_received` (entregado) | `value_ratio` = entregado / solicitado |
+| **Líneas** | `lines` (solicitadas), `lines_pending` (con pendiente), `lines_received` (entregadas) | `lines_ratio` = entregadas / solicitadas |
+
+Por orden:
+- **admitida:** el proveedor tiene días de entrega en el C.O.;
+- **a tiempo:** admitida y su primera entrada llegó hasta la fecha límite (una orden sin entradas
+  no está a tiempo);
+- **sin pendientes (in full):** ninguna línea queda con pendiente;
+- **completa (OTIF):** a tiempo y sin pendientes.
+
+Se suman también `lines_on_time`, `lines_late`, `items` (referencias) y `suppliers`.
+
+`by_co` trae las mismas sumas por C.O.: el detalle por C.O. y las barras horizontales del OTIF
+(`on_time_ratio`, `in_full_ratio` y `otif_ratio` de cada una).
+
+### Tablas (`GET /dashboard/breakdown?dimension=…`)
+
+Mismos filtros que las líneas, más `sort` (`value`, `value_pending`, `lines`, `orders`,
+`on_time`, `in_full`, `otif`, `name`, `key`), `order`, `page` y `size`. Cada fila trae `key`,
+`name`, `detail_key` y `detail_name` (en los pares), `label`, `supplier_class`, `item_class`,
+`responsible` (en motivos) y `totals` con las mismas sumas y fracciones de las tarjetas.
+
+La respuesta trae `filters`: los filtros que pone un clic en la fila (`key` → el primero,
+`detail_key` → el segundo). Así se arma la jerarquía:
+
+| Tabla | `dimension` | Clic filtra |
+| --- | --- | --- |
+| Valor por proveedor | `supplier` | `supplier` |
+| Descripción ítem por ABCD | `item` (con `item_class`) | `sku` |
+| Proveedor × ítem | `supplier_item` | `supplier` + `sku` |
+| C.O. × proveedor | `co_supplier` | `co` + `supplier` |
+| Clasificación general de proveedores ABCD | `supplier_class` (`totals.suppliers` es el recuento) | `supplier_class` |
+| Recuento general de referencias por ABCD | `item_class` (`totals.items` es el recuento) | `item_class` |
+| Clasificación por proveedor ABCD desglosado | `supplier_item_class` (proveedor × clase de sus referencias) | `supplier` + `item_class` |
+| Motivos por incumplimiento | `delay_reason` (solo líneas incumplidas; sin motivo es `key` null) | `delay_reason` (`none` si es null) |
+| Motivos faltantes | `shortage_reason` (solo líneas con pendiente) | `shortage_reason` (`none` si es null) |
+| Detalle por C.O. | `co` | `co` |
+
+**ABCD:**
+- Proveedores (NIT) y referencias se ordenan por el valor solicitado **del periodo**.
+- Cortes: A hasta 80 % acumulado, B hasta 95 %, C hasta 99 % y D el resto
+  (`SUPPLIER_SERVICE_LEVEL_ABCD_CUTS`).
+- La clasificación usa solo el periodo, no los demás filtros: filtrar por una clase no cambia la
+  clase de nadie.
+
+**Limpiar filtros:** limpia todo menos el periodo (comportamiento de la UI).
 
 ## Endpoints
 
@@ -102,6 +163,9 @@ El tablero del área mostraba 78 % en su captura. **Por confirmar con el área**
 | `delay_reason`, `shortage_reason` | id del motivo, o `none` para las líneas que aplican y no tienen motivo |
 | `pending` | `true`: solo líneas con cantidad pendiente |
 | `dates_to_review` | `true`: solo las fechas por revisar |
+| `sku` | una referencia exacta |
+| `supplier_class`, `item_class` | clase ABCD (A–D) del proveedor o de la referencia en el periodo |
+| `delay_responsible`, `shortage_responsible` | responsable del motivo de las líneas incumplidas o con pendiente |
 
 «Faltantes sin motivo» es `shortage_reason=none`.
 
@@ -193,5 +257,5 @@ El tablero del área mostraba 78 % en su captura. **Por confirmar con el área**
 2. Cargar los tiempos de entrega con `POST /lead-times/upload` y el libro del área.
 3. Correr a mano `supplier-orders-history` y después `supplier-service-level-sync`, unas 6 veces
    para traer la historia desde 2024.
-4. En `/ti/administracion/permisos`, dar a los roles del área `read` o `manage` sobre las dos
-   claves.
+4. En `/ti/administracion/permisos`, dar a los roles del área `read` o `manage` sobre las tres
+   claves (`tablero-proveedores` solo tiene `read`).

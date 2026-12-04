@@ -278,6 +278,14 @@ MODULES: tuple[Module, ...] = (
         ("abastecimiento",),
         "Órdenes de compra entregadas fuera de tiempo y su motivo, por orden",
     ),
+    # Its dashboard (2026-12-04): OTIF, value, lines, ABCD of suppliers and references, reasons
+    # and C.O.; read only.
+    Module(
+        "tablero-proveedores",
+        "Tablero de proveedores",
+        ("abastecimiento",),
+        "OTIF, cantidades, valor y líneas por proveedor, referencia, clase ABCD, motivo y C.O.",
+    ),
     # The month's settlement of the supplier supports (2026-11-24): BI only. ``read`` sees and
     # downloads it, ``manage`` recalculates and closes; the area's leader reopens.
     Module(

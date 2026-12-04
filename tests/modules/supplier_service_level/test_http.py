@@ -15,7 +15,7 @@ from app.modules.areas.application.dto import CreateAreaCommand
 from app.modules.areas.application.service import AreaService
 from app.modules.identity.presentation.principal import get_current_principal
 from app.modules.supplier_service_level.application.service import SupplierServiceLevelService
-from app.modules.supplier_service_level.domain.entities import Totals
+from app.modules.supplier_service_level.domain.entities import OtifTotals, Totals
 from app.modules.supplier_service_level.domain.ports import FilterChoices, LeadTimePage
 from tests.modules.fakes import FakeAreaRepository, FakeDirectory
 from tests.modules.supplier_service_level.fakes import NOW, TODAY, FakeSource
@@ -53,6 +53,12 @@ class StubRepository:
 
     async def lead_times(self, co, q, limit, offset):
         return LeadTimePage([], 0)
+
+    async def dashboard_totals(self, filters):
+        return OtifTotals()
+
+    async def dashboard_groups(self, filters, dimension, sort, descending, limit, offset):
+        return [], 0
 
 
 class World:
@@ -170,3 +176,23 @@ def test_a_reader_of_the_service_level_cannot_give_reasons(client, world) -> Non
 
     assert body["total"] == 0 and body["kpis"]["lines_ratio"] is None
     assert assign.status_code == 403
+
+
+def test_the_dashboard_reader_sees_the_dashboard_and_not_the_lines(client, world) -> None:
+    world.caller = world.member("gerencia@jdh.com.co", [("tablero-proveedores", "read")])
+
+    board = client.get(f"{BASE}/dashboard")
+    table = client.get(
+        f"{BASE}/dashboard/breakdown",
+        params={"dimension": "supplier_item", "supplier_class": "A", "sort": "otif"},
+    )
+    options = client.get(f"{BASE}/options")
+    reasons = client.get(f"{BASE}/reasons")
+
+    assert board.status_code == 200 and board.json()["kpis"]["otif_ratio"] is None
+    assert table.status_code == 200 and table.json()["filters"] == ["supplier", "sku"]
+    assert options.status_code == reasons.status_code == 200
+    assert client.get(f"{BASE}/lines").status_code == 403
+    assert client.get(f"{BASE}/orders").status_code == 403
+    permissions = client.get(f"{BASE}/permissions").json()
+    assert permissions["modules"]["tablero-proveedores"] == {"can_read": True, "can_manage": False}
