@@ -319,10 +319,12 @@ def test_non_managers_can_read_but_not_edit(outsider_api) -> None:
     assert client.get(f"{BASE}/products/options").status_code == 200
     assert client.get(f"{BASE}/products/margins/template").status_code == 200
     # The UI offers the edits only to whoever may make them.
-    assert client.get(f"{BASE}/permissions").json() == {"can_manage": False}
+    # The views and margins follow the read gates, open in these tests (see
+    # test_view_permissions_http.py for the closed ones).
+    assert client.get(f"{BASE}/permissions").json()["can_manage"] is False
 
 
 def test_managers_are_told_they_may_edit(api) -> None:
     client, _ = api
 
-    assert client.get(f"{BASE}/permissions").json() == {"can_manage": True}
+    assert client.get(f"{BASE}/permissions").json()["can_manage"] is True

@@ -14,7 +14,7 @@ from fastapi import APIRouter, Depends, File, Query, Response, UploadFile
 from pydantic import BaseModel, ConfigDict, Field
 
 from app.app_container import ApplicationContainer
-from app.modules.areas.presentation.dependencies import require_permission
+from app.modules.areas.presentation.dependencies import has_permission, require_permission
 from app.modules.commercial_masters.application.employee_prices import EmployeePriceService
 from app.modules.commercial_masters.application.price_increases import (
     MAX_DATED_AT_ONCE,
@@ -72,6 +72,21 @@ router = APIRouter(
         )
     ]
 )
+# What the products master shows beyond its catalog (2026-12-04): each view and the margins
+# have their own permission, granted role by role (Comercial's advisors have none). The costs
+# screens of Abastecimiento (``acumulado-alzas``, ``alzas-proveedor``) read the same history.
+MARGINS = "productos-margenes"
+INCREASES = "productos-alzas"
+INCREASE_ANALYSIS = "productos-analisis-alzas"
+INCREASE_LOADS = "productos-lotes-alzas"
+_HISTORY_GATE = Depends(require_permission(INCREASES, "acumulado-alzas", "alzas-proveedor"))
+_OPTIONS_GATE = Depends(
+    require_permission(INCREASES, INCREASE_ANALYSIS, "acumulado-alzas", "alzas-proveedor")
+)
+_ANALYSIS_GATE = Depends(require_permission(INCREASE_ANALYSIS, "acumulado-alzas"))
+_LOADS_GATE = Depends(require_permission(INCREASE_LOADS, "acumulado-alzas"))
+_MARGINS_GATE = Depends(require_permission(MARGINS))
+_sees_margins = Depends(has_permission(MARGINS))
 _service = Depends(Provide[ApplicationContainer.v1_container.commercial_master_service])
 _increases = Depends(Provide[ApplicationContainer.v1_container.price_increase_service])
 _employee_prices = Depends(Provide[ApplicationContainer.v1_container.employee_price_service])
@@ -312,7 +327,12 @@ class MarginReportResponse(BaseModel):
     changes_truncated: bool
 
 
-def _product(product: Product) -> ProductResponse:
+def _product(product: Product, sees_margins: bool = True) -> ProductResponse:
+    """The product; without ``productos-margenes`` (2026-12-04) its margins, their notes and
+    stamps and the liquor tax come empty (``has_margin`` stays: it only says one is set)."""
+
+    if not sees_margins:
+        return _product(product).model_copy(update=dict.fromkeys(_MARGIN_FIELDS))
     margins = product.margins
     return ProductResponse(
         id=product.id,
@@ -348,6 +368,23 @@ def _product(product: Product) -> ProductResponse:
         liquor_tax_coast=product.liquor_tax_coast,
         liquor_tax_group=product.liquor_tax_group,
     )
+
+
+# What ``productos-margenes`` opens in a product (see :func:`_product`).
+_MARGIN_FIELDS = (
+    "margin_list",
+    "margin_wholesale",
+    "margin_mass_food",
+    "margin_market",
+    "margin_employee",
+    "margin_notes",
+    "margin_source",
+    "margin_updated_by",
+    "margin_updated_at",
+    "liquor_tax",
+    "liquor_tax_coast",
+    "liquor_tax_group",
+)
 
 
 def _report(report: MarginReport) -> MarginReportResponse:
@@ -534,15 +571,19 @@ async def list_products(
     page: int = _PAGE,
     size: int = _SIZE,
     _: Principal = _principal,
+    sees_margins: bool = _sees_margins,
     service: CommercialMasterService = _service,
 ) -> PageResponse[ProductResponse]:
     """Search products by SKU, description, brand, category, supplier, active flag, margin and
     liquor consumption tax. ``category`` and ``commercial_supplier_code`` take the values of
     ``/products/options``.
 
-    Active products come first, then the inactive ones.
+    Active products come first, then the inactive ones. Without ``productos-margenes``
+    (2026-12-04) the margins and the liquor tax come empty and their filters are ignored.
     """
 
+    if not sees_margins:
+        has_margin = has_consumption_tax = None
     result = await service.list_products(
         q,
         brand,
@@ -555,7 +596,7 @@ async def list_products(
         has_consumption_tax=has_consumption_tax,
     )
     return PageResponse(
-        items=[_product(item) for item in result.items],
+        items=[_product(item, sees_margins) for item in result.items],
         total=result.total,
         page=result.page,
         size=result.size,
@@ -569,6 +610,14 @@ class MasterPermissionsResponse(BaseModel):
     # ``manage`` on ``maestros`` in BI (or a platform administrator). Reading is open to whoever
     # has the module in any area where it is on.
     can_manage: bool
+    # What the products master shows beyond its catalog (2026-12-04), in any area: the
+    # margins and liquor tax (``productos-margenes``), the increase history
+    # (``productos-alzas``), its analysis (``productos-analisis-alzas``) and the SIESA loads
+    # (``productos-lotes-alzas``).
+    can_see_margins: bool = False
+    can_see_increases: bool = False
+    can_see_increase_analysis: bool = False
+    can_see_increase_loads: bool = False
 
 
 @router.get(
@@ -580,10 +629,21 @@ class MasterPermissionsResponse(BaseModel):
 async def master_permissions(
     principal: Principal = _principal,
     service: CommercialMasterService = _service,
+    margins: bool = Depends(has_permission(MARGINS)),
+    increases: bool = Depends(has_permission(INCREASES)),
+    analysis: bool = Depends(has_permission(INCREASE_ANALYSIS)),
+    loads: bool = Depends(has_permission(INCREASE_LOADS)),
 ) -> MasterPermissionsResponse:
-    """Whether the caller edits the masters (``can_manage``); the UI offers the edits with it."""
+    """Whether the caller edits the masters (``can_manage``), and what the products master
+    shows them beyond the catalog; the UI offers the views and columns with it."""
 
-    return MasterPermissionsResponse(can_manage=await service.can_manage(principal))
+    return MasterPermissionsResponse(
+        can_manage=await service.can_manage(principal),
+        can_see_margins=margins,
+        can_see_increases=increases,
+        can_see_increase_analysis=analysis,
+        can_see_increase_loads=loads,
+    )
 
 
 class ProductSupplierOptionResponse(BaseModel):
@@ -657,6 +717,8 @@ class EmployeePriceListResponse(BaseModel):
     "/products/employee-prices",
     response_model=EmployeePriceListResponse,
     summary="JDH employee price list",
+    # It carries the MDE1 cost and the margin of every product (2026-12-04).
+    dependencies=[_MARGINS_GATE],
 )
 @inject
 async def employee_prices(
@@ -686,6 +748,7 @@ async def employee_prices(
     summary="Margin template",
     response_class=Response,
     responses={200: {"content": {_XLSX: {}}}},
+    dependencies=[_MARGINS_GATE],
 )
 @inject
 async def margin_template(
@@ -919,6 +982,7 @@ class FilterOptionsResponse(BaseModel):
     "/price-increases/options",
     response_model=FilterOptionsResponse,
     summary="Suppliers and months of the price increase history",
+    dependencies=[_OPTIONS_GATE],
 )
 @inject
 async def price_increase_options(
@@ -950,6 +1014,7 @@ _INSTALLATION = Query(default=None, max_length=10, description="SIESA installati
     "/price-increases/analysis",
     response_model=AnalysisPageResponse,
     summary="How much each reference moved in a period",
+    dependencies=[_ANALYSIS_GATE],
 )
 @inject
 async def price_increase_analysis(
@@ -1013,6 +1078,7 @@ async def price_increase_analysis(
     "/price-increases",
     response_model=PriceIncreasePageResponse,
     summary="Price increase history",
+    dependencies=[_HISTORY_GATE],
 )
 @inject
 async def list_price_increases(
@@ -1102,7 +1168,11 @@ class MarkLoadedResponse(BaseModel):
     skipped: int
 
 
-@router.get("/price-increases/export", summary="The history as the area's workbook")
+@router.get(
+    "/price-increases/export",
+    summary="The history as the area's workbook",
+    dependencies=[_HISTORY_GATE],
+)
 @inject
 async def export_price_increases(
     q: str | None = Query(default=None, max_length=100),
@@ -1135,6 +1205,7 @@ async def export_price_increases(
     "/price-increases/upload",
     response_model=PriceIncreaseReportResponse,
     summary="Upsert the area's price increase workbook",
+    dependencies=[_HISTORY_GATE],
     description=(
         "multipart/form-data with `file` (.xlsx, the `Acumulado Alza Precios` layout, as the "
         "export writes it). Rows are upserted by Referencia, Fecha de Incremento, Fecha de "
@@ -1167,6 +1238,7 @@ async def upload_price_increases(
     "/price-increases/system-date",
     response_model=MarkLoadedResponse,
     summary="Mark pending increases as loaded in SIESA, without a load",
+    dependencies=[_HISTORY_GATE],
 )
 @inject
 async def mark_price_increases_loaded(
@@ -1304,6 +1376,8 @@ def _load(load: SiesaLoad) -> LoadDetailResponse:
     "/price-increases/siesa-loads",
     response_model=LoadResultResponse,
     summary="Generate a SIESA load of pending increases",
+    # Generated from the history, where the pending increases are picked.
+    dependencies=[_HISTORY_GATE],
 )
 @inject
 async def generate_siesa_load(
@@ -1339,7 +1413,12 @@ async def generate_siesa_load(
     )
 
 
-@router.get("/price-increases/siesa-loads", response_model=LoadPageResponse, summary="SIESA loads")
+@router.get(
+    "/price-increases/siesa-loads",
+    response_model=LoadPageResponse,
+    summary="SIESA loads",
+    dependencies=[_LOADS_GATE],
+)
 @inject
 async def siesa_loads(
     status_filter: LoadStatus | None = Query(default=None, alias="status"),  # noqa: B008
@@ -1366,13 +1445,18 @@ async def siesa_loads(
     "/price-increases/siesa-loads/{load_id}",
     response_model=LoadDetailResponse,
     summary="A SIESA load and its quotations",
+    dependencies=[_LOADS_GATE],
 )
 @inject
 async def siesa_load(load_id: UUID, service: SiesaLoadService = _loads) -> LoadDetailResponse:
     return _load(await service.get(load_id))
 
 
-@router.get("/price-increases/siesa-loads/{load_id}/file", summary="A SIESA load's file")
+@router.get(
+    "/price-increases/siesa-loads/{load_id}/file",
+    summary="A SIESA load's file",
+    dependencies=[_LOADS_GATE],
+)
 @inject
 async def siesa_load_file(
     load_id: UUID,
@@ -1397,6 +1481,7 @@ async def siesa_load_file(
     "/price-increases/siesa-loads/{load_id}/confirm",
     response_model=LoadDetailResponse,
     summary="Confirm a load was loaded in SIESA",
+    dependencies=[_LOADS_GATE],
 )
 @inject
 async def confirm_siesa_load(
@@ -1415,6 +1500,7 @@ async def confirm_siesa_load(
     "/price-increases/siesa-loads/{load_id}/void",
     response_model=LoadDetailResponse,
     summary="Void a load that was not loaded",
+    dependencies=[_LOADS_GATE],
 )
 @inject
 async def void_siesa_load(
@@ -1429,6 +1515,7 @@ async def void_siesa_load(
     "/price-increases/{increase_id}",
     response_model=PriceIncreaseResponse,
     summary="Set the day SIESA got an increase",
+    dependencies=[_HISTORY_GATE],
 )
 @inject
 async def set_price_increase_system_date(
@@ -1448,11 +1535,13 @@ async def set_price_increase_system_date(
 async def get_product(
     sku: str,
     _: Principal = _principal,
+    sees_margins: bool = _sees_margins,
     service: CommercialMasterService = _service,
 ) -> ProductResponse:
-    """One product with its margins and liquor tax."""
+    """One product with its margins and liquor tax; without ``productos-margenes`` they come
+    empty (2026-12-04). The edits below are for the masters managers, who see them."""
 
-    return _product(await service.get_product(sku))
+    return _product(await service.get_product(sku), sees_margins)
 
 
 @router.patch("/products/{sku}", response_model=ProductResponse, summary="Update a product")
