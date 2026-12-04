@@ -127,7 +127,8 @@ class WarehouseQuotationSource:
             'SELECT "nit", "id_sucursal", "razon_social", "cod_canal", "canal", '
             '"lista_precio_id", "lista_precio", "cod_co_factura", "cod_vendedor", '
             f'"nombre_vendedor", "estado", "estado_sucursal" FROM {self._view("clientes")} '
-            'WHERE "nit" = ANY($1::text[])',
+            # By branch id: a tie in the majority goes to the first branch (2026-12-04).
+            'WHERE "nit" = ANY($1::text[]) ORDER BY "nit", "id_sucursal"',
             list(nits),
         )
         return [
@@ -160,7 +161,11 @@ class WarehouseQuotationSource:
         return int(rows[0]["clientes_activos_asignados"])
 
     async def last_sales(
-        self, nit: str, months: int, branch_id: str | None = None
+        self,
+        nit: str,
+        months: int,
+        branch_id: str | None = None,
+        seller_scope: Sequence[str] | None = None,
     ) -> list[LastSale]:
         """The last price of every SKU sold to the customer (all branches, or only
         ``branch_id`` for a quotation by branch) in the window.
@@ -177,12 +182,19 @@ class WarehouseQuotationSource:
         through a sub-query, the planner walks a whole year of the company's sales by date
         (2.3 million lines) and filters the customer after, which on a cold cache passed the
         30 s limit; by key it reads only the customer's lines through their index.
+
+        ``seller_scope`` (2026-12-04): only the branches whose seller is one of these codes,
+        a restricted person's; ``None`` reads them all.
         """
 
-        return await self.group_last_sales([nit], months, branch_id)
+        return await self.group_last_sales([nit], months, branch_id, seller_scope)
 
     async def group_last_sales(
-        self, nits: Sequence[str], months: int, branch_id: str | None = None
+        self,
+        nits: Sequence[str],
+        months: int,
+        branch_id: str | None = None,
+        seller_scope: Sequence[str] | None = None,
     ) -> list[LastSale]:
         """:meth:`last_sales` over every branch of these NITs (a business group)."""
 
@@ -192,9 +204,11 @@ class WarehouseQuotationSource:
             row["cliente_key"]
             for row in await self._fetch(
                 f'SELECT "cliente_key" FROM {self._view("clientes")} WHERE "nit" = ANY($1::text[])'
-                ' AND ($2::text IS NULL OR "id_sucursal" = $2::text)',
+                ' AND ($2::text IS NULL OR "id_sucursal" = $2::text)'
+                ' AND ($3::text[] IS NULL OR btrim("cod_vendedor") = ANY($3::text[]))',
                 list(nits),
                 branch_id,
+                list(seller_scope) if seller_scope is not None else None,
             )
         ]
         if not keys:
@@ -605,6 +619,21 @@ class WarehouseQuotationSource:
             term,
         )
         return _price_list(rows[0]) if rows else None
+
+    async def seller_price_lists(self, seller_codes: Sequence[str]) -> set[str]:
+        """The lists of the active branches of these sellers (2026-12-04): the ones a
+        restricted person may find for a list update."""
+
+        if not seller_codes:
+            return set()
+        rows = await self._fetch(
+            f'SELECT DISTINCT btrim("lista_precio_id") AS code FROM {self._view("clientes")}'
+            ' WHERE btrim("cod_vendedor") = ANY($1::text[])'
+            " AND \"estado\" = 'A' AND \"estado_sucursal\" = 'A'"
+            ' AND "lista_precio_id" IS NOT NULL',
+            list(seller_codes),
+        )
+        return {row["code"] for row in rows if row["code"]}
 
     async def list_branches(self, price_list_id: str) -> list[Branch]:
         """Every branch assigned to a list (``consumo.clientes``), with its NIT and key."""

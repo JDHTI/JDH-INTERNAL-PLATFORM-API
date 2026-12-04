@@ -185,6 +185,8 @@ class FakeSupportRepository:
         self.loads: list[LoadPlan] = []
         # Customer NIT -> its salesperson code (the customers master).
         self.salespeople: dict[str, str] = {}
+        # (NIT, branch) -> that branch's salesperson code, when it is not the NIT's.
+        self.branch_salespeople: dict[tuple[str, str], str] = {}
         # Customer NIT -> its business group.
         self.groups: dict[str, str] = {}
 
@@ -370,9 +372,22 @@ class FakeSupportRepository:
         nit, group = data.customer_nit, data.customer_group
         if nit is None and not group:
             return True
-        if nit is not None and self.salespeople.get(nit) in codes:
+        if nit is not None and data.customer_branch_id:
+            # A NIT-sucursal support: only that branch's seller (2026-12-04).
+            if self._branch_seller(nit, data.customer_branch_id) in codes:
+                return True
+        elif nit is not None and self._sellers_of(nit) & set(codes):
             return True
         return bool(group and (nit is None or data.group_wide) and self._has_group(group, codes))
+
+    def _branch_seller(self, nit: str, branch_id: str) -> str | None:
+        return self.branch_salespeople.get((nit, branch_id), self.salespeople.get(nit))
+
+    def _sellers_of(self, nit: str) -> set[str]:
+        sellers = {code for (owner, _), code in self.branch_salespeople.items() if owner == nit}
+        if nit in self.salespeople:
+            sellers.add(self.salespeople[nit])
+        return sellers
 
     def _has_group(self, group: str, codes) -> bool:
         return any(
@@ -382,7 +397,10 @@ class FakeSupportRepository:
         )
 
     async def customers_of(self, nits, salesperson_codes) -> set[str]:
-        return {nit for nit in nits if self.salespeople.get(nit) in set(salesperson_codes)}
+        return {nit for nit in nits if self._sellers_of(nit) & set(salesperson_codes)}
+
+    async def branch_of(self, nit, branch_id, salesperson_codes) -> bool:
+        return self._branch_seller(nit, branch_id) in set(salesperson_codes)
 
     async def in_groups_of(self, group, salesperson_codes) -> bool:
         return self._has_group(group, salesperson_codes)

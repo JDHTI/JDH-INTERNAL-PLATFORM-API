@@ -231,11 +231,23 @@ class FakeWarehouse:
         self._check()
         return self.list_customers
 
-    async def last_sales(self, nit, months, branch_id=None):
+    def _scoped(self, key, seller_scope):
+        """The sales of ``key``; with a seller scope, those stored as ``key|code`` for its
+        codes when the test set any (the branches of those sellers), else the key's."""
+
+        if seller_scope is not None:
+            scoped = [f"{key}|{code}" for code in seller_scope if f"{key}|{code}" in self.sales]
+            if scoped or any(name.startswith(f"{key}|") for name in self.sales):
+                return [sale for name in scoped for sale in self.sales[name]]
+        return list(self.sales.get(key, []))
+
+    async def last_sales(self, nit, months, branch_id=None, seller_scope=None):
         self._check()
+        if seller_scope is not None:
+            self.calls.append(("seller_scope", tuple(seller_scope)))
         if branch_id is None:
             self.calls.append(("last_sales", nit, months))
-            return list(self.sales.get(nit, []))
+            return self._scoped(nit, seller_scope)
         self.calls.append(("last_sales", nit, months, branch_id))
         return list(self.sales.get(f"{nit}/{branch_id}", []))
 
@@ -243,15 +255,26 @@ class FakeWarehouse:
         self._check()
         return [replace(item, nit=nit) for nit in nits for item in self.branch_rows.get(nit, [])]
 
-    async def group_last_sales(self, nits, months):
+    async def group_last_sales(self, nits, months, branch_id=None, seller_scope=None):
         self._check()
         self.calls.append(("group_last_sales", tuple(nits), months))
+        if seller_scope is not None:
+            self.calls.append(("seller_scope", tuple(seller_scope)))
         latest: dict[str, LastSale] = {}
         for nit in nits:
-            for item in self.sales.get(nit, []):
+            for item in self._scoped(nit, seller_scope):
                 if item.sku not in latest or item.net_price > latest[item.sku].net_price:
                     latest[item.sku] = item
         return list(latest.values())
+
+    async def seller_price_lists(self, seller_codes):
+        self._check()
+        return {
+            branch.price_list_id
+            for rows in [*self.branch_rows.values(), *self.list_branch_rows.values()]
+            for branch in rows
+            if branch.salesperson_code in set(seller_codes) and branch.price_list_id
+        }
 
     async def costs(self, skus, plan):
         self._check()
@@ -395,7 +418,8 @@ class FakeMasters:
         latest = getattr(self, "latest", {})
         return {sku: latest[sku] for sku in skus if sku in latest}
 
-    async def customers(self, seller_codes, q, page, size):
+    async def customers(self, seller_codes, q, page, size, *, internal=()):
+        self.internal_asked = tuple(internal)
         items = [
             item
             for item in self.options

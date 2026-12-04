@@ -67,7 +67,7 @@ async def test_last_sales_bound_by_customer_and_window() -> None:
     assert connection.timeout == 90
 
     keys_query, keys_args = connection.queries[0]
-    assert '"consumo"."clientes"' in keys_query and keys_args == (["900315138"], None)
+    assert '"consumo"."clientes"' in keys_query and keys_args == (["900315138"], None, None)
     # The sales are bound by the customer's keys, so the planner uses their index.
     query, args = connection.queries[1]
     assert '"consumo"."ventas"' in query and 'v."cliente_key" = ANY($1::text[])' in query
@@ -90,8 +90,22 @@ async def test_a_branch_quotation_reads_that_branch_sales_only() -> None:
     await source.last_sales("900315138", 6, "002")
 
     keys_query, keys_args = connection.queries[0]
-    assert '"id_sucursal" = $2::text' in keys_query and keys_args == (["900315138"], "002")
+    assert '"id_sucursal" = $2::text' in keys_query and keys_args == (["900315138"], "002", None)
     assert connection.queries[1][1] == (["K2"], 6)
+
+
+async def test_a_restricted_person_reads_only_their_branches_sales() -> None:
+    """2026-12-04: the sales of a salesperson's quotation are those of the branches whose
+    seller is theirs, not every branch of the NIT (SERVICIOS JDH's or another seller's)."""
+
+    connection = FakeConnection(responses=[[{"cliente_key": "K1"}], []])
+    source = WarehouseQuotationSource(connection, "consumo", sales_timeout=90)
+
+    await source.last_sales("811021097", 12, seller_scope=("0493",))
+
+    keys_query, keys_args = connection.queries[0]
+    assert 'btrim("cod_vendedor") = ANY($3::text[])' in keys_query
+    assert keys_args == (["811021097"], None, ["0493"])
 
 
 async def test_a_list_last_sales_get_the_sales_limit_unless_given_one() -> None:

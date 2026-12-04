@@ -432,7 +432,11 @@ class SupplierSupportService:
         nit, group = data.customer_nit, data.customer_group
         if codes and nit is None and not group:
             return  # a general support
-        if nit is not None and nit in await self.repository.customers_of([nit], codes):
+        if nit is not None and data.customer_branch_id:
+            # A NIT-sucursal support: only that branch's seller (2026-12-04).
+            if await self.repository.branch_of(nit, data.customer_branch_id, codes):
+                return
+        elif nit is not None and nit in await self.repository.customers_of([nit], codes):
             return
         # A business group's support: seen by whoever has a customer of the group.
         if group and (nit is None or data.group_wide) and codes:

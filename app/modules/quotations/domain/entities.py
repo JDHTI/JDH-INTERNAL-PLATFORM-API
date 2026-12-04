@@ -29,6 +29,10 @@ class QuotationPolicy:
     # How close inventory cost, quotation and latest price increase must be to agree
     # (2026-12-04, :func:`pricing.costs_converge`); ``QUOTATIONS_COST_CONVERGENCE_PCT`` / 100.
     cost_convergence: Decimal = Decimal("0.02")
+    # Seller codes that are the company's own accounts, not salespeople (SERVICIOS JDH, JDH
+    # MARKET…, 2026-12-04): they never decide a customer's context while a commercial branch
+    # exists, and only administrators see their branches (``SALES_INTERNAL_ACCOUNTS``).
+    internal_accounts: frozenset[str] = frozenset()
 
 
 @dataclass(frozen=True)
@@ -107,6 +111,11 @@ class CustomerContext:
     # A quotation by branch (2026-11-24): only that branch decides the list, channel, center
     # and seller, its sales are the window, and its NIT-sucursal supports apply.
     customer_branch_id: str | None = None
+    # A restricted person's seller codes (2026-12-04): the sales, the branches and the
+    # NIT-sucursal supports are only those of the branches with these codes. ``None``: all.
+    seller_scope: tuple[str, ...] | None = None
+    # The branches that decided the context (the restricted person's own ones).
+    scope_branches: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -709,6 +718,10 @@ class Quotation:
     group_customers: int | None = None
     # Quoted to one branch of the customer (2026-11-24); ``None`` is the NIT as a whole.
     customer_branch_id: str | None = None
+    # The seller codes of a restricted creator (a salesperson or a coordinator, 2026-12-04):
+    # every rebuild reads only the branches of these codes, whoever refreshes it. ``None``:
+    # the whole customer (or list), as for BI and directors.
+    seller_scope: tuple[str, ...] | None = None
 
     @property
     def is_temporary_customer(self) -> bool:

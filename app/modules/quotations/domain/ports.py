@@ -52,16 +52,27 @@ class WarehouseSource(Protocol):
     async def price_list_customers(self, price_list_id: str) -> int | None: ...
 
     async def last_sales(
-        self, nit: str, months: int, branch_id: str | None = None
+        self,
+        nit: str,
+        months: int,
+        branch_id: str | None = None,
+        seller_scope: Sequence[str] | None = None,
     ) -> list[LastSale]:
-        """The customer's last sales; with ``branch_id``, that branch's only."""
+        """The customer's last sales; with ``branch_id``, that branch's only; with
+        ``seller_scope``, only the branches of those seller codes (2026-12-04)."""
         ...
 
     async def group_branches(self, nits: Sequence[str]) -> list[Branch]:
         """Every branch of these NITs, each with its ``nit`` (a business group)."""
         ...
 
-    async def group_last_sales(self, nits: Sequence[str], months: int) -> list[LastSale]:
+    async def group_last_sales(
+        self,
+        nits: Sequence[str],
+        months: int,
+        branch_id: str | None = None,
+        seller_scope: Sequence[str] | None = None,
+    ) -> list[LastSale]:
         """:meth:`last_sales` over every branch of these NITs (a business group)."""
         ...
 
@@ -98,6 +109,10 @@ class WarehouseSource(Protocol):
     async def price_lists(self, q: str, limit: int = 50) -> list[PriceListInfo]: ...
 
     async def price_list(self, code: str) -> PriceListInfo | None: ...
+
+    async def seller_price_lists(self, seller_codes: Sequence[str]) -> set[str]:
+        """The lists of these sellers' active branches (a restricted person's)."""
+        ...
 
     async def list_branches(self, price_list_id: str) -> list[Branch]: ...
 
@@ -136,8 +151,17 @@ class MasterSource(Protocol):
         ...
 
     async def customers(
-        self, seller_codes: Sequence[str] | None, q: str | None, page: int, size: int
-    ) -> CustomerPage: ...
+        self,
+        seller_codes: Sequence[str] | None,
+        q: str | None,
+        page: int,
+        size: int,
+        *,
+        internal: Sequence[str] = (),
+    ) -> CustomerPage:
+        """Customers by NIT; ``internal`` are the company's own seller accounts, never
+        shown as a customer's seller while a commercial one exists (2026-12-04)."""
+        ...
 
     async def business_groups(
         self, seller_codes: Sequence[str] | None, q: str | None, page: int, size: int
