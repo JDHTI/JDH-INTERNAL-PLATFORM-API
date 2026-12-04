@@ -386,6 +386,7 @@ Agregar una `Rule` en `app/core/rate_policy.py` y regenerar la tabla de abajo co
 | `POST` | `/v1/pqrsf/internal-requests` | `relaxed` |  |
 | `GET` | `/v1/pqrsf/internal-requests/catalog` | `read` |  |
 | `GET` | `/v1/pqrsf/internal-requests/suppliers` | `read` |  |
+| `GET` | `/v1/pqrsf/om/options` | `read` |  |
 | `GET` | `/v1/pqrsf/om/settings` | `read` |  |
 | `PUT` | `/v1/pqrsf/om/settings` | `relaxed` |  |
 | `GET` | `/v1/pqrsf/people` | `read` |  |

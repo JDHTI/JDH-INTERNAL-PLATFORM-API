@@ -273,6 +273,7 @@ puertos), `application` (casos de uso), `infrastructure` (SQLAlchemy, Graph, Cla
 | `0038_pqrsf_case_classification` | Clasificación, orden de recogida y fecha de entrega en el caso; `pqrsf_case_products`; `delivery_date` en la solicitud. Copia lo de las solicitudes a los casos existentes |
 | `0104_pqrsf_intake_v2` | Áreas de toda la compañía (Food Market inactiva) y `asks_responsible`; clasificación por lo que pasó, con `requires_expiry`; vencimiento opcional en los productos; tipo SNC interno (`channel`) y origen `internal_form`; política de datos, canal, quien envía y responsable en la solicitud |
 | `0105_pqrsf_involved_supplier` | NIT y razón social del proveedor involucrado en la solicitud (formulario interno) |
+| `0106_pqrsf_om_v1_format` | Causa de la OM, acción tomada y observaciones en la OM (formato P.06.F.04 V1) |
 
 ---
 
@@ -945,21 +946,35 @@ proveedor adjunta a un mensaje de oportunidad de mejora.
 - Es un Word con marcas `{{ … }}` que se guarda en el bucket, en
   `pqrsf/templates/om/{id}.docx`.
 - Cada subida es una versión nueva y queda una sola activa (`pqrsf_document_templates`).
-- La V02 del formato viene con el código, en `app/modules/pqrsf/assets/templates/om-p06-v02.docx`.
-  Se arma con `scripts/build-om-template.py` a partir del P.06 que llena Calidad.
-- La primera carga al bucket se hace después del despliegue:
+- La V03 viene con el código, en `app/modules/pqrsf/assets/templates/om-p06-v03.docx`.
+  - Copia la estructura del P.06.F.04 V1 de Calidad: número interno, unidad de negocio y
+    fecha, proveedor y novedad, las 11 casillas de «Causa de la OM», descripción con los
+    productos, «Acción tomada», registro fotográfico, observaciones y firma.
+  - Los datos del V2 (medio de recibo, orden de recogida, documento, clasificación,
+    dependencia, ejecutivo) van en la tabla «Novedad».
+  - Diseño limpio con el logo actual de la plataforma
+    (`assets/images/jdh-logo-full-black.png`), negro JDH y grises, en Arial para que el PDF
+    de LibreOffice (Gotenberg) se vea igual.
+  - Se arma con `scripts/build-om-template.py --version 03 --date 03-12-26`. La versión y la
+    fecha del encabezado son provisionales hasta que Calidad las defina: se vuelve a armar con
+    las suyas y se sube.
+- La carga al bucket se hace después del despliegue; `--force` reemplaza una versión anterior
+  activa:
 
   ```
-  docker exec platform-api python -m app.modules.pqrsf.templates --kind om --version V02
+  docker exec platform-api python -m app.modules.pqrsf.templates --kind om --version V03 --force
   ```
 - Las siguientes versiones las sube un gestor con `POST /pqrsf/templates/om` (multipart `file`,
   `version_label`).
   - Se rechaza si falta una marca o si trae una que no se conoce.
   - Se rechaza si no se llena con valores de ejemplo.
-- Marcas: `code`, `city`, `address`, `report_date`, `channel`, `pickup_order`,
+- Marcas: `code`, `site`, `city`, `address`, `report_date`, `channel`, `pickup_order`,
   `document_number`, `document_date`, `classification`, `novelty`, `dependency`, `requester`,
   `sales_executive`, `immediate_actions`, `customer`, `supplier`, `cause`, `description`,
-  `request_note`, `signer_name`, `signer_position`, `signer_email`, `signer_phone`.
+  `request_note`, `observations`, `has_photos`, `signer_name`, `signer_position`,
+  `signer_email`, `signer_phone`.
+- Las casillas van en filas `{%tr for item in om_causes %}` y `{%tr for item in actions %}`
+  con `item.mark` (☒ o ☐) y `item.label`.
 - Los productos van en una fila `{%tr for p in products %}` con `p.sku`, `p.description`,
   `p.lot`, `p.expiry` y `p.quantity`. Las fotos van en `{% for photo in photos %}{{ photo }}{% endfor %}`.
 
@@ -985,7 +1000,10 @@ proveedor adjunta a un mensaje de oportunidad de mejora.
 | Proveedor y tabla de productos | Productos del caso de ese proveedor |
 | Acciones inmediatas | Lo que escribe el gestor; si la OR se pidió, se sugiere «Se aprobó la orden de recogida…» |
 | Nota final | Por defecto «Es conveniente enviar una respuesta formal…» |
-| Registro fotográfico | Hasta 6 fotos de la solicitud del cliente |
+| Causa de la OM | Una de las 11 del formato. La sugiere la causal del caso (`CAUSE_OM_CAUSE`: por ejemplo contaminación cruzada → deficiencias del transporte); el gestor la cambia |
+| Acción tomada | Las casillas que marque el gestor: rechazo de materia prima, servicio no conforme, comunicación a ejecutivo de cuenta |
+| Observaciones | Lo que escriba el gestor; vacío imprime el texto del V1 («Se recomienda un buen seguimiento…») |
+| Registro fotográfico | «SÍ» o «NO» y hasta 6 fotos de la solicitud del cliente |
 | Firma | Quien genera la OM: nombre, cargo y celular del directorio |
 
 **Endpoints** (`/pqrsf/cases/{case_id}/improvement-opportunities`):
@@ -993,10 +1011,13 @@ proveedor adjunta a un mensaje de oportunidad de mejora.
 | Método | Ruta | Qué hace | Quién |
 |---|---|---|---|
 | GET | `` | Las OM del caso | Quien ve el caso |
-| POST | `` | Genera o regenera la OM de un proveedor: `{supplier_code, supplier_name?, immediate_actions?, request_note?, evidence_ids[], document_number?, document_date?}` | Quien trabaja el caso abierto |
+| POST | `` | Genera o regenera la OM de un proveedor: `{supplier_code, supplier_name?, immediate_actions?, request_note?, evidence_ids[], document_number?, document_date?, om_cause?, actions_taken?, observations?}`. Omitir `om_cause`, `actions_taken` u `observations` los conserva; `om_cause: ""` la quita | Quien trabaja el caso abierto |
 | GET | `/{om_id}/document?format=pdf\|docx&inline=` | Descarga el PDF o el Word | Quien ve el caso |
 | PUT | `/{om_id}/document` | Sube un Word editado a mano (multipart `file`); vuelve a generar el PDF y marca `edited` | Quien trabaja el caso |
 | POST | `/{om_id}/pdf` | Reintenta el PDF si el conversor estaba caído | Quien trabaja el caso |
+
+`GET /pqrsf/om/options` devuelve las casillas del formato (`causes[]`, `actions[]` con
+`code` y `label`) y `default_observations`, para el diálogo de la OM.
 
 **Historial para el seguimiento:** `GET /pqrsf/improvement-opportunities`.
 - **Quién:** quien consulta PQRSF (Calidad).

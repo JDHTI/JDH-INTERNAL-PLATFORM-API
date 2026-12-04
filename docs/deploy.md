@@ -150,7 +150,7 @@ La plantilla del P.06 viene con el código y se carga al bucket desde el contene
 una activa, no hace nada; `--force` la reemplaza:
 
 ```bash
-docker exec platform-api python -m app.modules.pqrsf.templates --kind om --version V02
+docker exec platform-api python -m app.modules.pqrsf.templates --kind om --version V03 --force
 ```
 
 Después, Calidad configura tres cosas en la plataforma:

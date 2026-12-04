@@ -44,11 +44,14 @@ from app.modules.pqrsf.domain.improvement import (
     ImprovementOpportunity,
     OmFilters,
     OmHistory,
+    clean_actions,
+    clean_om_cause,
     clean_template_kind,
     om_code,
     om_context,
     om_document_key,
     suggested_actions,
+    suggested_om_cause,
     supplier_products,
     template_key,
 )
@@ -102,6 +105,12 @@ class OmCommand:
     evidence_ids: tuple[UUID, ...] = ()
     document_number: str | None = None
     document_date: date | None = None
+    # «Causa de la OM»: ``None`` keeps it (or takes the case cause's); ``""`` clears it.
+    om_cause: str | None = None
+    # «Acción tomada»: ``None`` keeps the boxes already marked.
+    actions_taken: tuple[str, ...] | None = None
+    # «Observaciones»: ``None`` keeps them; empty prints the format's default text.
+    observations: str | None = None
 
 
 @dataclass(frozen=True)
@@ -116,10 +125,14 @@ class OmFile:
 def _sample_case_context() -> dict:
     """Values to try a new template with before it replaces the active one."""
 
-    return {name: f"[{name}]" for name in TEMPLATE_FIELDS - {"products", "photos"}} | {
+    boxes = [{"label": "[opcion]", "mark": "☒", "checked": True}]
+    lists = {"products", "photos", "om_causes", "actions"}
+    return {name: f"[{name}]" for name in TEMPLATE_FIELDS - lists} | {
         "products": [
             {"sku": "1", "description": "Producto", "lot": "L1", "expiry": "", "quantity": "1"}
-        ]
+        ],
+        "om_causes": boxes,
+        "actions": boxes,
     }
 
 
@@ -379,6 +392,14 @@ class ImprovementOpportunityService:
             else om.document_number
         )
         om.document_date = command.document_date or om.document_date
+        if command.om_cause is not None:
+            om.om_cause = clean_om_cause(command.om_cause)
+        elif existing is None:
+            om.om_cause = suggested_om_cause(case)
+        if command.actions_taken is not None:
+            om.actions_taken = clean_actions(command.actions_taken)
+        if command.observations is not None:
+            om.observations = clean_multiline(command.observations, "observaciones", 2_000)
         om.evidence_ids = [attachment_id for attachment_id, _ in photos]
         om.signer = await self.signers.signer(principal.user_id)
         om.template_id = template.id

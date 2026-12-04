@@ -1,9 +1,10 @@
 """Load a document template into the bucket and make it the active version.
 
-The OM template (P.06.F.04 V2) ships with the code; after a deploy it goes to the bucket
-once, from the API container::
+The OM template (P.06.F.04 with the V1 structure, built by ``scripts/build-om-template.py``)
+ships with the code; after a deploy it goes to the bucket once, from the API container
+(``--force`` replaces an active older version)::
 
-    docker exec platform-api python -m app.modules.pqrsf.templates --kind om --version V02
+    docker exec platform-api python -m app.modules.pqrsf.templates --kind om --version V03 --force
 
 ``--file`` loads another Word instead (a new version of the format with the same marks).
 Calidad can also upload later versions from the platform (``POST /pqrsf/templates/om``).
@@ -24,7 +25,7 @@ from app.app_container import (
 from app.core.config import Settings
 from app.core.errors import ApplicationError
 
-BUNDLED = {"om": Path(__file__).parent / "assets" / "templates" / "om-p06-v02.docx"}
+BUNDLED = {"om": Path(__file__).parent / "assets" / "templates" / "om-p06-v03.docx"}
 
 
 async def _install(kind: str, path: Path, version: str, force: bool) -> int:

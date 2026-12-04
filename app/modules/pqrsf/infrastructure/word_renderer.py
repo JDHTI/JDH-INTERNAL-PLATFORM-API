@@ -18,7 +18,7 @@ logger = logging.getLogger(__name__)
 _MAX_SIDE = 1600
 _PHOTO_WIDTH = Mm(70)
 # Marks whose text may span several lines (the case description, what the team wrote).
-_MULTILINE = frozenset({"description", "immediate_actions", "request_note"})
+_MULTILINE = frozenset({"description", "immediate_actions", "request_note", "observations"})
 
 
 def _photo(content: bytes) -> io.BytesIO | None:
