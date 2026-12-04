@@ -32,8 +32,19 @@ Las conexiones WebSocket (presencia de proyectos) no pasan por este middleware.
 
 Toda respuesta limitada lleva `X-RateLimit-Policy` (el nivel), `X-RateLimit-Limit` y
 `X-RateLimit-Remaining`. Al excederse: `429` con `Retry-After` en segundos y las cabeceras CORS,
-para que el navegador pueda leerlo. Si Redis no responde, `503` y no se admite nada (las sondas
-siguen respondiendo).
+para que el navegador pueda leerlo.
+
+**Si Redis no responde** (2026-12-04):
+
+- **Los endpoints de la plataforma pasan sin contar.** Igual exigen sesión, y el límite solo frena
+  abusos. Un aviso queda en el log, como máximo uno por minuto.
+- **Los públicos (`/public/`) siguen respondiendo `503`** («El servicio de protección de tráfico no
+  está disponible»), igual que el formulario público (`public_guard`): ahí el límite es la defensa.
+- **Por qué se cambió:** durante los despliegues el disco del servidor se satura, Redis tardaba más
+  de 2 s en responder y pantallas normales recibían ese 503 (9:12, 10:54 y 11:32 del 2026-12-04, al
+  mismo tiempo que tres despliegues).
+- **Espera:** la de cada llamada a Redis subió de 2 a 5 s (`REDIS_CONNECT_TIMEOUT_SECONDS`).
+- Las sondas de salud siguen respondiendo siempre.
 
 ## Despliegue
 

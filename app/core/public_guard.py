@@ -24,13 +24,20 @@ CAPTCHA_HEADER = "X-Captcha-Token"
 _CAPTCHA_TIMEOUT_SECONDS = 5.0
 
 
-def is_public_post(scope: Scope) -> bool:
-    """Whether the request is a ``POST`` to a public form (``{API_PREFIX}/v1/public/*``)."""
+def is_public_path(scope: Scope) -> bool:
+    """Whether the request goes to the public, unauthenticated endpoints
+    (``{API_PREFIX}/v1/public/*``), any method."""
 
-    if scope["type"] != "http" or scope["method"] != "POST":
+    if scope["type"] != "http":
         return False
     prefix = scope["app"].state.settings.API_PREFIX
     return re.match(rf"{re.escape(prefix)}/(v\d+/)?public/", scope["path"]) is not None
+
+
+def is_public_post(scope: Scope) -> bool:
+    """Whether the request is a ``POST`` to a public form (``{API_PREFIX}/v1/public/*``)."""
+
+    return scope["type"] == "http" and scope["method"] == "POST" and is_public_path(scope)
 
 
 class PublicIntakeGuard:
@@ -111,4 +118,4 @@ def _reply(status_code: int, detail: str, headers: dict[str, str] | None = None)
     return JSONResponse({"detail": detail}, status_code=status_code, headers=headers)
 
 
-__all__ = ["CAPTCHA_HEADER", "PublicIntakeGuard", "is_public_post"]
+__all__ = ["CAPTCHA_HEADER", "PublicIntakeGuard", "is_public_path", "is_public_post"]
