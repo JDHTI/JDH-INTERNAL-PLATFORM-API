@@ -18,6 +18,10 @@ from app.modules.areas.presentation.dependencies import require_permission
 from app.modules.identity.domain.principal import Principal
 from app.modules.identity.presentation.principal import get_current_principal
 from app.modules.supplier_supports.application.costs import SupportCostService
+from app.modules.supplier_supports.application.deletion_jobs import (
+    DeletionJob,
+    SupportDeletionJobs,
+)
 from app.modules.supplier_supports.application.deletions import SupportDeletionService
 from app.modules.supplier_supports.application.internal_requests import InternalRequestService
 from app.modules.supplier_supports.application.requests import SupportRequestService
@@ -44,6 +48,7 @@ _internal = Depends(Provide[ApplicationContainer.v1_container.internal_support_r
 _costs = Depends(Provide[ApplicationContainer.v1_container.supplier_support_cost_service])
 _rollover = Depends(Provide[ApplicationContainer.v1_container.supplier_support_rollover_service])
 _deletions = Depends(Provide[ApplicationContainer.v1_container.supplier_support_deletion_service])
+_deletion_jobs = Depends(Provide[ApplicationContainer.v1_container.supplier_support_deletion_jobs])
 
 Kind = Literal[
     "tactico_cliente",
@@ -224,10 +229,11 @@ class SupportRetire(BaseModel):
 
 
 class SupportDelete(BaseModel):
-    """Delete supports for good (the area leader and platform administrators only)."""
+    """Delete supports for good (the area leader and platform administrators only), however
+    many (no limit since 2026-12-04)."""
 
     reason: str = Field(min_length=3, max_length=500)
-    items: list[RetireItem] = Field(default_factory=list, max_length=2000)
+    items: list[RetireItem] = Field(default_factory=list)
     filter: RetireFilter | None = None
 
 
@@ -919,10 +925,12 @@ async def delete_supports(
     deletions: SupportDeletionService = _deletions,
 ) -> DeletedResponse:
     """Delete the supports chosen (``items``) or every one a search matches (``filter``,
-    voided ones included), up to 2,000, with their requests, JDH history, costs, tiers and
-    links to documents. All or none; a stale ``version`` is a 409. The warehouse cannot
-    delete: each one not voided yet is published as voided first. Only the leader of the
-    supports' area (BI) and the platform administrators (403 otherwise)."""
+    voided ones included), however many (no limit since 2026-12-04; a big one belongs in
+    ``POST /delete/jobs``, past 30 s the proxy answers 504), with their requests, JDH
+    history, costs, tiers and links to documents. All or none; a stale ``version`` is a
+    409. The warehouse cannot delete: each one not voided yet is published as voided first.
+    Only the leader of the supports' area (BI) and the platform administrators (403
+    otherwise)."""
 
     if not body.items and body.filter is None:
         raise InvalidInputError("Elige los apoyos o un filtro")
@@ -934,6 +942,85 @@ async def delete_supports(
             body.reason,
         )
     )
+
+
+class DeletionJobResponse(BaseModel):
+    """A deletion of supports in the background (2026-12-04)."""
+
+    id: UUID
+    status: Literal["procesando", "terminada", "fallida"]
+    # Supports chosen one by one; a filter's are counted only when it runs.
+    chosen: int
+    by_filter: bool
+    created_by: str
+    created_at: datetime
+    finished_at: datetime | None
+    # How many were deleted, once ``terminada``.
+    deleted: int | None
+    # Why it failed, once ``fallida`` (nothing was deleted: all or none).
+    error: str | None
+
+
+def _deletion_job(job: DeletionJob) -> DeletionJobResponse:
+    return DeletionJobResponse(
+        id=job.id,
+        status=job.status,  # type: ignore[arg-type]
+        chosen=job.chosen,
+        by_filter=job.by_filter,
+        created_by=job.created_by,
+        created_at=job.created_at,
+        finished_at=job.finished_at,
+        deleted=job.deleted,
+        error=job.error,
+    )
+
+
+@router.post(
+    "/delete/jobs",
+    dependencies=[_READ_GATE],
+    response_model=DeletionJobResponse,
+    status_code=202,
+    summary="Delete supports for good, in the background",
+)
+@inject
+async def submit_deletion(
+    body: SupportDelete,
+    principal: Principal = _principal,
+    jobs: SupportDeletionJobs = _deletion_jobs,
+) -> DeletionJobResponse:
+    """The same deletion as ``POST /delete``, without limit, in the background (2026-12-04):
+    15,000 supports take about 40 s and the infrastructure proxy cuts at 30 s. Answers at
+    once ``procesando``; ``GET /delete/jobs/{job_id}`` tells when it is ``terminada`` (with
+    ``deleted``) or ``fallida`` (with ``error``; all or none, so nothing was deleted). The
+    permission, the reason and an empty selection are checked at once (403, 422)."""
+
+    return _deletion_job(
+        await jobs.submit(
+            principal,
+            {item.id: item.version for item in body.items},
+            body.filter.model_dump() if body.filter is not None else None,
+            body.reason,
+        )
+    )
+
+
+@router.get(
+    "/delete/jobs/{job_id}",
+    dependencies=[_READ_GATE],
+    response_model=DeletionJobResponse,
+    summary="How a background deletion of supports went",
+)
+@inject
+async def get_deletion(
+    job_id: UUID,
+    principal: Principal = _principal,
+    jobs: SupportDeletionJobs = _deletion_jobs,
+) -> DeletionJobResponse:
+    """A deletion sent to the background, for whoever sent it or an administrator (404
+    otherwise, or after a day). One still ``procesando`` after 30 minutes was lost in a
+    restart: ``fallida``, and nothing was deleted."""
+
+    return _deletion_job(await jobs.get(principal, job_id))
 
 
 @router.get(

@@ -276,6 +276,32 @@ def now():
     return datetime.now(UTC)
 
 
+async def test_a_deletion_without_limit_runs_in_batches_all_or_none(storage, monkeypatch):
+    """2026-12-04: no limit on how many supports go; the repository splits them in batches
+    (here of 2) inside the one transaction, so a failure in any batch keeps them all."""
+
+    database, master, _, support = storage
+    monkeypatch.setattr(
+        "app.modules.supplier_supports.infrastructure.deletions_repository._BATCH", 2
+    )
+    deletions = SqlAlchemySupportDeletionRepository(database)
+    others = [
+        await master.create(
+            uuid4(), replace(support.data, product_sku=f"BATCH-{n}"), "bi", datetime.now(UTC)
+        )
+        for n in range(4)
+    ]
+    chosen = {support.id: None, **{item.id: None for item in others}}
+
+    # One id that does not exist, in one of the three batches: nothing is deleted.
+    with pytest.raises(NotFoundError):
+        await deletions.delete_supports({**chosen, uuid4(): None}, "x", "lider", now())
+    assert all([await master.get(support_id) for support_id in chosen])
+
+    assert await deletions.delete_supports(chosen, "Limpieza", "lider", now()) == 5
+    assert not any([await master.get(support_id) for support_id in chosen])
+
+
 async def test_a_request_pending_from_before_rules_v2_can_still_be_decided(storage):
     database, master, requests, support = storage
     pending = await propose(requests, support)

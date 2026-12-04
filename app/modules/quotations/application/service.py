@@ -1060,6 +1060,7 @@ class QuotationService:
             scopes,
             names,
             increases,
+            latest_increases,
             increase_dates,
             stock_rows,
         ) = await asyncio.gather(
@@ -1070,6 +1071,7 @@ class QuotationService:
             self.supports.customers(nits),
             self.masters.supplier_names(codes),
             self.masters.pending_increases(skus),
+            self.masters.latest_increase_costs(skus),
             self.masters.increase_dates(skus),
             self.warehouse.stock(skus, stock_scope.warehouses, stock_scope.centers),
         )
@@ -1123,6 +1125,7 @@ class QuotationService:
                     price_family=setup.family,
                     regional=setup.regional,
                     increase=increases.get(sku),
+                    latest_increase=latest_increases.get(sku),
                     list_scopes=scopes,
                     base_price=None if placeholder else base,
                     origin=entry.origin or vocabulary.ADDED,
@@ -1158,6 +1161,7 @@ class QuotationService:
                     price_family=setup.family,
                     regional=setup.regional,
                     increase=increases.get(sku),
+                    latest_increase=latest_increases.get(sku),
                 )
             )
         # The stock is the consolidated one of the warehouses of the chosen operation centers

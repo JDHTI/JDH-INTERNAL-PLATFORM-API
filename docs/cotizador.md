@@ -165,6 +165,21 @@ las centraliza en `app/modules/quotations/domain/pricing.py`; si la skill cambia
      de la caja cargado como unidad). No se usa, se muestra (`discarded_quote_cost`) y la línea
      avisa `cotizacion_descartada`.
    - Un costo de **$1 o menos** (bodegas de obsoletos) no cuenta.
+   - **Costo en transición** (2026-12-04, BI): el precio **baja una sola vez**, cuando el costo
+     promedio de inventario coincide con la cotización y con el costo nuevo del **último alza**
+     (aplicado en SIESA o no; se leen sus costos, no si dice «subió» o «bajó»). «Coincide» es
+     que el mayor de los tres no pase del menor en más de `QUOTATIONS_COST_CONVERGENCE_PCT`
+     (**2 %**). Mientras no coincidan (queda un lote comprado a otro costo), el precio óptimo
+     nunca queda por debajo del precio actual: se mantiene, y la línea trae
+     `cost_transition: true` y `latest_increase_cost`. Una subida no se frena, y el precio
+     mínimo sigue siendo el del costo vigente. Sin costo de inventario, o sin cotización ni alza
+     con qué compararlo, no hay lote que esperar. Aplica en el Cotizador, Actualización de
+     listas y Listas principales.
+
+     Ejemplo, la 1642: se compró a 5.088 hasta agosto de 2026 y a 2.700 desde entonces. El
+     inventario de Bogotá bajó poco a poco (5.087 → 3.985 → 3.067 → 2.768) y la lista 003 se
+     bajó seis veces en dos meses (6.230 → … → 3.389). Con la regla se habría quedado en 6.230
+     hasta que el inventario llegara a ±2 % de 2.700, y luego habría bajado una vez.
 4. **Bodega de la lista** (de la skill; el DWH no tiene la relación lista → bodega):
 
    | Listas | Bodega 1 | Bodega 2 (congelados y refrigerados) |

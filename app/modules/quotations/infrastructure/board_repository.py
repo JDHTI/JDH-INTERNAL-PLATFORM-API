@@ -68,7 +68,11 @@ _JUDGED = and_(L.last_price.is_not(None), _MARGIN.is_not(None), _TARGET.is_not(N
 _FLOOR = L.min_price
 _FLOORED = and_(L.last_price.is_not(None), L.min_price.is_not(None))
 _UP = and_(_FLOORED, L.last_price < _FLOOR)
-_DOWN = and_(_FLOORED, L.last_price >= _FLOOR)
+# «En transición» (2026-12-04): inventory, quotation and latest increase do not agree yet, so
+# the suggestion keeps the current price. It is not «baja»: the price waits for the old lot to
+# sell, and goes down once, when the three agree.
+_TRANSITION = and_(_FLOORED, L.last_price >= _FLOOR, L.cost_transition)
+_DOWN = and_(_FLOORED, L.last_price >= _FLOOR, ~L.cost_transition)
 _CHIP_CONDITIONS = {
     "sin_marcar": and_(L.review_status == UNMARKED, L.load_id.is_(None)),
     "por_validar": and_(L.review_status == TO_VALIDATE, L.load_id.is_(None)),
@@ -88,7 +92,7 @@ _CHIP_CONDITIONS = {
 }
 # Without a current price a row is in none of them: it is «sin precio»; without a cost or a
 # minimum margin it cannot be judged either.
-_TREND_CONDITIONS = {"sube": _UP, "baja": _DOWN}
+_TREND_CONDITIONS = {"sube": _UP, "baja": _DOWN, "transicion": _TRANSITION}
 # «Por asignar» (2026-12-02): a SKU the list should carry and does not, an added line. It has
 # no list price either, but it is not «sin precio»: that one is on the list without a price.
 _NOT_LISTED = L.origin == ADDED

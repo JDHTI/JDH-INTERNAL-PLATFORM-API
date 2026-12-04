@@ -774,6 +774,7 @@ def build_line(
     list_scopes: Mapping[str, CustomerScope] | None = None,
     base_price: Decimal | None = None,
     origin: str | None = None,
+    latest_increase: Decimal | None = None,
 ) -> QuotationLine:
     """Price one SKU from its last sale (if any), current cost, target margin and supports.
 
@@ -787,6 +788,12 @@ def build_line(
     against ``base_price`` (the price in force on the list) instead of the last sale, the last
     sale goes to ``last_sale_price`` / ``last_sale_cost`` (:func:`list_sale_fields`), and every
     support of the list is listed with its prices (see :func:`pick_list_support`).
+
+    A price goes down once, not step by step (2026-12-04): while the inventory cost, the
+    quotation and ``latest_increase`` (the new cost of the SKU's latest price increase,
+    loaded in SIESA or not) do not agree (:func:`pricing.costs_converge`), the optimal price
+    never goes under the current one (``cost_transition``). A rise is not held. The minimum
+    price stays the floor of the cost in force.
     """
 
     problems: list[str] = []
@@ -892,6 +899,20 @@ def build_line(
     )
     if optimal is not None and min_price is not None:
         optimal = max(optimal, min_price)
+    latest = latest_increase if latest_increase is not None else increase
+    transition = (
+        optimal is not None
+        and last_price is not None
+        and optimal < last_price
+        and not pricing.costs_converge(
+            cost.inventory_cost if cost else None,
+            cost.quote_cost if cost else None,
+            latest,
+            policy.cost_convergence,
+        )
+    )
+    if transition:
+        optimal = last_price
     return QuotationLine(
         id=line_id,
         position=position,
@@ -941,6 +962,8 @@ def build_line(
         cost_source=cost_source,
         cost_center=cost.center_code if cost is not None and cost_value is not None else None,
         increase_cost=money(increase) if increase is not None else None,
+        latest_increase_cost=money(latest) if latest is not None else None,
+        cost_transition=transition,
         optimal_price=optimal,
         # The support is already in the margin: a line it covers is not flagged.
         below_target=(

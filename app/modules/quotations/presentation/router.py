@@ -497,6 +497,11 @@ class LineResponse(BaseModel):
     increase_cost: Decimal | None
     # The date of the SKU's latest supplier price increase, when it has one (2026-11-23).
     increase_on: date | None = None
+    # New cost of the latest price increase, loaded in SIESA or not (2026-12-04).
+    latest_increase_cost: Decimal | None = None
+    # Inventory, quotation and latest increase do not agree yet (a lot at another cost still in
+    # stock): ``optimal_price`` keeps the current price instead of a lower one (2026-12-04).
+    cost_transition: bool = False
     target_margin_pct: Decimal | None
     margin_basis: str | None
     margin_basis_label: str | None
@@ -808,6 +813,8 @@ def _line(
         stock_available=line.stock_available,
         increase_cost=line.increase_cost,
         increase_on=line.increase_on,
+        latest_increase_cost=line.latest_increase_cost,
+        cost_transition=line.cost_transition,
         target_margin_pct=line.target_margin_pct,
         margin_basis=line.margin_basis,
         margin_basis_label=BASIS_LABELS.get(line.margin_basis or ""),

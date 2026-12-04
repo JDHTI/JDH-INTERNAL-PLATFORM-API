@@ -980,11 +980,11 @@ class SupplierSupportService:
             spec = replace(spec, salesperson_codes=(await self._scope(principal))[1])
         return await self.repository.state_counts(spec)
 
-    async def search_ids(self, limit: int, **criteria: Any) -> list[UUID]:
+    async def search_ids(self, limit: int | None, **criteria: Any) -> list[UUID]:
         """Ids of the supports a search matches (same ``criteria`` as :meth:`search`).
 
         Args:
-            limit (int): Most ids to return.
+            limit (int | None): Most ids to return; ``None`` returns all (a deletion).
             **criteria (Any): The keyword arguments of :meth:`search`; paging is ignored.
 
         Returns:

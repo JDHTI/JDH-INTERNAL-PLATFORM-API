@@ -16,7 +16,8 @@ from app.core.errors import ForbiddenError, InvalidInputError
 from app.modules.identity.domain.principal import Principal
 from app.modules.supplier_supports.domain.ports import ManagerPolicy
 
-MAX_DELETE = 2000
+# A deletion of supports has no limit since 2026-12-04 (BI: «que se puedan eliminar más de 2000
+# apoyos, sin límite»); the repository works in batches inside one transaction.
 MAX_REQUESTS = 500
 
 
@@ -33,7 +34,7 @@ class DeletionRepository(Protocol):
 class SupportSearch(Protocol):
     """The master's search, to delete every support of a filter."""
 
-    async def search_ids(self, limit: int, **criteria: Any) -> list[UUID]: ...
+    async def search_ids(self, limit: int | None, **criteria: Any) -> list[UUID]: ...
 
     async def with_group_copies(self, ids: Sequence[UUID]) -> list[UUID]: ...
 
@@ -76,11 +77,12 @@ class SupportDeletionService:
         reason: str,
     ) -> int:
         """Delete a selection of supports for good: the ones listed (with the version seen)
-        plus every one of a search filter, at most :data:`MAX_DELETE`, all or none.
+        plus every one of a search filter, however many (no limit since 2026-12-04), all or
+        none.
 
         Raises:
             ForbiddenError: The caller does not lead the area nor administers the platform.
-            InvalidInputError: No reason, or a selection empty or too large.
+            InvalidInputError: No reason, or an empty selection.
         """
 
         await self._require(principal)
@@ -89,15 +91,13 @@ class SupportDeletionService:
             raise InvalidInputError("Indica por qué se eliminan")
         chosen = dict(items)
         if criteria is not None:
-            found = await self.supports.search_ids(
-                MAX_DELETE + 1, **{**criteria, "include_voided": True}
-            )
+            found = await self.supports.search_ids(None, **{**criteria, "include_voided": True})
             chosen.update((support_id, None) for support_id in found if support_id not in chosen)
         # A business group's support is one row for all its copies: they all go.
         for support_id in await self.supports.with_group_copies(list(chosen)):
             chosen.setdefault(support_id, None)
-        if not 1 <= len(chosen) <= MAX_DELETE:
-            raise InvalidInputError(f"Selecciona entre 1 y {MAX_DELETE} apoyos")
+        if not chosen:
+            raise InvalidInputError("Selecciona al menos un apoyo")
         return await self.repository.delete_supports(
             chosen, text, principal.email, datetime.now(UTC)
         )

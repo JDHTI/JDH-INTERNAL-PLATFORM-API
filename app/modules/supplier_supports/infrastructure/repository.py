@@ -76,6 +76,8 @@ from app.modules.supplier_supports.infrastructure.models import (
 from app.modules.supplier_supports.infrastructure.publication import queue_load, queue_supports
 
 S = SupplierSupportModel
+# Ids per IN list when a selection has no limit (a deletion, 2026-12-04).
+_ID_BATCH = 5000
 A = SupplierSupportAttachmentModel
 _SCALAR_FIELDS = tuple(
     item.name
@@ -1180,8 +1182,9 @@ class SqlAlchemySupportRepository:
             )
             return {nit for (nit,) in rows.all()}
 
-    async def search_ids(self, spec: SearchSpec, limit: int) -> list[UUID]:
-        """Ids of the supports a search matches, up to ``limit``, in the search's order."""
+    async def search_ids(self, spec: SearchSpec, limit: int | None) -> list[UUID]:
+        """Ids of the supports a search matches, up to ``limit`` (``None``: all of them, a
+        deletion's, 2026-12-04), in the search's order."""
 
         async with self.database.session_factory() as session:
             rows = await session.execute(
@@ -1205,15 +1208,19 @@ class SqlAlchemySupportRepository:
         if not ids:
             return []
         P = aliased(SupplierSupportModel)
+        unique = list(dict.fromkeys(ids))
+        copies: list[UUID] = []
         async with self.database.session_factory() as session:
-            rows = await session.execute(
-                select(P.id)
-                .select_from(S)
-                .join(P, and_(*_same_family(P, S)))
-                .where(S.id.in_(list(ids)))
-            )
-            copies = [support_id for (support_id,) in rows.all()]
-        return list(dict.fromkeys([*ids, *copies]))
+            # In batches: a deletion has no limit (2026-12-04), PostgreSQL's bind parameters do.
+            for start in range(0, len(unique), _ID_BATCH):
+                rows = await session.execute(
+                    select(P.id)
+                    .select_from(S)
+                    .join(P, and_(*_same_family(P, S)))
+                    .where(S.id.in_(unique[start : start + _ID_BATCH]))
+                )
+                copies.extend(support_id for (support_id,) in rows.all())
+        return list(dict.fromkeys([*unique, *copies]))
 
     async def search(self, spec: SearchSpec) -> tuple[list[SupportRow], int]:
         """Filter, sort and page supports; also returns the total of matches."""

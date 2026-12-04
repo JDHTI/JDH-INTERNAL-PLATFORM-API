@@ -48,7 +48,11 @@ salen su costo, sus apoyos, su staging y sus archivos. Cada lista se arma o refr
       filas con apoyo cuyo margen ya cubría el mínimo salían en «sube» (1.402 contra 1.001). Con
       el precio mínimo, «sube» es exactamente «margen actual con apoyo bajo el mínimo».
   - `sube`: el precio actual de la lista está **por debajo** del piso.
-  - `baja`: está en el piso o por encima.
+  - `baja`: está en el piso o por encima, y sus costos ya coinciden.
+  - `transicion` (2026-12-04): está en el piso o por encima, pero el inventario, la cotización y
+    el último alza todavía no coinciden (±2 %). La sugerencia (`optimal_price`) mantiene el
+    precio actual y la fila trae `cost_transition: true`. Baja una sola vez, cuando coincidan
+    (regla «Costo en transición» en [cotizador.md](cotizador.md)). Antes contaba en `baja`.
   - El chip `alza` es la misma regla que `sube`.
   - Los tres chips de margen reparten las filas que se pueden juzgar:
     - `alza`: bajo el piso;
@@ -62,7 +66,7 @@ salen su costo, sus apoyos, su staging y sus archivos. Cada lista se arma o refr
     (sin precio de lista, o con el precio marcador de $1). Una sin precio mínimo (sin costo o
     sin margen mínimo) tampoco entra.
   - Con «Con existencia» encendido (por defecto), es «con existencia y sin precio».
-  - Conteos `sube`, `baja` y `sin_precio`:
+  - Conteos `sube`, `baja`, `transicion` y `sin_precio`:
     - son un solo grupo de opciones, así que se cuentan con todos los filtros menos la
       tendencia y «sin precio»;
     - los chips se cuentan con la tendencia y «sin precio» puestos.
