@@ -123,6 +123,9 @@ class PqrsfRequestModel(Base):
     responsible_code: Mapped[str | None] = mapped_column(String(40))
     responsible_name: Mapped[str | None] = mapped_column(String(200))
     responsible_email: Mapped[str | None] = mapped_column(String(320))
+    # The supplier involved, named on the internal form (NIT and legal name, both optional).
+    supplier_nit: Mapped[str | None] = mapped_column(String(30))
+    supplier_name: Mapped[str | None] = mapped_column(String(300))
     idempotency_key: Mapped[str] = mapped_column(String(36), nullable=False)
     idempotency_hash: Mapped[str] = mapped_column(String(64), nullable=False)
     created_at: Mapped[datetime] = mapped_column(

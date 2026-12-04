@@ -272,6 +272,7 @@ puertos), `application` (casos de uso), `infrastructure` (SQLAlchemy, Graph, Cla
 | `0028_merge_pqrsf_app_monitoring` | Une la cadena de PQRSF con `0024_app_monitoring` |
 | `0038_pqrsf_case_classification` | Clasificación, orden de recogida y fecha de entrega en el caso; `pqrsf_case_products`; `delivery_date` en la solicitud. Copia lo de las solicitudes a los casos existentes |
 | `0104_pqrsf_intake_v2` | Áreas de toda la compañía (Food Market inactiva) y `asks_responsible`; clasificación por lo que pasó, con `requires_expiry`; vencimiento opcional en los productos; tipo SNC interno (`channel`) y origen `internal_form`; política de datos, canal, quien envía y responsable en la solicitud |
+| `0105_pqrsf_involved_supplier` | NIT y razón social del proveedor involucrado en la solicitud (formulario interno) |
 | `0106_pqrsf_om_v1_format` | Causa de la OM, acción tomada y observaciones en la OM (formato P.06.F.04 V1) |
 
 ---
@@ -434,6 +435,17 @@ la intranet, para quejas y novedades internas o del proveedor.
 |---|---|---|
 | `GET` | `/api/v1/pqrsf/internal-requests/catalog` | Cualquier usuario con sesión |
 | `POST` | `/api/v1/pqrsf/internal-requests` | Cualquier usuario con sesión (no exige el módulo PQRSF) |
+| `GET` | `/api/v1/pqrsf/internal-requests/suppliers?q=&limit=` | Cualquier usuario con sesión |
+
+- **Datos de quien reporta:** el formulario interno pide los mismos datos personales del
+  público (razón social, NIT, dirección, departamento, ciudad); el nombre y el correo salen de
+  la sesión y se muestran sin editar.
+- **Proveedor involucrado (opcional):** `supplier_nit` y `supplier_name`. La búsqueda lee el
+  maestro de proveedores legales (`consumo.proveedores` sincronizado): un texto de números
+  busca por NIT sin dígito de verificación, cualquier otro por razón social; las sucursales se
+  agrupan por NIT. Un NIT que el maestro conoce toma su razón social del maestro; si no está,
+  se guarda lo escrito. El caso toma esa razón social como proveedor cuando sus productos no
+  traen uno. En el formulario público se rechaza.
 
 - El catálogo es el público, pero con los tipos `channel = internal` (hoy solo SNC).
 - El envío es el mismo multipart del formulario público, sin `full_name` ni `email`: se toman de

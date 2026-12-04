@@ -111,6 +111,14 @@ class PublicDependencyResponse(BaseModel):
     asks_responsible: bool = False
 
 
+class SupplierOptionResponse(BaseModel):
+    """A legal supplier the internal form offers as the supplier involved."""
+
+    nit: str
+    name: str
+    city: str | None = None
+
+
 class ExecutiveResponse(BaseModel):
     """A sales executive the requester can pick as the responsible (no email exposed)."""
 
@@ -305,6 +313,9 @@ class PqrsfRequestResponse(BaseModel):
     channel: Literal["public", "internal"] = "public"
     responsible_name: str | None = None
     data_policy_accepted_at: datetime | None = None
+    # The supplier involved, named on the internal form.
+    supplier_nit: str | None = None
+    supplier_name: str | None = None
     attachments: list[PqrsfAttachmentResponse]
     created_at: datetime
     updated_at: datetime
@@ -414,6 +425,8 @@ def _request(value: PqrsfRequest) -> PqrsfRequestResponse:
         channel=value.channel,
         responsible_name=value.responsible.name if value.responsible else None,
         data_policy_accepted_at=value.data_policy_accepted_at,
+        supplier_nit=value.supplier_nit,
+        supplier_name=value.supplier_name,
         attachments=[
             PqrsfAttachmentResponse.model_validate(attachment, from_attributes=True)
             for attachment in value.attachments
@@ -527,6 +540,8 @@ class _FormFields:
     dependency_id: UUID | None
     responsible_code: str | None
     accepts_data_policy: bool
+    supplier_nit: str | None
+    supplier_name: str | None
     images: list[UploadFile]
     videos: list[UploadFile]
 
@@ -554,6 +569,8 @@ def _form_fields(
     dependency_id: UUID | None = Form(default=None),  # noqa: B008
     responsible_code: str | None = Form(default=None, max_length=40),  # noqa: B008
     accepts_data_policy: bool = Form(default=False),  # noqa: B008
+    supplier_nit: str | None = Form(default=None, max_length=30),  # noqa: B008
+    supplier_name: str | None = Form(default=None, max_length=300),  # noqa: B008
     images: list[UploadFile] = File(default=[]),  # noqa: B008
     videos: list[UploadFile] = File(default=[]),  # noqa: B008
 ) -> _FormFields:
@@ -604,6 +621,8 @@ async def _submit(
         "dependency_id": str(form.dependency_id) if form.dependency_id else None,
         "responsible_code": form.responsible_code,
         "accepts_data_policy": form.accepts_data_policy,
+        "supplier_nit": form.supplier_nit,
+        "supplier_name": form.supplier_name,
     }
     result = await service.create_request(
         request_type_id=form.request_type_id,
@@ -632,6 +651,8 @@ async def _submit(
         responsible_code=form.responsible_code,
         channel=channel,
         submitted_by_user_id=submitted_by,
+        supplier_nit=form.supplier_nit,
+        supplier_name=form.supplier_name,
         idempotency_key=idempotency_key,
         idempotency_payload=values,
         images=[
@@ -700,6 +721,26 @@ async def internal_catalog(
     """The public catalog with the internal request types (producto o servicio no conforme)."""
 
     return await _catalog(service, CHANNEL_INTERNAL)
+
+
+@internal_router.get(
+    "/internal-requests/suppliers",
+    response_model=list[SupplierOptionResponse],
+    summary="Search the supplier involved in an internal request",
+)
+@inject
+async def search_internal_suppliers(
+    q: str = Query(min_length=2, max_length=100),
+    limit: int = Query(default=10, ge=1, le=20),
+    _: Principal = _principal,
+    service: PqrsfService = _service,
+) -> list[SupplierOptionResponse]:
+    """Active legal suppliers whose NIT is the text or whose legal name contains it."""
+
+    return [
+        SupplierOptionResponse(nit=value.nit, name=value.name, city=value.city)
+        for value in await service.search_suppliers(q, limit)
+    ]
 
 
 @internal_router.post(

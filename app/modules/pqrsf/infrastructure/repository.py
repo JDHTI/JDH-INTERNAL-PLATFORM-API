@@ -222,6 +222,8 @@ def _request(
         )
         if model.responsible_code
         else None,
+        supplier_nit=model.supplier_nit,
+        supplier_name=model.supplier_name,
     )
 
 
@@ -521,6 +523,8 @@ class SqlAlchemyPqrsfRepository:
             responsible_code=request.responsible.code if request.responsible else None,
             responsible_name=request.responsible.name if request.responsible else None,
             responsible_email=request.responsible.email if request.responsible else None,
+            supplier_nit=request.supplier_nit,
+            supplier_name=request.supplier_name,
             idempotency_key=request.idempotency_key,
             idempotency_hash=request.idempotency_hash,
         )

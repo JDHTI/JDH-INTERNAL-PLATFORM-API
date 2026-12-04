@@ -842,7 +842,10 @@ class CaseTrackingService:
         suppliers = list(
             dict.fromkeys(p.supplier_name for p in request.products if p.supplier_name)
         )
-        case.supplier_name = ", ".join(suppliers)[:200] or None
+        # The products' suppliers, else the one named on the internal form.
+        case.supplier_name = (
+            ", ".join(suppliers)[:200] or (request.supplier_name or "")[:200] or None
+        )
         _classify_from_request(case, request)
         if request.responsible is not None:
             await self._responsible_from_form(case, request.responsible)
