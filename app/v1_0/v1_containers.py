@@ -248,6 +248,7 @@ from app.modules.supplier_service_level.infrastructure.repository import (
 )
 from app.modules.supplier_supports.application.attachments import SupportAttachmentService
 from app.modules.supplier_supports.application.bulk import QuietHours, SupportBulkService
+from app.modules.supplier_supports.application.bulk_jobs import SupportBulkJobs
 from app.modules.supplier_supports.application.costs import SupportCostService
 from app.modules.supplier_supports.application.deletions import SupportDeletionService
 from app.modules.supplier_supports.application.internal_requests import (
@@ -262,6 +263,7 @@ from app.modules.supplier_supports.infrastructure.attachments_repository import 
     SqlAlchemyAttachmentRepository,
 )
 from app.modules.supplier_supports.infrastructure.bulk_file import SpreadsheetSupportReader
+from app.modules.supplier_supports.infrastructure.bulk_job_store import RedisBulkJobStore
 from app.modules.supplier_supports.infrastructure.costs import (
     SqlAlchemyCostRepository,
     WarehouseCostSource,
@@ -1416,6 +1418,13 @@ class V1Container(containers.DeclarativeContainer):
         max_rows=config.supplier_supports.max_bulk_rows,
         quiet_hours=supplier_support_quiet_hours,
         costs=supplier_support_cost_service,
+    )
+    # The same load in the background (2026-12-04): a 20,000-row file outlasts the 30 s the
+    # infrastructure proxy waits for a request. Its jobs live in Redis for a day.
+    supplier_support_bulk_jobs = providers.Factory(
+        SupportBulkJobs,
+        bulk=supplier_support_bulk_service,
+        store=providers.Factory(RedisBulkJobStore, redis=redis),
     )
     # Programmed supports replace the previous one (daily job and the alerts).
     supplier_support_rollover_service = providers.Factory(

@@ -2,7 +2,9 @@
 
 import io
 import json
+import time
 from types import SimpleNamespace
+from uuid import uuid4
 
 import openpyxl
 import pytest
@@ -11,7 +13,9 @@ from fastapi.testclient import TestClient
 from app.core.config import Environment, Settings
 from app.main import create_app
 from app.modules.identity.presentation.principal import get_current_principal
+from app.modules.supplier_supports.application.bulk_jobs import SupportBulkJobs
 from tests.modules.supplier_supports.conftest import person
+from tests.modules.supplier_supports.test_bulk_jobs import MemoryStore
 
 BASE = "/api/v1/supplier-supports"
 PROFILES = "/api/v1/supplier-support-profiles"
@@ -35,15 +39,43 @@ def client(service, bulk, profiles):
     app = create_app(Settings(ENVIRONMENT=Environment.TEST))
     app.dependency_overrides[get_current_principal] = lambda: person("comercial@jdh.com.co")
     container = app.state.container.v1_container
+    # The background loads keep their jobs in memory here (Redis in production).
+    jobs = SupportBulkJobs(bulk, MemoryStore())
     with (
         app.state.container.redis.override(AllowAll()),
         container.supplier_support_service.override(service),
         container.supplier_support_bulk_service.override(bulk),
+        container.supplier_support_bulk_jobs.override(jobs),
         container.supplier_support_profile_service.override(profiles),
         TestClient(app) as test_client,
     ):
         yield test_client
     app.dependency_overrides.clear()
+
+
+def test_a_big_load_runs_in_the_background_and_ends_with_its_report(client, repo) -> None:
+    # 2026-12-04: a 20,000-row file outlasted the 30 s of the infrastructure proxy (504).
+    sent = client.post(
+        f"{BASE}/bulk/jobs",
+        params={"supplier_code": "233", "apply": "true"},
+        files={"file": ("apoyos.csv", FILE.encode(), "text/csv")},
+    )
+
+    assert sent.status_code == 202
+    job = sent.json()
+    assert job["status"] == "procesando" and job["apply"] is True and job["report"] is None
+    for _ in range(50):
+        body = client.get(f"{BASE}/bulk/jobs/{job['id']}").json()
+        if body["status"] != "procesando":
+            break
+        time.sleep(0.05)
+    assert body["status"] == "terminada" and body["error"] is None
+    assert body["report"]["applied"] is True and len(body["report"]["created"]) == 2
+    assert len(repo.items) == 2
+    assert client.get(f"{BASE}/bulk/jobs/{uuid4()}").status_code == 404
+    empty = client.post(f"{BASE}/bulk/jobs", files={"file": ("a.csv", b"", "text/csv")})
+    # Refused at once, without a job.
+    assert empty.status_code in (400, 422) and "vacío" in empty.text
 
 
 def upload(client, content=FILE, name="apoyos.csv", **params):

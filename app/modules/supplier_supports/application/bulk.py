@@ -8,6 +8,7 @@ support created by hand, and the load is all or nothing.
 
 from __future__ import annotations
 
+import asyncio
 import hashlib
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, replace
@@ -412,11 +413,17 @@ class SupportBulkService:
         sent_map = normalize_column_map(column_map or {})
         lookup = _header_lookup(saved_map, sent_map)
 
-        found = self._locate(
-            filename, content, sheet or (profile.data.sheet if profile else None), lookup
+        # Reading a big workbook takes seconds of CPU: in a thread, so the API keeps answering
+        # everyone else meanwhile (2026-12-04, 20,000-row loads).
+        found = await asyncio.to_thread(
+            self._locate,
+            filename,
+            content,
+            sheet or (profile.data.sheet if profile else None),
+            lookup,
         )
         title, rows, header_row, positions = found
-        built = self._rows(rows, header_row, positions)
+        built = await asyncio.to_thread(self._rows, rows, header_row, positions)
         if not built:
             raise InvalidInputError("El archivo no tiene filas de apoyos debajo de los encabezados")
         if len(built) > self.max_rows:
