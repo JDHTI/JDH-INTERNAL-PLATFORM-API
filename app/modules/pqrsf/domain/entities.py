@@ -144,6 +144,15 @@ class ProductOption:
 
 
 @dataclass(frozen=True)
+class SupplierOption:
+    """A legal supplier the internal form offers for «Proveedor involucrado»."""
+
+    nit: str
+    name: str
+    city: str | None = None
+
+
+@dataclass(frozen=True)
 class ProductMaster:
     """What the product master knows of a reference: its name and its supplier."""
 
@@ -200,6 +209,9 @@ class PqrsfRequest:
     submitted_by_user_id: UUID | None = None
     # The responsible picked on the form where the area asks for one.
     responsible: Responsible | None = None
+    # The supplier involved (internal form only): NIT and legal name, both optional.
+    supplier_nit: str | None = None
+    supplier_name: str | None = None
 
     @property
     def dependency_id(self) -> UUID | None:
