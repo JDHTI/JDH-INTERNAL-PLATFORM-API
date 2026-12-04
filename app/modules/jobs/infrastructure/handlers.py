@@ -136,6 +136,28 @@ def _service_level(build: Callable[[], ServiceLevel]) -> JobHandler:
     return handler
 
 
+class SupplierServiceLevel(Protocol):
+    """Nivel de servicio de proveedores: the fulfilled purchase order lines and the headers."""
+
+    async def sync(self) -> Mapping[str, Any]: ...
+
+    async def sync_order_history(self) -> Mapping[str, Any]: ...
+
+
+def _supplier_service_level(build: Callable[[], SupplierServiceLevel]) -> JobHandler:
+    async def handler() -> Mapping[str, Any]:
+        return await build().sync()
+
+    return handler
+
+
+def _supplier_orders(build: Callable[[], SupplierServiceLevel]) -> JobHandler:
+    async def handler() -> Mapping[str, Any]:
+        return await build().sync_order_history()
+
+    return handler
+
+
 def build_job_handlers(
     masters: Callable[[], MasterService],
     commercial_sync: Callable[[], MasterSyncService],
@@ -147,6 +169,7 @@ def build_job_handlers(
     support_settlements: Callable[[], SupportSettlements] | None = None,
     commercial_budget: Callable[[], CommercialBudget] | None = None,
     service_level: Callable[[], ServiceLevel] | None = None,
+    supplier_service_level: Callable[[], SupplierServiceLevel] | None = None,
 ) -> dict[str, JobHandler]:
     """Bind every job key of the registry to its work.
 
@@ -174,6 +197,9 @@ def build_job_handlers(
         extra["commercial-budget-sales"] = _commercial_budget(commercial_budget)
     if service_level is not None:
         extra["service-level-sync"] = _service_level(service_level)
+    if supplier_service_level is not None:
+        extra["supplier-service-level-sync"] = _supplier_service_level(supplier_service_level)
+        extra["supplier-orders-history"] = _supplier_orders(supplier_service_level)
     return {
         **extra,
         "masters-warm-identity": _warm(masters, "identidad"),

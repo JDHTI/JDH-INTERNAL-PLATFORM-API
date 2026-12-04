@@ -258,6 +258,22 @@ class Settings(BaseSettings):
     SERVICE_LEVEL_ABCD_MONTHS: int = 2
     SERVICE_LEVEL_BANDS: str = "0.96,0.90"
 
+    # Nivel de servicio de proveedores (Abastecimiento). The daily job copies the lines of the
+    # purchase orders fulfilled in the last days (and whole months back to the start, a few per
+    # run) with their entries, and re-reads the order headers of these days to find original
+    # orders; on Sundays it copies every header. Only these order documents count.
+    SUPPLIER_SERVICE_LEVEL_DWH_VIEW: str = "ordenes_compra_lineas"
+    SUPPLIER_SERVICE_LEVEL_ENTRIES_VIEW: str = "entradas_compras"
+    SUPPLIER_SERVICE_LEVEL_DWH_TIMEOUT_SECONDS: float = 300.0
+    SUPPLIER_SERVICE_LEVEL_SYNC_DAYS: int = 45
+    SUPPLIER_SERVICE_LEVEL_ORDERS_DAYS: int = 200
+    SUPPLIER_SERVICE_LEVEL_START_DATE: date = date(2024, 1, 1)
+    SUPPLIER_SERVICE_LEVEL_BACKFILL_MONTHS: int = 6
+    SUPPLIER_SERVICE_LEVEL_DOCUMENT_TYPES: str = "ODC"
+    SUPPLIER_SERVICE_LEVEL_MAX_RANGE_DAYS: int = 370
+    # The suppliers' delivery days are working days, Monday to Saturday (false: calendar days).
+    SUPPLIER_SERVICE_LEVEL_BUSINESS_DAYS: bool = True
+
     # Liquidación de apoyos. A month of sales reads in seconds warm but minutes cold, so the
     # warehouse query waits long; months before the start were not loaded in the platform.
     SUPPORT_SETTLEMENTS_DWH_TIMEOUT_SECONDS: float = 600.0
@@ -804,6 +820,22 @@ class Settings(BaseSettings):
                 "abcd_cuts": self.SERVICE_LEVEL_ABCD_CUTS,
                 "abcd_months": self.SERVICE_LEVEL_ABCD_MONTHS,
                 "bands": self.SERVICE_LEVEL_BANDS,
+            },
+            "supplier_service_level": {
+                "dwh_view": self.SUPPLIER_SERVICE_LEVEL_DWH_VIEW,
+                "entries_view": self.SUPPLIER_SERVICE_LEVEL_ENTRIES_VIEW,
+                "dwh_timeout": self.SUPPLIER_SERVICE_LEVEL_DWH_TIMEOUT_SECONDS,
+                "sync_days": self.SUPPLIER_SERVICE_LEVEL_SYNC_DAYS,
+                "orders_days": self.SUPPLIER_SERVICE_LEVEL_ORDERS_DAYS,
+                "start_date": self.SUPPLIER_SERVICE_LEVEL_START_DATE,
+                "backfill_months": self.SUPPLIER_SERVICE_LEVEL_BACKFILL_MONTHS,
+                "document_types": tuple(
+                    kind.strip().upper()
+                    for kind in self.SUPPLIER_SERVICE_LEVEL_DOCUMENT_TYPES.split(",")
+                    if kind.strip()
+                ),
+                "max_range_days": self.SUPPLIER_SERVICE_LEVEL_MAX_RANGE_DAYS,
+                "business_days": self.SUPPLIER_SERVICE_LEVEL_BUSINESS_DAYS,
             },
             "support_settlements": {
                 "dwh_timeout": self.SUPPORT_SETTLEMENTS_DWH_TIMEOUT_SECONDS,

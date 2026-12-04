@@ -96,6 +96,11 @@ Si alguno de los puertos publicados ya está ocupado, cambia los valores
   pedidos cumplidos copiadas del DWH, el motivo y el responsable de cada pendiente, los KPIs por
   pedido, línea, cantidad y valor, el tablero por C.O. y la clasificación ABCD de producto y
   cliente. Ver [`docs/nivel-servicio.md`](docs/nivel-servicio.md).
+- El nivel de servicio de proveedores (Abastecimiento) vive en `/api/v1/supplier-service-level`:
+  las líneas de las órdenes de compra cumplidas con sus entradas, si llegaron a tiempo según el
+  tiempo de entrega del proveedor, la orden original de una entrega por partes, los motivos de
+  incumplimiento y de faltante, y las novedades por orden. Ver
+  [`docs/nivel-servicio-proveedores.md`](docs/nivel-servicio-proveedores.md).
 - El mapa comercial (Comercial → Mapa comercial) vive en `/api/v1/territory`: prospectos del
   archivo mensual sobre el mapa (PostGIS), zonas comerciales trazadas y rutas de visita por
   calles con openrouteservice; ver [`docs/mapa-comercial.md`](docs/mapa-comercial.md).

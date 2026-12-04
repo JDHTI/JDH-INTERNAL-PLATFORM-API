@@ -261,6 +261,23 @@ MODULES: tuple[Module, ...] = (
         ("abastecimiento",),
         "Nivel de servicio por pedido, línea, cantidad y valor, por C.O. y responsable",
     ),
+    # Nivel de servicio de proveedores (Abastecimiento, 2026-12-03): the fulfilled purchase
+    # orders delivered on time, out of the area's own application. ``nivel-servicio-proveedores:
+    # manage`` gives both reasons, writes observations, corrects the original order and keeps
+    # the reasons and the delivery times; the novelties' ``manage`` gives the reason of the
+    # delay to whole orders.
+    Module(
+        "nivel-servicio-proveedores",
+        "Nivel de servicio proveedores",
+        ("abastecimiento",),
+        "Líneas de órdenes de compra cumplidas: entrega a tiempo, faltantes y sus motivos",
+    ),
+    Module(
+        "novedades-entrega-proveedores",
+        "Novedades de entrega",
+        ("abastecimiento",),
+        "Órdenes de compra entregadas fuera de tiempo y su motivo, por orden",
+    ),
     # The month's settlement of the supplier supports (2026-11-24): BI only. ``read`` sees and
     # downloads it, ``manage`` recalculates and closes; the area's leader reopens.
     Module(

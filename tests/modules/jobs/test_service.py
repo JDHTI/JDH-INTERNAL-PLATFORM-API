@@ -47,6 +47,7 @@ async def test_the_first_poll_dispatches_every_mapped_job_once(make_service, run
         "supplier-supports-costs",
         "main-lists-sync",
         "costs-novelties-sync",
+        "supplier-service-level-sync",
     ]
     assert all(run.trigger is Trigger.DWH for run in runs.items.values())
     assert watermarks.states["identidad"].dispatched_datos_listos == READY
@@ -89,6 +90,7 @@ async def test_reloading_or_failed_sequences_are_saved_but_not_dispatched(
         "supplier-supports-costs",
         "main-lists-sync",
         "costs-novelties-sync",
+        "supplier-service-level-sync",
     }
     assert watermarks.states["identidad"].en_curso is True
     assert watermarks.states["identidad"].dispatched_datos_listos is None
@@ -128,7 +130,8 @@ async def test_start_up_runs_what_is_older_than_the_fresh_data(make_service, run
 
 
 async def test_the_fallback_runs_today_what_the_dwh_did_not(make_service, runs):
-    # Saturday in Bogotá: abastecimiento does not run, so its job is not due.
+    # Saturday in Bogotá: the Mon-Fri jobs of abastecimiento are not due; the supplier service
+    # level (Mon-Sat, like the load since 2026-12) is.
     saturday = datetime(2026, 11, 7, 15, tzinfo=UTC)
     await runs.queue("masters-warm-identity", Trigger.DWH, saturday - timedelta(hours=2))
     done = runs.by_job("masters-warm-identity")[0]
@@ -145,6 +148,7 @@ async def test_the_fallback_runs_today_what_the_dwh_did_not(make_service, runs):
         "support-settlements-refresh",
         "commercial-budget-sales",
         "service-level-sync",
+        "supplier-service-level-sync",
     }
     assert all(runs.items[i].trigger is Trigger.SCHEDULED for i in queued)
 
@@ -230,7 +234,7 @@ async def test_recover_overview_and_history(make_service, runs):
     service = make_service()
     await service.poll_dwh()
 
-    assert await service.recover_stale_runs() == 10
+    assert await service.recover_stale_runs() == 11
     settings, status, items = await service.overview()
     history = await service.history("masters-warm-identity", 10)
 
