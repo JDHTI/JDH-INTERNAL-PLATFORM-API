@@ -13,7 +13,7 @@ from typing import Annotated, Any, Literal
 from uuid import UUID
 
 from dependency_injector.wiring import Provide, inject
-from fastapi import APIRouter, Depends, File, Form, Query, Response, UploadFile
+from fastapi import APIRouter, Depends, File, Form, Query, Response, UploadFile, status
 from pydantic import BaseModel
 
 from app.app_container import ApplicationContainer
@@ -22,12 +22,18 @@ from app.modules.areas.presentation.dependencies import require_permission
 from app.modules.identity.domain.principal import Principal
 from app.modules.identity.presentation.principal import get_current_principal
 from app.modules.supplier_supports.application.bulk import SupportBulkService
+from app.modules.supplier_supports.application.bulk_jobs import (
+    BulkJob,
+    BulkOptions,
+    SupportBulkJobs,
+)
 from app.modules.supplier_supports.domain import fields
 from app.modules.supplier_supports.domain.bulk import BulkReport
 from app.modules.supplier_supports.infrastructure.bulk_file import template_workbook
 
 router = APIRouter(dependencies=[Depends(require_permission("apoyos"))])
 _service = Depends(Provide[ApplicationContainer.v1_container.supplier_support_bulk_service])
+_jobs = Depends(Provide[ApplicationContainer.v1_container.supplier_support_bulk_jobs])
 _principal = Depends(get_current_principal)
 _XLSX = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
 OnOverlap = Literal["vencer_anterior", "anular_anterior"]
@@ -295,6 +301,108 @@ async def bulk_load_groups(
         column_map,
         groups=True,
     )
+
+
+class BulkJobResponse(BaseModel):
+    """A bulk load sent to the background: ``procesando``, then ``terminada`` with its report
+    or ``fallida`` with the reason."""
+
+    id: UUID
+    status: Literal["procesando", "terminada", "fallida"]
+    apply: bool
+    groups: bool
+    filename: str
+    size_bytes: int
+    supplier_code: str | None
+    created_by: str
+    created_at: datetime
+    finished_at: datetime | None
+    error: str | None
+    report: BulkReportResponse | None
+
+
+def _job(job: BulkJob) -> BulkJobResponse:
+    return BulkJobResponse(
+        id=job.id,
+        status=job.status,  # type: ignore[arg-type]
+        apply=job.apply,
+        groups=job.groups,
+        filename=job.filename,
+        size_bytes=job.size_bytes,
+        supplier_code=job.supplier_code,
+        created_by=job.created_by,
+        created_at=job.created_at,
+        finished_at=job.finished_at,
+        error=job.error,
+        report=BulkReportResponse.model_validate(job.report) if job.report else None,
+    )
+
+
+@router.post(
+    "/bulk/jobs",
+    response_model=BulkJobResponse,
+    status_code=status.HTTP_202_ACCEPTED,
+    summary="Bulk load of supports in the background",
+    description=(
+        "The same load as `/bulk` (or `/bulk/groups` with `groups=true`), in the background "
+        "(2026-12-04): a big file outlasts the 30 s the infrastructure proxy waits. Answers at "
+        "once with the job `procesando`; ask `GET /bulk/jobs/{id}` until it is `terminada` "
+        "(with the same report `/bulk` answers) or `fallida` (with the reason). Who does not "
+        "manage the supports, an empty file or one over the size limit are refused at once."
+    ),
+)
+@inject
+async def bulk_job(
+    file: UploadFile = File(...),  # noqa: B008
+    apply: bool = Query(default=False),
+    groups: bool = Query(default=False, description="A business-group file (as /bulk/groups)"),
+    supplier_code: str | None = Query(default=None, max_length=20),
+    sheet: str | None = Query(default=None, max_length=100),
+    expire_missing: bool = Query(default=False),
+    on_overlap: _OverlapQuery = None,
+    defaults: str | None = Form(default=None),
+    column_map: str | None = Form(default=None),
+    principal: Principal = _principal,
+    jobs: SupportBulkJobs = _jobs,
+) -> BulkJobResponse:
+    """Take the file and start the load in the background."""
+
+    content = await file.read(jobs.bulk.max_upload_bytes + 1)
+    job = await jobs.submit(
+        principal,
+        file.filename or "archivo",
+        content,
+        BulkOptions(
+            apply=apply,
+            supplier_code=supplier_code,
+            sheet=sheet,
+            defaults=_json_object(defaults, "defaults"),
+            column_map=_json_object(column_map, "column_map"),
+            # A business-group file never closes what it does not bring (as /bulk/groups).
+            expire_missing=expire_missing and not groups,
+            on_overlap=on_overlap,
+            groups=groups,
+        ),
+    )
+    return _job(job)
+
+
+@router.get(
+    "/bulk/jobs/{job_id}",
+    response_model=BulkJobResponse,
+    summary="A background bulk load and its report",
+)
+@inject
+async def bulk_job_status(
+    job_id: UUID,
+    principal: Principal = _principal,
+    jobs: SupportBulkJobs = _jobs,
+) -> BulkJobResponse:
+    """The load as it goes; its report once ``terminada``. Only for whoever sent it (or an
+    administrator), for a day; 404 after that. One still ``procesando`` after 15 minutes was
+    lost in a restart and shows as ``fallida``."""
+
+    return _job(await jobs.get(principal, job_id))
 
 
 async def _load(

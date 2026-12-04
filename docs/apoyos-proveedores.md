@@ -610,6 +610,28 @@ mismos proveedores y clases que el archivo ya no trae se reportan como **ausente
 (`missing`, `missing_preview`); con `expire_missing=true` los que ya empezaron se cierran el día
 anterior a la carga (`origen = vencimiento`). Nada se borra.
 
+**En segundo plano (2026-12-04).** El HAProxy de infraestructura corta toda petición a los 30 s, y
+una carga de 20.000 filas tarda más: el colaborador recibía 504 (proveedor 1098, archivo de
+483 KB, cortado a los 30,0 s).
+
+- `POST /supplier-supports/bulk/jobs` recibe lo mismo que `/bulk` (y `groups=true` en lugar de
+  `/bulk/groups`). Responde **202** de inmediato con la carga en `procesando`.
+- La carga corre en segundo plano dentro de la API (`SupportBulkJobs`).
+- `GET /supplier-supports/bulk/jobs/{id}` la muestra hasta que queda en uno de dos estados:
+  - `terminada`, con el mismo reporte de `/bulk`;
+  - `fallida`, con el motivo: los mismos mensajes de `/bulk`, como una columna que no se encontró,
+    más filas que el máximo o el DWH caído al aplicar.
+- **Se rechaza en el momento**, sin crear la carga: quien no gestiona apoyos, un archivo vacío o uno
+  que pasa del máximo de MB.
+- **Estado:** queda en Redis un día (`RedisBulkJobStore`) y solo lo ve quien la subió (o un
+  administrador).
+- **Si la API se reinicia a mitad:** a los 15 minutos la carga se muestra `fallida` («se
+  interrumpió»). Una carga aplicada es una sola transacción, así que una interrumpida no guardó
+  nada.
+- **Lectura del archivo:** el Excel se lee en un hilo aparte (también en `/bulk`), así que la API
+  sigue respondiendo a los demás mientras tanto.
+- `/bulk` y `/bulk/groups` se quedan para clientes que esperan la respuesta directa.
+
 Cada carga aplicada queda en `supplier_support_loads` (archivo, SHA-256, hoja, proveedor, usuario,
 fecha y conteos) y cada apoyo que tocó apunta a ella (`last_load_id`, `last_origin = carga`). Todo
 se publica en el DWH ([apoyos en el DWH](apoyos-dwh.md)); una carga de más de 5.000 apoyos se
