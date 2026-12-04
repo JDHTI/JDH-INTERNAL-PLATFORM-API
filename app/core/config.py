@@ -197,9 +197,10 @@ class Settings(BaseSettings):
 
     # Members of this area (plus platform admins) manage supplier supports.
     SUPPLIER_SUPPORTS_MANAGER_AREA_SLUG: str = "bi"
-    # Largest file, and most rows, of a bulk load of supports.
-    SUPPLIER_SUPPORTS_MAX_UPLOAD_MB: int = 10
-    SUPPLIER_SUPPORTS_MAX_BULK_ROWS: int = 10000
+    # Largest file, and most rows, of a bulk load of supports: 20,000 rows since 2026-12-04 (a
+    # collaborator's request; it was 10,000), and 20 MB so a file that size still fits.
+    SUPPLIER_SUPPORTS_MAX_UPLOAD_MB: int = 20
+    SUPPLIER_SUPPORTS_MAX_BULK_ROWS: int = 20000
     # Area (document manager) and folder that keep the supporting files of supports: the
     # supports master belongs to BI, so its proofs are listed in BI's document manager. The
     # supports managers file them there even when they are not members of that area.

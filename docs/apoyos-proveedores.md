@@ -617,7 +617,7 @@ publica en el horario tranquilo del DWH (`publish_not_before`).
 
 | Parámetro | |
 | --- | --- |
-| `file` | `.xlsx`, `.xlsm` o `.csv` (máximo `SUPPLIER_SUPPORTS_MAX_UPLOAD_MB`, 10 MB, y `SUPPLIER_SUPPORTS_MAX_BULK_ROWS`, 10.000 filas) |
+| `file` | `.xlsx`, `.xlsm` o `.csv` (máximo `SUPPLIER_SUPPORTS_MAX_UPLOAD_MB`, 20 MB, y `SUPPLIER_SUPPORTS_MAX_BULK_ROWS`, 20.000 filas; eran 10 MB y 10.000 filas hasta el 2026-12-04, ampliado a pedido de un colaborador) |
 | `apply` | `false` (defecto) simula; `true` guarda si no hay errores |
 | `supplier_code` | Proveedor de las filas sin columna propia; además elige su perfil |
 | `sheet` | Hoja; si falta, la del perfil y luego la primera con encabezados |
