@@ -44,7 +44,7 @@ _principal = Depends(get_current_principal)
 Chip = Literal[
     "sin_marcar", "por_validar", "validada", "cargada", "alza", "objetivo", "encima", "alerta"
 ]
-Trend = Literal["sube", "baja"]
+Trend = Literal["sube", "baja", "transicion"]
 Sort = Literal[
     "lista", "sku", "precio_actual", "margen_actual", "precio_nuevo", "variacion", "existencia"
 ]
@@ -388,15 +388,19 @@ async def rows(
     ``trend`` (2026-11-26): ``sube`` when the current price is under the floor, else ``baja``;
     the floor is the row's minimum price (2026-12-02): the highest cost at the minimum margin,
     net of the supplier's support. A row without a current price or a minimum price is in none.
-    The «alza» chip is ``sube``. Each row brings ``increase``, the SKU's latest supplier price
-    increase (date, costs, variation and reason).
+    The «alza» chip is ``sube``. ``transicion`` (2026-12-04) is the part of ``baja`` whose
+    costs do not agree yet (``cost_transition``: inventory, quotation and latest increase more
+    than ``QUOTATIONS_COST_CONVERGENCE_PCT`` apart): its suggestion keeps the current price,
+    and ``baja`` no longer counts it. Each row brings ``increase``, the SKU's latest supplier
+    price increase (date, costs, variation and reason).
     ``without_list_price`` keeps only the rows on the list without a price. ``not_listed``
     (2026-12-02) keeps only the rows pending to be assigned to their list: active SKUs in
     stock in one of the list's warehouses that the list does not carry (added lines, priced
     and loaded like any other). ``in_stock`` (default ``true``) leaves out what the sync read
     without stock; ``false`` shows it too. ``counts`` has the rows of each chip (under every
-    filter but the chip), of ``sube``, ``baja``, ``sin_precio`` and ``por_asignar`` (one
-    group, under every filter but the trend, ``without_list_price`` and ``not_listed``), and
+    filter but the chip), of ``sube``, ``baja``, ``transicion``, ``sin_precio`` and
+    ``por_asignar`` (one group, under every filter but the trend, ``without_list_price`` and
+    ``not_listed``), and
     ``todos``; every count follows ``in_stock``.
 
     ``warehouses`` (2026-11-26, the warehouses of ``GET /main``): only the lists that have

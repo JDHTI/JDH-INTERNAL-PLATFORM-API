@@ -323,6 +323,10 @@ class Settings(BaseSettings):
     # only their own quotations; its leader sees those of every member of the area.
     QUOTATIONS_CALL_CENTER_AREA_SLUG: str = "call-center"
     QUOTATIONS_MAX_POINTS_BELOW_TARGET: Decimal = Decimal("1")
+    # Percent within which the inventory cost, the quotation and the latest price increase
+    # agree (2026-12-04): until they do, the suggestion never goes under the current price; a
+    # lot bought at another cost is still being sold (BI: no step-by-step price cuts).
+    QUOTATIONS_COST_CONVERGENCE_PCT: Decimal = Decimal("2")
     QUOTATIONS_MAX_LINES: int = 3000
     # Seconds per warehouse query of the quoter (the pool default is DWH_COMMAND_TIMEOUT).
     QUOTATIONS_DWH_TIMEOUT_SECONDS: float = 30.0
@@ -883,6 +887,7 @@ class Settings(BaseSettings):
                 "approver_area_slug": self.QUOTATIONS_APPROVER_AREA_SLUG,
                 "call_center_area_slug": self.QUOTATIONS_CALL_CENTER_AREA_SLUG,
                 "max_points_below_target": self.QUOTATIONS_MAX_POINTS_BELOW_TARGET / 100,
+                "cost_convergence": self.QUOTATIONS_COST_CONVERGENCE_PCT / 100,
                 "max_lines": self.QUOTATIONS_MAX_LINES,
                 "dwh_timeout": self.QUOTATIONS_DWH_TIMEOUT_SECONDS,
                 "dwh_sales_timeout": self.QUOTATIONS_DWH_SALES_TIMEOUT_SECONDS,

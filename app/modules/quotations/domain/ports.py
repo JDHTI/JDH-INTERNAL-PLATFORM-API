@@ -125,6 +125,10 @@ class MasterSource(Protocol):
 
     async def pending_increases(self, skus: Sequence[str]) -> dict[str, Decimal]: ...
 
+    async def latest_increase_costs(self, skus: Sequence[str]) -> dict[str, Decimal]:
+        """The new cost of each SKU's latest price increase, loaded in SIESA or not."""
+        ...
+
     async def increase_dates(self, skus: Sequence[str]) -> dict[str, date]: ...
 
     async def latest_increases(self, skus: Sequence[str]) -> dict[str, IncreaseInfo]:

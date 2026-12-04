@@ -26,6 +26,9 @@ class QuotationPolicy:
 
     max_points_below_target: Decimal = Decimal("0.01")
     cost_factors: Mapping[str, Decimal] = field(default_factory=dict)
+    # How close inventory cost, quotation and latest price increase must be to agree
+    # (2026-12-04, :func:`pricing.costs_converge`); ``QUOTATIONS_COST_CONVERGENCE_PCT`` / 100.
+    cost_convergence: Decimal = Decimal("0.02")
 
 
 @dataclass(frozen=True)
@@ -574,6 +577,13 @@ class QuotationLine:
     stock_available: Decimal | None = None
     # The date of the SKU's latest supplier price increase, when it has one (2026-11-23).
     increase_on: date | None = None
+    # New cost of the SKU's latest price increase, whether SIESA has it or not (2026-12-04):
+    # the third value :func:`pricing.costs_converge` compares.
+    latest_increase_cost: Decimal | None = None
+    # Inventory, quotation and latest increase do not agree yet (a lot bought at another cost
+    # is still in stock) and the optimal price would be lower than the current one: it keeps
+    # the current price instead (2026-12-04). It goes down once, when the three agree.
+    cost_transition: bool = False
 
     @property
     def is_staged(self) -> bool:

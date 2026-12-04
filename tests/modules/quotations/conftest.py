@@ -382,6 +382,11 @@ class FakeMasters:
     async def pending_increases(self, skus):
         return {sku: self.increases[sku] for sku in skus if sku in self.increases}
 
+    async def latest_increase_costs(self, skus):
+        # The latest increase's new cost, loaded or not; a pending one is the latest too.
+        costs = {**self.increases, **getattr(self, "latest_costs", {})}
+        return {sku: costs[sku] for sku in skus if sku in costs}
+
     async def increase_dates(self, skus):
         dates = getattr(self, "increase_on", {})
         return {sku: dates[sku] for sku in skus if sku in dates}

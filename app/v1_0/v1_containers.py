@@ -922,7 +922,9 @@ class V1Container(containers.DeclarativeContainer):
         module="validacion-listas",
     )
     quotation_policy = providers.Singleton(
-        QuotationPolicy, max_points_below_target=config.quotations.max_points_below_target
+        QuotationPolicy,
+        max_points_below_target=config.quotations.max_points_below_target,
+        cost_convergence=config.quotations.cost_convergence,
     )
     quotation_offer_writer = providers.Singleton(CustomerOfferWorkbook)
     # --- Ajuste de costos: the quoter's cost rules (2026-11-25) ---

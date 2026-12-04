@@ -635,6 +635,32 @@ def effective_cost(
     return cost.quantize(Decimal("0.0001")), source
 
 
+def costs_converge(
+    inventory: Decimal | None,
+    quote: Decimal | None,
+    increase: Decimal | None,
+    tolerance: Decimal,
+) -> bool:
+    """Whether the inventory cost agrees with the quotation and the latest price increase
+    (2026-12-04): the highest is at most ``tolerance`` over the lowest.
+
+    When a supplier lowers its price, the average cost of the inventory comes down only as
+    the old, dearer lot is sold (1642: bought at 5,088 until August, at 2,700 since; the
+    inventory went 5,087 → 3,985 → 3,067 → 2,768). Pricing at each step cut the price six
+    times in two months. BI: lower it only when the average cost has settled on what the
+    quotation and the increases say. Without an inventory cost, or with nothing to compare
+    it to, there is no lot to wait for: they agree. Costs of one peso or less never count.
+    """
+
+    if inventory is None or inventory <= MIN_COST:
+        return True
+    others = [value for value in (quote, increase) if value is not None and value > MIN_COST]
+    if not others:
+        return True
+    values = [inventory, *others]
+    return max(values) <= min(values) * (1 + tolerance)
+
+
 def round_price(value: Decimal, family_name: str) -> Decimal:
     """A price in whole pesos, rounded as the family's lists are."""
 
@@ -667,6 +693,7 @@ __all__ = [
     "centers_set_cost",
     "chosen_warehouses",
     "costliest_center",
+    "costs_converge",
     "effective_cost",
     "family",
     "customer_family",

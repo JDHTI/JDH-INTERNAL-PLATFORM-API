@@ -98,6 +98,30 @@ class SqlAlchemyQuotationMasterSource:
         """
 
         result: dict[str, Decimal] = {}
+        for values in await self._latest_increase_values(skus):
+            cost = pending_cost(values)
+            if cost is not None:
+                result[values.sku] = cost
+        return result
+
+    async def latest_increase_costs(self, skus: Sequence[str]) -> dict[str, Decimal]:
+        """The new cost of each SKU's latest price increase, loaded in SIESA or not
+        (2026-12-04): what the inventory cost must agree with before a falling cost lowers
+        the price (:func:`pricing.costs_converge`). Its direction is not read: the workbook
+        may mark a cut as «subio»."""
+
+        result: dict[str, Decimal] = {}
+        for values in await self._latest_increase_values(skus):
+            cost = values.effective_new_cost
+            if cost is not None and cost > 0:
+                result[values.sku] = cost
+        return result
+
+    async def _latest_increase_values(self, skus: Sequence[str]) -> list[PriceIncreaseValues]:
+        """Each SKU's latest increase: the one that takes effect last, then the last notified,
+        then the later row of the workbook."""
+
+        result: list[PriceIncreaseValues] = []
         unique = list(dict.fromkeys(skus))
         async with self.database.session_factory() as session:
             for start in range(0, len(unique), _CHUNK):
@@ -116,11 +140,10 @@ class SqlAlchemyQuotationMasterSource:
                         )
                     )
                 ).all()
-                for row in rows:
-                    values = PriceIncreaseValues(**dict(zip(_INCREASE_FIELDS, row, strict=True)))
-                    cost = pending_cost(values)
-                    if cost is not None:
-                        result[values.sku] = cost
+                result.extend(
+                    PriceIncreaseValues(**dict(zip(_INCREASE_FIELDS, row, strict=True)))
+                    for row in rows
+                )
         return result
 
     async def increase_dates(self, skus: Sequence[str]) -> dict[str, date]:

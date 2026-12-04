@@ -37,13 +37,18 @@ def _floor(line) -> Decimal | None:
 
 
 def _trend(line, trend: str) -> bool:
-    """As the board's SQL: under the floor goes up, else down; without a current price or a
-    minimum price, no trend."""
+    """As the board's SQL: under the floor goes up, else down; a falling cost that has not
+    settled is «transicion», not «baja» (2026-12-04); without a current price or a minimum
+    price, no trend."""
 
     floor = _floor(line)
     if line.last_price is None or floor is None:
         return False
-    return line.last_price < floor if trend == "sube" else line.last_price >= floor
+    if trend == "sube":
+        return line.last_price < floor
+    if line.last_price < floor:
+        return False
+    return line.cost_transition if trend == "transicion" else not line.cost_transition
 
 
 def _chip(line, chip: str) -> bool:
@@ -433,8 +438,10 @@ async def test_the_trend_filter_is_checked_and_reaches_the_keys(board, collabora
     every = await board.keys(collaborator, BoardFilter())
     rising = await board.keys(collaborator, BoardFilter(trend="sube"))
     falling = await board.keys(collaborator, BoardFilter(trend="baja"))
-    # Up and down never overlap, and both are rows of the board.
+    waiting = await board.keys(collaborator, BoardFilter(trend="transicion"))
+    # Up, down and in transition never overlap, and all are rows of the board.
     assert not set(rising) & set(falling) and set(rising) | set(falling) <= set(every)
+    assert not set(waiting) & (set(rising) | set(falling)) and set(waiting) <= set(every)
     unpriced = await board.keys(collaborator, BoardFilter(without_list_price=True))
     assert not set(unpriced) & (set(rising) | set(falling))
 
@@ -471,6 +478,10 @@ async def test_the_board_hides_what_is_out_of_stock_and_small_rises(
     assert not _trend(replace(line, min_price=None, last_price=Decimal("1")), "sube")
     # A support that leaves the minimum at 950: 999 covers it, it goes down.
     assert _trend(replace(line, min_price=Decimal("950"), last_price=Decimal("999")), "baja")
+    # 2026-12-04: a falling cost that has not settled is «transicion», not «baja».
+    held = replace(line, last_price=Decimal("1200"), cost_transition=True)
+    assert _trend(held, "transicion") and not _trend(held, "baja")
+    assert not _trend(replace(held, last_price=Decimal("999")), "transicion")
     # Covering the floor but under the target is «objetivo»: alza, objetivo and encima split
     # the rows.
     covers = replace(

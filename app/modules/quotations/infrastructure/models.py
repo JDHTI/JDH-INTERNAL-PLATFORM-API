@@ -278,6 +278,12 @@ class QuotationLineModel(Base):
     increase_cost: Mapped[Decimal | None] = mapped_column(Numeric(18, 4))
     # The date of the SKU's latest supplier price increase (2026-11-23).
     increase_on: Mapped[date | None] = mapped_column(Date)
+    # The latest increase's new cost and whether the price is held while the costs converge
+    # (2026-12-04, migration 0109).
+    latest_increase_cost: Mapped[Decimal | None] = mapped_column(Numeric(18, 4))
+    cost_transition: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=False, server_default=text("false")
+    )
     optimal_price: Mapped[Decimal | None] = mapped_column(Numeric(18, 4))
     below_target: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
     is_active: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
