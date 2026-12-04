@@ -1,4 +1,4 @@
-"""Opt-in: Nivel de servicio de proveedores on PostgreSQL migrated to head (0105 seeds both
+"""Opt-in: Nivel de servicio de proveedores on PostgreSQL migrated to head (0107 seeds both
 catalogs of reasons).
 
 Runs with ``COSTS_TEST_DATABASE_URL`` (never the shared database). The lines are fulfilled in
