@@ -89,9 +89,23 @@ async def test_a_branch_needs_the_nit_and_must_exist(service, advisor, branches)
         await service.create(advisor, NIT, 12, customer_branch_id="099")
 
 
-async def test_the_most_specific_support_prices_the_line(
-    service, advisor, supports, branches
+async def test_branches_on_different_lists_ask_for_the_branch(
+    service, advisor, warehouse, branches
 ) -> None:
+    """2026-12-04: branches with different lists are not merged by majority any more."""
+
+    with pytest.raises(InvalidInputError, match="elige la sucursal") as raised:
+        await service.create(advisor, NIT, 12)
+
+    assert raised.value.extra == {"code": "elige_sucursal", "branches": ["001", "010"]}
+    assert not any(call[0] == "last_sales" for call in warehouse.calls)
+
+
+async def test_the_most_specific_support_prices_the_line(
+    service, advisor, warehouse, supports, branches
+) -> None:
+    # Both branches on the same list: the NIT as a whole can be quoted.
+    warehouse.branch_rows[NIT] = [branch(branch_id="001"), branch(branch_id="010")]
     group = _support(customer_group="GRUPO X", supplier_value=Decimal("0.30"))
     nit = _support(customer_nit=NIT, supplier_value=Decimal("0.05"))
     own_branch = _support(

@@ -7,7 +7,7 @@ from collections.abc import Mapping, Sequence
 from datetime import UTC, date, datetime
 from decimal import Decimal
 
-from sqlalchemy import Integer, cast, func, or_, select, update
+from sqlalchemy import Integer, and_, cast, func, or_, select, true, update
 
 from app.infrastructure.database import Database
 from app.modules.commercial_masters.domain.entities import clean_nit
@@ -39,6 +39,19 @@ _ACCENTS = str.maketrans("áéíóúüñ", "aeiouun")
 
 def _plain(column):
     return func.translate(func.lower(column), "áéíóúüñ", "aeiouun")
+
+
+# Between a seller's code and name when both travel in one aggregate.
+_SEP = "\x1f"
+
+
+def _seller(pair: str | None) -> tuple[str | None, str | None]:
+    """The code and name of :data:`_SEP`-joined ``pair``; ``(None, None)`` without one."""
+
+    if not pair:
+        return None, None
+    code, _, name = pair.partition(_SEP)
+    return code or None, name or None
 
 
 class SqlAlchemyQuotationMasterSource:
@@ -264,17 +277,26 @@ class SqlAlchemyQuotationMasterSource:
         return {code: name for code, name in rows}
 
     async def customers(
-        self, seller_codes: Sequence[str] | None, q: str | None, page: int, size: int
+        self,
+        seller_codes: Sequence[str] | None,
+        q: str | None,
+        page: int,
+        size: int,
+        *,
+        internal: Sequence[str] = (),
     ) -> CustomerPage:
         """Customers merged by NIT, active ones first.
 
         Args:
             seller_codes (Sequence[str] | None): Only customers with a branch of these
-                salespeople; ``None`` for all.
+                salespeople, and only those branches count (the seller shown is theirs);
+                ``None`` for all.
             q (str | None): NIT prefix (dots, spaces and a separated check digit allowed) or
                 words of the name in any order, without accents.
             page (int): 1-based page.
             size (int): Page size.
+            internal (Sequence[str]): The company's own seller accounts (2026-12-04): the
+                seller shown is a commercial one whenever the customer has one.
 
         Returns:
             CustomerPage: The page.
@@ -304,14 +326,29 @@ class SqlAlchemyQuotationMasterSource:
                         )
                     )
         active = func.sum(cast(CustomerModel.is_active, Integer))
+        # The seller shown (2026-12-04): code and name of one branch together, the commercial
+        # seller with the most branches first; ``max`` of each column apart mixed one seller's
+        # code with another's name and showed 0257 SERVICIOS JDH on a customer with a
+        # salesperson.
+        pair = func.concat(
+            CustomerModel.salesperson_code, _SEP, func.coalesce(CustomerModel.salesperson_name, "")
+        )
+        commercial = CustomerModel.salesperson_code.not_in(list(internal)) if internal else true()
         grouped = (
             select(
                 CustomerModel.nit.label("nit"),
                 func.max(CustomerModel.legal_name).label("name"),
                 func.max(CustomerModel.channel_code).label("channel_code"),
                 func.max(CustomerModel.channel).label("channel"),
-                func.max(CustomerModel.salesperson_code).label("salesperson_code"),
-                func.max(CustomerModel.salesperson_name).label("salesperson_name"),
+                # The seller with the most branches (``mode``).
+                func.coalesce(
+                    func.mode()
+                    .within_group(pair)
+                    .filter(and_(CustomerModel.salesperson_code.is_not(None), commercial)),
+                    func.mode()
+                    .within_group(pair)
+                    .filter(CustomerModel.salesperson_code.is_not(None)),
+                ).label("seller"),
                 func.max(CustomerModel.business_group).label("business_group"),
                 func.count().label("branch_count"),
                 active.label("active_count"),
@@ -341,8 +378,8 @@ class SqlAlchemyQuotationMasterSource:
                     name=row.name,
                     channel_code=row.channel_code,
                     channel=row.channel,
-                    salesperson_code=row.salesperson_code,
-                    salesperson_name=row.salesperson_name,
+                    salesperson_code=_seller(row.seller)[0],
+                    salesperson_name=_seller(row.seller)[1],
                     branch_count=int(row.branch_count),
                     active_branch_count=int(row.active_count or 0),
                     business_group=row.business_group,

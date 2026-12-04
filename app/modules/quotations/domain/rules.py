@@ -214,12 +214,52 @@ def compliance(line: QuotationLine) -> str | None:
 
 
 def _majority(values: Iterable[str | None]) -> tuple[str | None, bool]:
-    """Most common non-empty value and whether there was more than one."""
+    """Most common non-empty value and whether there was more than one.
+
+    A tie goes to the value seen first (the branches come by branch id), no longer to the
+    lowest code (2026-12-04): with one services branch (0257 SERVICIOS JDH) and one with a
+    salesperson, 0257 won every tie.
+    """
 
     counts = Counter(value for value in values if value)
     if not counts:
         return None, False
-    return sorted(counts.items(), key=lambda item: (-item[1], item[0]))[0][0], len(counts) > 1
+    return counts.most_common(1)[0][0], len(counts) > 1
+
+
+def visible_branches(
+    branches: Sequence[Branch], seller_scope: Sequence[str] | None, internal: frozenset[str]
+) -> list[Branch]:
+    """The branches that decide a customer's context (2026-12-04, Daniel).
+
+    The unit of visibility is the branch–seller pair (``cod_vendedor`` of the branch):
+    - a restricted person (``seller_scope``, a salesperson or a coordinator's team) gets only
+      the branches of those codes, never one of the company's own accounts (``internal``);
+    - everyone else (BI, directors, administrators) gets every branch but those of the
+      company's own accounts, unless the customer has only those.
+    """
+
+    if seller_scope is not None:
+        allowed = set(seller_scope) - internal
+        return [branch for branch in branches if branch.salesperson_code in allowed]
+    commercial = [branch for branch in branches if branch.salesperson_code not in internal]
+    return commercial or list(branches)
+
+
+def branches_differ(branches: Sequence[Branch]) -> bool:
+    """Whether the active branches (all, if none is) have more than one price list or
+    channel: then the person chooses the branch instead of a majority deciding (2026-12-04).
+
+    Several billing centers alone do not: a customer on one list delivered from several
+    centers keeps its own rule (Nacional, or the costliest center per line, 2026-11-19),
+    which is not a majority.
+    """
+
+    active = [branch for branch in branches if branch.is_active] or list(branches)
+    return any(
+        len({getattr(branch, name) for branch in active}) > 1
+        for name in ("price_list_id", "channel_code")
+    )
 
 
 def billing_center(branches: Sequence[Branch]) -> tuple[str | None, bool]:

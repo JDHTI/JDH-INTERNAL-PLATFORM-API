@@ -929,6 +929,7 @@ class V1Container(containers.DeclarativeContainer):
         QuotationPolicy,
         max_points_below_target=config.quotations.max_points_below_target,
         cost_convergence=config.quotations.cost_convergence,
+        internal_accounts=config.quotations.internal_accounts,
     )
     quotation_offer_writer = providers.Singleton(CustomerOfferWorkbook)
     # --- Ajuste de costos: the quoter's cost rules (2026-11-25) ---

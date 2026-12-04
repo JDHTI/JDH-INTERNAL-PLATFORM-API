@@ -21,6 +21,7 @@ from sqlalchemy import (
     or_,
     select,
     true,
+    tuple_,
 )
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import InstrumentedAttribute, aliased
@@ -363,16 +364,26 @@ def _by_group(groups: Select[Any]) -> ColumnElement[bool]:
 def _in_customers(codes: Sequence[str]) -> ColumnElement[bool]:
     """The supports of the customers of these salespeople, those of their customers'
     business groups (2026-11-20) and the general ones (no NIT, no group); nothing without
-    codes (2026-11-19: no customers, no supports)."""
+    codes (2026-11-19: no customers, no supports).
+
+    By branch since 2026-12-04 (Daniel): a support of the NIT as a whole is seen by whoever
+    has a branch of the NIT; one of a branch (NIT-sucursal) only by that branch's seller.
+    """
 
     if not codes:
         return false()
-    owned = select(CustomerModel.nit).where(
-        func.trim(CustomerModel.salesperson_code).in_(list(codes))
+    mine = func.trim(CustomerModel.salesperson_code).in_(list(codes))
+    owned = select(CustomerModel.nit).where(mine)
+    owned_branches = select(CustomerModel.nit, CustomerModel.branch_id).where(
+        mine, CustomerModel.branch_id.is_not(None)
     )
     return or_(
         and_(S.customer_nit.is_(None), S.customer_group.is_(None)),
-        S.customer_nit.in_(owned),
+        and_(S.customer_nit.in_(owned), S.customer_branch_id.is_(None)),
+        and_(
+            S.customer_branch_id.is_not(None),
+            tuple_(S.customer_nit, S.customer_branch_id).in_(owned_branches),
+        ),
         _by_group(groups_of_salespeople(codes)),
     )
 
@@ -1181,6 +1192,23 @@ class SqlAlchemySupportRepository:
                 .distinct()
             )
             return {nit for (nit,) in rows.all()}
+
+    async def branch_of(self, nit: str, branch_id: str, salesperson_codes: Sequence[str]) -> bool:
+        """Whether that branch of the NIT belongs to one of these salespeople (2026-12-04)."""
+
+        if not salesperson_codes:
+            return False
+        async with self.database.session_factory() as session:
+            found = await session.execute(
+                select(literal(1))
+                .where(
+                    CustomerModel.nit == nit,
+                    CustomerModel.branch_id == branch_id,
+                    func.trim(CustomerModel.salesperson_code).in_(list(salesperson_codes)),
+                )
+                .limit(1)
+            )
+            return found.first() is not None
 
     async def search_ids(self, spec: SearchSpec, limit: int | None) -> list[UUID]:
         """Ids of the supports a search matches, up to ``limit`` (``None``: all of them, a

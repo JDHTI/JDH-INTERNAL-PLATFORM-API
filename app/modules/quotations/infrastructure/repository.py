@@ -48,6 +48,9 @@ def _header_values(quotation: Quotation) -> dict[str, Any]:
     values["conditions"] = list(quotation.conditions)
     values["cost_centers"] = list(quotation.cost_centers)
     values["excluded_skus"] = list(quotation.excluded_skus)
+    values["seller_scope"] = (
+        list(quotation.seller_scope) if quotation.seller_scope is not None else None
+    )
     for name in _BY_CENTER:
         values[name] = {center: list(codes) for center, codes in getattr(quotation, name).items()}
     values["seller_contact"] = (
@@ -65,6 +68,7 @@ def _quotation(model: QuotationModel) -> Quotation:
     values["conditions"] = tuple(model.conditions or ())
     values["cost_centers"] = tuple(model.cost_centers or ())
     values["excluded_skus"] = tuple(model.excluded_skus or ())
+    values["seller_scope"] = tuple(model.seller_scope) if model.seller_scope is not None else None
     for name in _BY_CENTER:
         values[name] = {
             center: tuple(codes) for center, codes in (getattr(model, name) or {}).items()

@@ -187,6 +187,8 @@ class QuotationModel(Base):
     group_customers: Mapped[int | None] = mapped_column(Integer)
     # Quoted to one branch of the customer (0087).
     customer_branch_id: Mapped[str | None] = mapped_column(String(20))
+    # A restricted creator's seller codes: rebuilds read only their branches (0110).
+    seller_scope: Mapped[list[str] | None] = mapped_column(ARRAY(String(20)))
 
 
 class RequestedProductModel(Base):

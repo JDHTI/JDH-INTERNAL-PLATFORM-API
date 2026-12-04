@@ -133,6 +133,10 @@ class SupportRepository(Protocol):
         """The NITs (of ``nits``) with a branch of one of these salespeople."""
         ...
 
+    async def branch_of(self, nit: str, branch_id: str, salesperson_codes: Sequence[str]) -> bool:
+        """Whether that branch of the NIT belongs to one of these salespeople."""
+        ...
+
     async def in_groups_of(self, group: str, salesperson_codes: Sequence[str]) -> bool:
         """Whether one of these salespeople has a customer of this business group."""
         ...

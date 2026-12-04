@@ -428,6 +428,9 @@ cotizador (`salespeople`):
 - **Vendedor o supervisor:** los apoyos de los NIT de su cartera (sucursales con su código de
   vendedor, o los de su equipo), los de los grupos empresariales de esos clientes (2026-11-20)
   y los apoyos generales, sin NIT ni grupo.
+  - **Por sucursal desde el 2026-12-04:** un apoyo del NIT completo lo ve quien tenga alguna
+    sucursal del NIT. Uno de una sucursal (NIT-sucursal) solo lo ve el vendedor de esa
+    sucursal: antes lo veían todos los vendedores del NIT.
 - **Sin clientes asignados:** ningún apoyo. El detalle de un apoyo fuera de la cartera es 404.
 
 `GET /supplier-supports/permissions` trae `customer_scope` (`all`, `team`, `mine` o `none`).
