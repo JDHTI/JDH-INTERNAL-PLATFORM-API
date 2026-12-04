@@ -78,6 +78,17 @@ desactiva en cualquier área desde el panel (ver "Módulos por área").
 `maestros` solo se ve en Comercial si un administrador lo enciende allí. A mano queda asignar las
 personas a cada rol.
 
+**Maestro de productos en Comercial** (migración `0108_comercial_role_grants`, 2026-12-04): los
+asesores veían el histórico de alzas con sus costos.
+
+- **Asesor comercial:** su `*:manage` cambia por la lista de lo que usa: `cotizador`,
+  `actualizacion-listas`, `apoyos`, `solicitudes-apoyos`, `presupuesto-comercial` y
+  `rutas-formacion` con `manage`, y `maestros` con `read` (solo el catálogo). Así no hereda las
+  claves `productos-*`.
+- **Director y Coordinador:** `read` en las cuatro claves `productos-*`.
+- **Módulos nuevos:** un módulo que se encienda después en Comercial ya no les llega solo a los
+  asesores: hay que concedérselo en `/ti/administracion/permisos`.
+
 Los directores del maestro comercial, nacionales y «Coordinador y Director», llevan el rol
 **Líder de área** de Comercial (decisión de Daniel, 2026-11-24). Ven todo por ese rol, no por su
 fila en `consumo.supervisores`: el maestro no dice qué cubre cada director.
@@ -106,7 +117,11 @@ Un coordinador sin equipo en el maestro no ve a nadie, hasta que se le complete 
 | comercial, bi | `solicitudes-apoyos` | solicitudes (en comercial, solo las propias) | comercial solicita; bi aprueba y rechaza |
 | bi (se enciende en otras áreas para designar) | `aprobacion-apoyos-internos` | — (no tiene pantalla) | aprobar o rechazar los apoyos internos pedidos desde la cotización (persistente o única vez). También deciden los gestores de `apoyos` en BI. Quien cotiza los pide (también un aprobador, que no aprueba los propios) |
 | comercial | `mapa-comercial` | mapa de prospectos, ficha, zonas, rutas | cargar el archivo mensual, corregir ubicación, marcar visitas, crear y editar zonas y rutas. El responsable de una ruta marca sus visitas sin `manage` |
-| bi (se enciende en otras áreas) | `maestros` | los maestros generales activos en el área (proveedores comerciales y legales, clientes, productos; `/commercial`); descarga | editar producto o proveedor, cargar márgenes; ver los campos personales |
+| bi (se enciende en otras áreas) | `maestros` | los maestros generales activos en el área (proveedores comerciales y legales, clientes, productos; `/commercial`); descarga. En productos, **solo el catálogo**: márgenes y vistas de alzas van con las claves `productos-*` (2026-12-04) | editar producto o proveedor, cargar márgenes; ver los campos personales |
+| bi, abastecimiento, comercial | `productos-margenes` | — (no tiene pantalla) márgenes, notas e impuesto al licor en el maestro de productos (sin ella el API los manda vacíos e ignora sus filtros); plantilla de márgenes y lista de precios de empleados (costo MDE1) | — |
+| bi, abastecimiento, comercial | `productos-alzas` | — (no tiene pantalla) vista «Histórico de alzas» del maestro de productos, con costos (`/commercial/price-increases`, opciones, Excel). También la abren `acumulado-alzas` y `alzas-proveedor` | las ediciones siguen siendo de los gestores del histórico |
+| bi, abastecimiento, comercial | `productos-analisis-alzas` | — (no tiene pantalla) vista «Análisis de alzas» (`/commercial/price-increases/analysis`). También la abre `acumulado-alzas` | — |
+| bi, abastecimiento, comercial | `productos-lotes-alzas` | — (no tiene pantalla) vista «Lotes de cargue» (`/commercial/price-increases/siesa-loads`). También la abre `acumulado-alzas` | confirmar y anular siguen siendo de los gestores del histórico |
 | abastecimiento | `analisis-entradas` | entradas de compra contra la cotización vigente (`/costs/entries`), motivos | asignar el motivo de una línea o de varias a la vez |
 | abastecimiento | `novedades-compras` | bandeja de novedades (`/costs/novelties`), su historial y la nota crédito | asignar motivo, registrar o quitar la nota crédito, editar el catálogo de motivos |
 | abastecimiento | `alzas-proveedor` | solicitudes de alza de los proveedores, plantilla, soporte, comunicado y novedades de proveedor (`/costs/supplier-novelties`) con su comunicado | cargar, crear, editar, aprobar y rechazar alzas |

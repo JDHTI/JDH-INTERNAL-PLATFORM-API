@@ -59,4 +59,37 @@ def require_permission(*modules: str, action: str = READ, area_slug: str | None 
     return gate
 
 
-__all__ = ["require_permission"]
+def has_permission(
+    *modules: str, action: str = READ, area_slug: str | None = None
+) -> Callable[..., Awaitable[bool]]:
+    """A dependency that says whether the caller holds ``action`` on any of the modules,
+    without refusing: for an endpoint that leaves data out instead of answering 403 (the
+    margins of the products master, 2026-12-04).
+
+    Args:
+        *modules (str): Module keys; holding one of them is enough.
+        action (str): ``read`` or ``manage``.
+        area_slug (str | None): Only in this area; ``None`` accepts any area.
+
+    Returns:
+        Callable[..., Awaitable[bool]]: The dependency.
+    """
+
+    if not modules:
+        raise ValueError("has_permission needs at least one module")
+
+    async def check(
+        request: Request,
+        principal: Principal = Depends(get_current_principal),  # noqa: B008
+    ) -> bool:
+        areas = _areas(request)
+        for module in modules:
+            if await areas.allows(principal, area_slug, module, action):
+                return True
+        return False
+
+    check.__name__ = f"has_{'_'.join(m.replace('-', '_') for m in modules)}_{action}"
+    return check
+
+
+__all__ = ["has_permission", "require_permission"]

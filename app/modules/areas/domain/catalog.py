@@ -246,6 +246,35 @@ MODULES: tuple[Module, ...] = (
         ("abastecimiento",),
         "Histórico y análisis de las alzas de costo de los productos",
     ),
+    # Permissions without a screen of their own (2026-12-04): what the products master of
+    # Maestros shows beyond the catalog. Having the master (``maestros`` with ``productos``)
+    # gives only the catalog; each of these opens one view or the margins, granted role by
+    # role. In Comercial, Directors and Coordinators have them and advisors do not: the costs
+    # of the increases and the margins are not for the advisors.
+    Module(
+        "productos-margenes",
+        "Productos: márgenes",
+        ("bi", "abastecimiento", "comercial"),
+        "Márgenes e impuesto al licor en el maestro de productos",
+    ),
+    Module(
+        "productos-alzas",
+        "Productos: histórico de alzas",
+        ("bi", "abastecimiento", "comercial"),
+        "Histórico de alzas, con sus costos, en el maestro de productos",
+    ),
+    Module(
+        "productos-analisis-alzas",
+        "Productos: análisis de alzas",
+        ("bi", "abastecimiento", "comercial"),
+        "Análisis de las alzas por referencia en el maestro de productos",
+    ),
+    Module(
+        "productos-lotes-alzas",
+        "Productos: lotes de cargue",
+        ("bi", "abastecimiento", "comercial"),
+        "Lotes que llevan las alzas a SIESA, en el maestro de productos",
+    ),
     # Nivel de servicio (Abastecimiento, 2026-11-26): the fulfilled sales orders, out of the
     # area's Power BI board. ``pendientes-pedidos: manage`` gives reasons to the pending lines,
     # keeps the reasons' catalog and recalculates the ABCD; the dashboard only reads.
