@@ -22,8 +22,10 @@ import sqlalchemy as sa
 from alembic import op
 from sqlalchemy.dialects import postgresql
 
-revision: str = "0105_supplier_service_level"
-down_revision: str | Sequence[str] | None = "0104_pqrsf_intake_v2"
+revision: str = "0107_supplier_service_level"
+# Renumbered after the PQRSF migrations merged first (0105 involved supplier, 0106 OM V1 format):
+# both branched from 0104 and master had two heads.
+down_revision: str | Sequence[str] | None = "0106_pqrsf_om_v1_format"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 
