@@ -119,6 +119,31 @@ def test_without_redis_nothing_is_admitted(redis) -> None:
         assert _post(client).status_code == 503
 
 
+def test_without_redis_the_platform_lets_its_own_endpoints_through(redis) -> None:
+    # 2026-12-04: during a deploy Redis answered late and ordinary screens got 503 («El
+    # servicio de protección de tráfico no está disponible»). The platform's own endpoints go
+    # on uncounted, they still need a session; the public ones keep refusing.
+    redis.down = True
+    app, _ = _client(redis)
+    with app.state.container.redis.override(redis), TestClient(app) as client:
+        own = client.get("/api/v1/users/me")
+        public_read = client.get("/api/v1/public/pqrsf/catalogs")
+
+    assert own.status_code == 401  # reached the application: no session, not a 503
+    assert "x-ratelimit-policy" not in own.headers  # it was not counted
+    assert public_read.status_code == 503
+    assert "protección de tráfico" in public_read.json()["detail"]
+
+
+def test_with_redis_the_platform_counts_its_own_endpoints(redis) -> None:
+    app, _ = _client(redis)
+    with app.state.container.redis.override(redis), TestClient(app) as client:
+        own = client.get("/api/v1/users/me")
+
+    assert own.status_code == 401 and own.headers["x-ratelimit-policy"] == "read"
+    assert any(bucket.startswith("read:") for bucket in redis.counts)
+
+
 def test_reads_are_not_counted_by_the_form_guard(redis) -> None:
     app, _ = _client(redis)
     with app.state.container.redis.override(redis), TestClient(app) as client:

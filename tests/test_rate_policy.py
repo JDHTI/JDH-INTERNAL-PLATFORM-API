@@ -198,9 +198,12 @@ def test_the_public_form_is_counted_once_not_by_both_guards(redis) -> None:
     assert not any(bucket.startswith(("read:", "relaxed:")) for bucket in redis.counts)
 
 
-def test_without_redis_nothing_is_admitted_but_probes_still_answer(redis) -> None:
+def test_without_redis_own_endpoints_pass_uncounted_and_probes_still_answer(redis) -> None:
+    # 2026-12-04: the platform's own endpoints go on when Redis does not answer (they still
+    # need a session: here 401, not 503); only the public ones refuse (test_public_guard.py).
     redis.down = True
     app = create_app(_settings())
     with app.state.container.redis.override(redis), TestClient(app) as client:
-        assert _get(client).status_code == 503
+        own = _get(client)
+        assert own.status_code == 401 and "x-ratelimit-policy" not in own.headers
         assert _get(client, "/api/health/live").status_code == 200

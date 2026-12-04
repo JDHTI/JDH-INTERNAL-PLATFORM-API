@@ -98,7 +98,9 @@ class Settings(BaseSettings):
     REDIS_URL: SecretStr = SecretStr("redis://:redis@127.0.0.1:6379/0")
     REDIS_KEY_PREFIX: str = "internal-platform"
     REDIS_DEFAULT_TTL_SECONDS: int = 3600
-    REDIS_CONNECT_TIMEOUT_SECONDS: float = 2.0
+    # Connect and read timeout of every Redis call. 5 s since 2026-12-04: during a deploy the
+    # server's disk is busy and Redis took more than 2 s to answer.
+    REDIS_CONNECT_TIMEOUT_SECONDS: float = 5.0
 
     # Public and administrative API protection. Values are intentionally
     # separate so each module can choose a tolerance profile without code edits.
