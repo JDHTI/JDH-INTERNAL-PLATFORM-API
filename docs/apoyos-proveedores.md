@@ -539,6 +539,13 @@ exige (`requires`) y cuáles muestra (`shows`). Siempre se exigen `kind` y `calc
 creación es `POST /supplier-supports` y las mismas reglas que en el formulario las aplica el
 servidor. El catálogo vive en `domain/fields.py` y es el mismo de la plantilla de carga masiva.
 
+**Excepción margen mínimo autorizado JDH en todos los tipos** (Daniel, 2026-12-07).
+- `supported_margin_pct` está en `shows` de todos los métodos, así que el formulario individual
+  la pide con cualquier tipo. Antes solo aparecía con la Excepción margen JDH.
+- Solo es obligatoria en la Excepción margen JDH.
+- En los demás tipos es opcional: da el precio apoyado mínimo y el piso de margen del apoyo.
+- La carga masiva y la edición ya la aceptaban en cualquier tipo.
+
 ## Perfil de apoyos por proveedor
 
 Cada proveedor comercial puede tener un **perfil** (`/supplier-support-profiles`) con lo que lo
