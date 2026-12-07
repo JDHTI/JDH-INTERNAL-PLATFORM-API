@@ -108,6 +108,10 @@ Si alguno de los puertos publicados ya está ocupado, cambia los valores
 - ODC pendientes y Compras ingresadas (misma sección) viven en `/api/v1/purchases`: las órdenes de
   compra por llegar con su antigüedad y lead time pactado y real, y las entradas de almacén menos
   devoluciones por mes, proveedor, C.O. o grupo. Ver [`docs/compras.md`](docs/compras.md).
+- Ventas y márgenes (misma sección) vive en `/api/v1/sales`: venta, venta a costo y margen bruto
+  por día, mes o año, por C.O., bodega, grupo de producto, proveedor, canal o referencia, desde
+  la copia diaria de la venta (tarea `sales-margins-sync`). Ver
+  [`docs/ventas-margenes.md`](docs/ventas-margenes.md).
 - El mapa comercial (Comercial → Mapa comercial) vive en `/api/v1/territory`: prospectos del
   archivo mensual sobre el mapa (PostGIS), zonas comerciales trazadas y rutas de visita por
   calles con openrouteservice; ver [`docs/mapa-comercial.md`](docs/mapa-comercial.md).

@@ -494,6 +494,10 @@ Agregar una `Rule` en `app/core/rate_policy.py` y regenerar la tabla de abajo co
 | `POST` | `/v1/quotations/{quotation_id}/uploaded` | `relaxed` |  |
 | `POST` | `/v1/quotations/{quotation_id}/validate` | `relaxed` |  |
 | `GET` | `/v1/roles` | `read` |  |
+| `GET` | `/v1/sales/breakdown` | `read` |  |
+| `GET` | `/v1/sales/breakdown/export` | `read` |  |
+| `GET` | `/v1/sales/status` | `read` |  |
+| `GET` | `/v1/sales/summary` | `read` |  |
 | `GET` | `/v1/salespeople/links` | `read` |  |
 | `POST` | `/v1/salespeople/links` | `relaxed` |  |
 | `DELETE` | `/v1/salespeople/links/{link_id}` | `relaxed` |  |

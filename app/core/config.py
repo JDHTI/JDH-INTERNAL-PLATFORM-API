@@ -290,6 +290,13 @@ class Settings(BaseSettings):
     # Days of inventory from which a reference counts as overstock, unless the screen asks.
     INVENTORY_DEFAULT_OVERSTOCK_DAYS: int = 60
 
+    # Ventas y márgenes. The daily job copies the sales by day from the start (a year back, for
+    # comparisons), the month in course, the one before and a few missing months per run.
+    SALES_START_DATE: date = date(2025, 1, 1)
+    SALES_MONTHS_PER_RUN: int = 6
+    SALES_DWH_TIMEOUT_SECONDS: float = 300.0
+    SALES_MAX_RANGE_DAYS: int = 1100
+
     # Liquidación de apoyos. A month of sales reads in seconds warm but minutes cold, so the
     # warehouse query waits long; months before the start were not loaded in the platform.
     SUPPORT_SETTLEMENTS_DWH_TIMEOUT_SECONDS: float = 600.0
@@ -870,6 +877,12 @@ class Settings(BaseSettings):
                 "default_window_days": self.INVENTORY_DEFAULT_WINDOW_DAYS,
                 "max_window_days": self.INVENTORY_MAX_WINDOW_DAYS,
                 "default_overstock_days": self.INVENTORY_DEFAULT_OVERSTOCK_DAYS,
+            },
+            "sales": {
+                "start_date": self.SALES_START_DATE,
+                "months_per_run": self.SALES_MONTHS_PER_RUN,
+                "dwh_timeout": self.SALES_DWH_TIMEOUT_SECONDS,
+                "max_range_days": self.SALES_MAX_RANGE_DAYS,
             },
             "support_settlements": {
                 "dwh_timeout": self.SUPPORT_SETTLEMENTS_DWH_TIMEOUT_SECONDS,
