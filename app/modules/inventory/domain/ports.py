@@ -7,7 +7,7 @@ from datetime import date, datetime
 from typing import Protocol
 
 from app.modules.inventory.domain.entities import (
-    CenterTotals,
+    GroupTotals,
     InventoryFilters,
     ItemPage,
     Options,
@@ -18,10 +18,8 @@ from app.modules.inventory.domain.entities import (
 class InventorySource(Protocol):
     """Today's stock and the sales of a window, from the warehouse."""
 
-    async def centers(
-        self, filters: InventoryFilters, window: Window
-    ) -> tuple[list[CenterTotals], dict[str, str]]:
-        """The sums of each operation center and the centers' names by code."""
+    async def groups(self, filters: InventoryFilters, window: Window, by: str) -> list[GroupTotals]:
+        """The sums of each row of a breakdown (``co``, ``bodega``, ``categoria``...), named."""
         ...
 
     async def items(
@@ -29,6 +27,7 @@ class InventorySource(Protocol):
         filters: InventoryFilters,
         window: Window,
         *,
+        by_warehouse: bool,
         status: str | None,
         search: str | None,
         sort: str,
@@ -36,7 +35,7 @@ class InventorySource(Protocol):
         offset: int,
         limit: int,
     ) -> ItemPage:
-        """A page of references of the operation centers."""
+        """A page of references of the operation centers, or of the warehouses."""
         ...
 
     async def options(self) -> Options:
