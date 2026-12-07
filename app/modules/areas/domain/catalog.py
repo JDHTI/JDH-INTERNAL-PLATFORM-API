@@ -336,6 +336,14 @@ MODULES: tuple[Module, ...] = (
         ("bi", "abastecimiento"),
         "Entradas de almacén menos devoluciones a proveedor por mes, proveedor, C.O. y grupo",
     ),
+    # Its sales and gross margin (2026-12-07), from the daily copy; read only. The logistics
+    # expense and the margin after it come later.
+    Module(
+        "ventas-margenes",
+        "Ventas y márgenes",
+        ("bi", "abastecimiento"),
+        "Venta, venta a costo y margen bruto por día, mes o año, por C.O., bodega, grupo y canal",
+    ),
     # The month's settlement of the supplier supports (2026-11-24): BI only. ``read`` sees and
     # downloads it, ``manage`` recalculates and closes; the area's leader reopens.
     Module(

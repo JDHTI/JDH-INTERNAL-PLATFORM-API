@@ -28,6 +28,7 @@ se recupera sola. Para eso está el respaldo diario.
 | `commercial-sync-identity` | `identidad` | Maestros comerciales: proveedores y clientes |
 | `masters-warm-products` | `reporte_ventas` | Lee del DWH el maestro de productos para la caché |
 | `commercial-sync-products` | `reporte_ventas` | Maestros comerciales: proveedores comerciales y productos |
+| `sales-margins-sync` | `reporte_ventas` | Ventas y márgenes: copia la venta por día, bodega, referencia y canal del mes en curso, del anterior y de hasta `SALES_MONTHS_PER_RUN` (6) meses que falten desde `SALES_START_DATE`; también las bodegas y los C.O. (`docs/ventas-margenes.md`) |
 | `commercial-sync-supply` | `abastecimiento` | Costo unitario promedio y el puente producto-proveedor |
 | `supplier-supports-costs` | `abastecimiento` | Costo DWH de cada apoyo con la regla del cotizador |
 | `main-lists-sync` | `abastecimiento` | Arma o refresca las 14 listas principales con SIESA, conservando precios nuevos, estados y observaciones (`docs/listas-principales.md`). También la encola el tablero con `POST /price-list-updates/main/sync` (`manage` del módulo, no solo admin). Va después de los costos |

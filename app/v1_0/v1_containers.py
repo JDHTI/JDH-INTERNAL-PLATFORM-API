@@ -230,6 +230,9 @@ from app.modules.quotations.infrastructure.offer_workbook import CustomerOfferWo
 from app.modules.quotations.infrastructure.repository import SqlAlchemyQuotationRepository
 from app.modules.quotations.infrastructure.siesa_file import SiesaPriceFileWriter
 from app.modules.quotations.infrastructure.workbook import PriceListWorkbookWriter
+from app.modules.sales.application.service import SalesService
+from app.modules.sales.infrastructure.dwh_source import WarehouseSalesSource
+from app.modules.sales.infrastructure.repository import SqlAlchemySalesRepository
 from app.modules.salespeople.application.service import SalesScopeService
 from app.modules.salespeople.infrastructure.dwh_roster import WarehouseSalesRoster
 from app.modules.salespeople.infrastructure.repository import SqlAlchemyLinkRepository
@@ -1355,6 +1358,21 @@ class V1Container(containers.DeclarativeContainer):
         max_window_days=config.inventory.max_window_days,
         default_overstock_days=config.inventory.default_overstock_days,
     )
+    # --- Ventas y márgenes (Ventas e inventarios): the sales copied by day ---
+    sales_service = providers.Factory(
+        SalesService,
+        repository=providers.Factory(SqlAlchemySalesRepository, database=database),
+        source=providers.Factory(
+            WarehouseSalesSource,
+            connection=data_provider,
+            schema=settings.provided.DWH_SCHEMA,
+            timeout=config.sales.dwh_timeout,
+        ),
+        today=pqrsf_calendar.provided.today,
+        start_date=config.sales.start_date,
+        months_per_run=config.sales.months_per_run,
+        max_range_days=config.sales.max_range_days,
+    )
     # --- ODC pendientes y Compras ingresadas (Ventas e inventarios): purchases, live ---
     purchases_service = providers.Factory(
         PurchasesService,
@@ -1543,6 +1561,7 @@ class V1Container(containers.DeclarativeContainer):
         commercial_budget=commercial_budget_service.provider,
         service_level=service_level_service.provider,
         supplier_service_level=supplier_service_level_service.provider,
+        sales_margins=sales_service.provider,
     )
     job_service = providers.Factory(
         JobService,
