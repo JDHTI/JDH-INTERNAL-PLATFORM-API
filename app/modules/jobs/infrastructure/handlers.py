@@ -158,6 +158,19 @@ def _supplier_orders(build: Callable[[], SupplierServiceLevel]) -> JobHandler:
     return handler
 
 
+class SalesMargins(Protocol):
+    """Ventas y márgenes: the sales copied by day."""
+
+    async def refresh(self) -> Mapping[str, Any]: ...
+
+
+def _sales_margins(build: Callable[[], SalesMargins]) -> JobHandler:
+    async def handler() -> Mapping[str, Any]:
+        return await build().refresh()
+
+    return handler
+
+
 def build_job_handlers(
     masters: Callable[[], MasterService],
     commercial_sync: Callable[[], MasterSyncService],
@@ -170,6 +183,7 @@ def build_job_handlers(
     commercial_budget: Callable[[], CommercialBudget] | None = None,
     service_level: Callable[[], ServiceLevel] | None = None,
     supplier_service_level: Callable[[], SupplierServiceLevel] | None = None,
+    sales_margins: Callable[[], SalesMargins] | None = None,
 ) -> dict[str, JobHandler]:
     """Bind every job key of the registry to its work.
 
@@ -200,6 +214,8 @@ def build_job_handlers(
     if supplier_service_level is not None:
         extra["supplier-service-level-sync"] = _supplier_service_level(supplier_service_level)
         extra["supplier-orders-history"] = _supplier_orders(supplier_service_level)
+    if sales_margins is not None:
+        extra["sales-margins-sync"] = _sales_margins(sales_margins)
     return {
         **extra,
         "masters-warm-identity": _warm(masters, "identidad"),

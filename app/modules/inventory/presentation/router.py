@@ -30,11 +30,14 @@ from app.modules.inventory.domain.entities import (
 )
 from app.modules.inventory.domain.modules import INVENTORY
 from app.modules.purchases.domain.modules import PENDING_ORDERS, PURCHASES_RECEIVED
+from app.modules.sales.domain.modules import SALES_MARGINS
 
 router = APIRouter()
 _GATE = Depends(require_permission(INVENTORY))
 # The options also feed the filters of the purchases views of the same section.
-_OPTIONS_GATE = Depends(require_permission(INVENTORY, PENDING_ORDERS, PURCHASES_RECEIVED))
+_OPTIONS_GATE = Depends(
+    require_permission(INVENTORY, PENDING_ORDERS, PURCHASES_RECEIVED, SALES_MARGINS)
+)
 _service = Depends(Provide[ApplicationContainer.v1_container.inventory_service])
 
 Segment = Literal["bp", "bsp", "promocional", "otras"]

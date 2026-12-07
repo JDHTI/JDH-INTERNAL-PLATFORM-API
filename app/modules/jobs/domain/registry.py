@@ -172,6 +172,15 @@ JOBS: tuple[JobDefinition, ...] = (
         "reporte_ventas",
         MONDAY_TO_SATURDAY,
     ),
+    # After the sales load (2026-12-07): Ventas y márgenes reads its own copy by day.
+    JobDefinition(
+        "sales-margins-sync",
+        "Ventas y márgenes: ventas por día",
+        "Copia del DWH la venta por día, bodega, referencia y canal del mes en curso, del "
+        "anterior y de unos meses de historia que falten, con las bodegas y los C.O.",
+        "reporte_ventas",
+        MONDAY_TO_SATURDAY,
+    ),
     # After the orders load (2026-11-26): the lines of the fulfilled orders of Nivel de
     # servicio; when the month changes, the ABCD classes of the two closed months.
     JobDefinition(

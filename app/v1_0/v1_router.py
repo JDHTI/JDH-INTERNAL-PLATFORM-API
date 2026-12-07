@@ -54,6 +54,7 @@ from app.modules.quotations.presentation.list_router import (
     router as price_list_updates_router,
 )
 from app.modules.quotations.presentation.router import router as quotations_router
+from app.modules.sales.presentation.router import router as sales_router
 from app.modules.salespeople.presentation.router import router as salespeople_router
 from app.modules.service_level.presentation.router import router as service_level_router
 from app.modules.sites.presentation.router import router as sites_router
@@ -127,6 +128,7 @@ v1_router.include_router(
 )
 v1_router.include_router(inventory_router, prefix="/inventory", tags=["inventory"])
 v1_router.include_router(purchases_router, prefix="/purchases", tags=["purchases"])
+v1_router.include_router(sales_router, prefix="/sales", tags=["sales"])
 v1_router.include_router(
     commercial_budget_router, prefix="/commercial-budget", tags=["commercial-budget"]
 )

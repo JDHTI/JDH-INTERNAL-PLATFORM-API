@@ -50,6 +50,7 @@ WIRED_MODULES = (
     "app.modules.supplier_service_level.presentation.router",
     "app.modules.inventory.presentation.router",
     "app.modules.purchases.presentation.router",
+    "app.modules.sales.presentation.router",
     "app.modules.supplier_supports.presentation.router",
     "app.modules.supplier_supports.presentation.requests_router",
     "app.modules.supplier_supports.presentation.internal_requests_router",

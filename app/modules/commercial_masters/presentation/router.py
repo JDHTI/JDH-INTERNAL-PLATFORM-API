@@ -72,6 +72,7 @@ router = APIRouter(
                 "inventarios",
                 "odc-pendientes",
                 "compras-ingresadas",
+                "ventas-margenes",
             )
         )
     ]
