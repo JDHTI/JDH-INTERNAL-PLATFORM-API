@@ -472,6 +472,7 @@ Agregar una `Rule` en `app/core/rate_policy.py` y regenerar la tabla de abajo co
 | `POST` | `/v1/quotations/{quotation_id}/lines` | `relaxed` |  |
 | `PUT` | `/v1/quotations/{quotation_id}/lines` | `relaxed` |  |
 | `GET` | `/v1/quotations/{quotation_id}/lines.xlsx` | `read` |  |
+| `POST` | `/v1/quotations/{quotation_id}/lines/remove` | `relaxed` |  |
 | `DELETE` | `/v1/quotations/{quotation_id}/lines/{sku}` | `relaxed` |  |
 | `POST` | `/v1/quotations/{quotation_id}/list-template` | `relaxed` |  |
 | `GET` | `/v1/quotations/{quotation_id}/list-template.xlsx` | `read` |  |

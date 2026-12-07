@@ -545,6 +545,19 @@ def test_people_outside_the_area_are_refused(client) -> None:
     assert client.get(BASE).status_code == 403
 
 
+def test_bulk_remove_contract(client) -> None:
+    created = client.post(BASE, json={"customer_nit": NIT}).json()
+    url = f"{BASE}/{created['id']}/lines/remove"
+
+    removed = client.post(url, json={"version": 1, "skus": ["2537"]})
+
+    assert removed.status_code == 200
+    assert removed.json()["lines"] == [] and removed.json()["excluded_skus"] == ["2537"]
+    assert client.post(url, json={"version": 1, "skus": ["2537"]}).status_code == 409
+    assert client.post(url, json={"version": 2, "skus": []}).status_code == 422
+    assert client.post(url, json={"version": 2, "skus": ["999"]}).status_code == 422
+
+
 def test_list_template_contract(client) -> None:
     created = client.post(f"{BASE}/list-updates", json={"price_list_id": "10U"})
     assert created.status_code == 201 and created.json()["excluded_skus"] == []
