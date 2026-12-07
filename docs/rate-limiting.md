@@ -312,6 +312,9 @@ Agregar una `Rule` en `app/core/rate_policy.py` y regenerar la tabla de abajo co
 | `GET` | `/v1/jobs/runs` | `read` |  |
 | `POST` | `/v1/jobs/{key}/run` | `strict` | Lanza una sincronización de maestros contra el datawarehouse |
 | `GET` | `/v1/masters` | `read` |  |
+| `GET` | `/v1/masters-refresh` | `read` |  |
+| `GET` | `/v1/masters-refresh/permissions` | `read` |  |
+| `POST` | `/v1/masters-refresh/run` | `relaxed` |  |
 | `GET` | `/v1/masters/{slug}` | `read` |  |
 | `GET` | `/v1/masters/{slug}/records` | `read` |  |
 | `GET` | `/v1/monitoring/board` | `read` |  |

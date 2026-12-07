@@ -89,6 +89,10 @@ Si alguno de los puertos publicados ya está ocupado, cambia los valores
   tres meses anteriores y el mismo mes del año anterior, presupuesto por campos y cierre que
   congela la asignación) y la carga del maestro de vendedores al DWH en `/api/v1/vendor-master`.
   Ver [`docs/presupuesto-comercial.md`](docs/presupuesto-comercial.md).
+- Actualización de maestros (BI, en Maestros generales): `/api/v1/masters-refresh` lanza a pedido
+  la actualización de Clientes y Productos en el DWH (dwh-api), la sigue en segundo plano y avisa
+  en la campana a quien la lanzó. Ver
+  [`docs/actualizacion-maestros.md`](docs/actualizacion-maestros.md).
 - El ajuste de costos (BI) vive en `/api/v1/cost-settings`: el factor de costo por familia, el
   umbral de negociación y la sucursal del proveedor por C.O. (Team Foods en Antioquia, Lactalis
   en Centro), con su historial. Ver [`docs/ajuste-costos.md`](docs/ajuste-costos.md).

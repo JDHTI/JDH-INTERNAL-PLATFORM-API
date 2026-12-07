@@ -19,6 +19,7 @@ from app.modules.dwh_publish.infrastructure import models as dwh_publish_models
 from app.modules.identity.infrastructure import models as identity_models
 from app.modules.jobs.infrastructure import models as jobs_models
 from app.modules.masters.infrastructure import models as masters_models
+from app.modules.masters_refresh.infrastructure import models as masters_refresh_models
 from app.modules.notifications.infrastructure import models as notifications_models
 from app.modules.order_validation.infrastructure import models as order_validation_models
 from app.modules.pqrsf.infrastructure import models as pqrsf_models
@@ -52,6 +53,7 @@ __all__ = [
     "identity_models",
     "jobs_models",
     "masters_models",
+    "masters_refresh_models",
     "notifications_models",
     "order_validation_models",
     "pqrsf_models",

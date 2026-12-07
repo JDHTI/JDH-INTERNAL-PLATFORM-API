@@ -369,6 +369,14 @@ MODULES: tuple[Module, ...] = (
         "Proveedores comerciales y legales, clientes y productos",
         configurable=True,
     ),
+    # Its own panel in Maestros generales (2026-12-07): refreshes a DWH master (Clientes,
+    # Productos) on demand. ``read`` sees the panel, ``manage`` launches a refresh.
+    Module(
+        "actualizacion-maestros",
+        "Actualización de maestros",
+        ("bi",),
+        "Actualiza a pedido los maestros de clientes y productos del DWH y avisa al terminar",
+    ),
 )
 _BY_KEY = {module.key: module for module in MODULES}
 

@@ -316,6 +316,15 @@ class Settings(BaseSettings):
     DWH_PLATFORM_API_KEY: SecretStr = SecretStr("")
     DWH_PLATFORM_TIMEOUT_SECONDS: float = 120.0
     VENDOR_MASTER_MAX_UPLOAD_MB: int = 10
+    # Actualización de maestros: the same dwh-api launches a DWH master's sequence
+    # (POST /secuencias/{nombre}/lanzar) and a background loop follows it every
+    # MASTERS_REFRESH_POLL_SECONDS, MASTERS_REFRESH_MAX_HOURS at most. Off, nothing is launched.
+    MASTERS_REFRESH_ENABLED: bool = False
+    MASTERS_REFRESH_POLL_SECONDS: int = 45
+    MASTERS_REFRESH_MAX_HOURS: float = 3.0
+    MASTERS_REFRESH_TIMEOUT_SECONDS: float = 15.0
+    # Area of the panel, for the link of the notice when a refresh ends.
+    MASTERS_REFRESH_AREA_SLUG: str = "bi"
 
     # Area whose roles grant `validador-pedidos: manage` (upload, approve, re-run). Empty means
     # every area the catalog lists for the module (BI and Comercial); a slug narrows it to one.
@@ -606,6 +615,10 @@ class Settings(BaseSettings):
             raise ValueError("JOBS_TIMEZONE must be an IANA timezone") from exc
         if self.JOBS_DWH_POLL_SECONDS < 10:
             raise ValueError("JOBS_DWH_POLL_SECONDS must be at least 10")
+        if self.MASTERS_REFRESH_POLL_SECONDS < 15:
+            raise ValueError("MASTERS_REFRESH_POLL_SECONDS must be at least 15")
+        if self.MASTERS_REFRESH_MAX_HOURS <= 0:
+            raise ValueError("MASTERS_REFRESH_MAX_HOURS must be positive")
         return self
 
     @property
@@ -953,6 +966,14 @@ class Settings(BaseSettings):
             "dwh_monitoring": {
                 "sync_enabled": self.DWH_MONITORING_SYNC_ENABLED,
                 "sync_interval": self.DWH_MONITORING_SYNC_INTERVAL_SECONDS,
+            },
+            "masters_refresh": {
+                "enabled": self.MASTERS_REFRESH_ENABLED,
+                "url": self.DWH_PLATFORM_URL,
+                "api_key": self.DWH_PLATFORM_API_KEY.get_secret_value(),
+                "timeout": self.MASTERS_REFRESH_TIMEOUT_SECONDS,
+                "max_hours": self.MASTERS_REFRESH_MAX_HOURS,
+                "area_slug": self.MASTERS_REFRESH_AREA_SLUG,
             },
             "jobs": {
                 "enabled": self.JOBS_ENABLED,
