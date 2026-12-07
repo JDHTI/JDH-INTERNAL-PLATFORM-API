@@ -2538,6 +2538,15 @@ class QuotationService:
         )
         if not lines and not local and history:
             context = replace(context, warnings=(*context.warnings, "sin_ventas"))
+        if detail.quotation.excluded_skus:
+            # Taken out by hand (2026-12-07): the sales window does not bring them back.
+            excluded = {sku.upper() for sku in detail.quotation.excluded_skus}
+            lines = [
+                replace(line, position=position)
+                for position, line in enumerate(
+                    (line for line in lines if line.sku.upper() not in excluded), start=1
+                )
+            ]
         stored = {line.sku: line for line in detail.lines}
         lines = [_kept(line, stored.get(line.sku)) for line in lines]
         lines += [
@@ -3010,6 +3019,49 @@ class QuotationService:
         lines = [item for item in detail.lines if item.sku != sku]
         quotation = self._touched(detail.quotation, lines, principal.email)
         return await self.repository.save(quotation, [], version, removed=[line.id])
+
+    async def remove_lines(
+        self, principal: Principal, quotation_id: UUID, version: int, skus: Sequence[str]
+    ) -> QuotationDetail:
+        """Take out the chosen references, whatever their origin (2026-12-07): one that will
+        no longer be sold, one without stock.
+
+        Unlike :meth:`remove_line`, active references of the sales window or of the list go
+        too. The SIESA ones are kept in ``excluded_skus``, so a refresh does not bring them
+        back (adding one again lifts that); local products just go. References the
+        quotation does not have are ignored.
+
+        Returns:
+            QuotationDetail: The quotation, back to draft.
+
+        Raises:
+            InvalidInputError: No reference given, none of them in the quotation, or a list
+                update left without references.
+            ConflictError: ``version`` is not the current one, or it is not editable.
+        """
+
+        detail = await self._editable(principal, quotation_id)
+        quotation = detail.quotation
+        self._check_version(quotation, version)
+        wanted = {sku.strip().upper() for sku in skus if sku and sku.strip()}
+        if not wanted:
+            raise InvalidInputError("Elige las referencias que quieres quitar")
+        gone = [line for line in detail.lines if line.sku.upper() in wanted]
+        if not gone:
+            raise InvalidInputError("Ninguna de esas referencias está en la cotización")
+        lines = [line for line in detail.lines if line.sku.upper() not in wanted]
+        if quotation.is_list_update and not lines:
+            raise InvalidInputError(
+                "No puedes quitar todas las referencias; para no actualizar la lista, retira "
+                "la actualización"
+            )
+        excluded = tuple(
+            dict.fromkeys(
+                [*quotation.excluded_skus, *(line.sku for line in gone if not line.is_local)]
+            )
+        )
+        changed = replace(self._touched(quotation, lines, principal.email), excluded_skus=excluded)
+        return await self.repository.save(changed, [], version, removed=[line.id for line in gone])
 
     # ------------------------------------------------------------ offer
 

@@ -19,6 +19,7 @@ from app.modules.areas.presentation.dependencies import require_permission
 from app.modules.identity.domain.principal import Principal
 from app.modules.identity.presentation.principal import get_current_principal
 from app.modules.quotations.application.service import (
+    LIST_MAX_LINES,
     MAX_PAGE_SIZE,
     MAX_PASTED_SKUS,
     LineChange,
@@ -263,6 +264,13 @@ class AddLinesRequest(BaseModel):
         max_length=20_000,
         description="Pasted list: an Excel column or SKUs separated by commas, ; or spaces",
     )
+
+
+class RemoveLinesRequest(BaseModel):
+    """References to take out of the quotation (the bulk selection, up to every line)."""
+
+    version: int = Field(ge=1)
+    skus: list[str] = Field(min_length=1, max_length=LIST_MAX_LINES)
 
 
 class LocalLineRequest(BaseModel):
@@ -1829,6 +1837,32 @@ async def remove_line(
 
     return await _respond(
         principal, service, await service.remove_line(principal, quotation_id, version, sku)
+    )
+
+
+@router.post(
+    "/{quotation_id}/lines/remove",
+    dependencies=[_READ_GATE],
+    response_model=QuotationResponse,
+    summary="Remove the chosen SKUs, whatever their origin",
+)
+@inject
+async def remove_lines(
+    quotation_id: UUID,
+    body: RemoveLinesRequest,
+    principal: Principal = _principal,
+    service: QuotationService = _service,
+) -> QuotationResponse:
+    """The bulk selection's removal (2026-12-07): any reference goes, also an active one of
+    the sales window or of the list (one that will no longer be sold, one without stock).
+    The SIESA ones stay out of later refreshes (``excluded_skus``) until added again.
+    SKUs the quotation does not have are ignored; 422 when none is in it, or when a list
+    update would be left without references; 409 on a stale version."""
+
+    return await _respond(
+        principal,
+        service,
+        await service.remove_lines(principal, quotation_id, body.version, body.skus),
     )
 
 
