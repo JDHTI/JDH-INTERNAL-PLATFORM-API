@@ -409,3 +409,32 @@ async def test_the_pareto_follows_the_filters() -> None:
     assert [item.items for item in ascender.classes] == [0, 0, 0, 1]
     with pytest.raises(InvalidInputError):
         await service.pareto(NOVEMBER, "planeta")
+
+
+async def test_lines_sold_at_one_peso_or_less_take_the_promotional_reason() -> None:
+    repository = FakeRepository((*REASONS, ("PROMOCIONAL", "COMERCIAL")))
+    source = FakeSource(
+        # The area's examples: 9 units at $0 and 1 unit at $1, nothing dispatched.
+        line("gift", ordered="9", dispatched="0", value="0"),
+        line("one-peso", ordered="1", dispatched="0", value="1"),
+        line("sold", ordered="1", dispatched="0", value="5000"),
+        line("cheap-many", ordered="10", dispatched="4", value="10"),
+        # Served in full: no reason to give.
+        line("served", ordered="3", dispatched="3", value="0"),
+        line("already", ordered="2", dispatched="0", value="0"),
+    )
+    service = make_service(repository, source)
+    await service.sync()
+    agotado = repository.reason("AGOTADO PROVEEDOR")
+    await repository.set_reasons(["already"], agotado.id, None, PERSON.email, NOW)
+    repository.line_reasons.pop("gift")
+
+    report = await service.sync()
+
+    promotional = repository.reason("PROMOCIONAL")
+    given = {key for key, value in repository.line_reasons.items() if value[0] == promotional.id}
+    assert given == {"gift", "one-peso", "cheap-many"}
+    assert report["promotional"] == 1
+    # A reason someone gave is never replaced.
+    assert repository.line_reasons["already"][0] == agotado.id
+    assert repository.line_reasons["gift"][2] == "Automático: valor unitario ≤ $1"

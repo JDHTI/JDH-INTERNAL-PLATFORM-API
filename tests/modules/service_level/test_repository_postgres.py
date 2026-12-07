@@ -322,3 +322,28 @@ async def test_the_reasons_catalog_on_postgres(world) -> None:
 
     assert changed.code == f"prueba-{tag}-dos" and changed.sort_order > 460
     assert "LOGISTICA" in await service.responsibles()
+
+
+async def test_lines_at_one_peso_or_less_take_promotional_in_sql(world) -> None:
+    service, repository, source, tag, created = world
+    source.rows += [
+        line(
+            f"{tag}-g1", day=date(2001, 5, 7), sku=f"{tag}9", ordered="9", dispatched="0", value="0"
+        ),
+        line(
+            f"{tag}-g2", day=date(2001, 5, 7), sku=f"{tag}9", ordered="1", dispatched="0", value="1"
+        ),
+        line(
+            f"{tag}-g3", day=date(2001, 5, 7), sku=f"{tag}9", ordered="3", dispatched="3", value="0"
+        ),
+    ]
+
+    report = await service.sync()
+
+    rows = await repository.lines_by_key([f"{tag}-g1", f"{tag}-g2", f"{tag}-g3", f"{tag}-x1"])
+    assert report["promotional"] >= 2
+    assert rows[f"{tag}-g1"].reason.name == rows[f"{tag}-g2"].reason.name == "PROMOCIONAL"
+    assert rows[f"{tag}-g1"].reason.responsible == "COMERCIAL"
+    # Served in full, or sold above $1: no reason of its own.
+    assert rows[f"{tag}-g3"].reason is None and rows[f"{tag}-x1"].reason is None
+    assert (await service.sync())["promotional"] == 0

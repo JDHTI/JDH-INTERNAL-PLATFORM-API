@@ -16,6 +16,7 @@ from sqlalchemy import (
     distinct,
     func,
     insert,
+    literal,
     or_,
     select,
     text,
@@ -668,6 +669,37 @@ class SqlAlchemyServiceLevelRepository:
                     )
                 )
         return len(keys)
+
+    async def assign_automatic_reason(
+        self, code: str, max_unit_value: Decimal, actor: str, now: datetime
+    ) -> int:
+        """Give the active reason ``code`` to every kept pending line without a reason whose
+        value is at most ``max_unit_value`` per unit ordered (a line with no quantity, its whole
+        value). Returns the lines that took it; none when the reason is missing or inactive."""
+
+        async with self.database.session_factory() as session, session.begin():
+            reason_id = await session.scalar(
+                select(R.id).where(R.code == code, R.is_active.is_(True))
+            )
+            if reason_id is None:
+                return 0
+            chosen = select(
+                L.line_key,
+                literal(reason_id, type_=R.id.type).label("reason_id"),
+                literal(actor).label("assigned_by"),
+                literal(now, type_=LR.assigned_at.type).label("assigned_at"),
+            ).where(
+                L.voided.is_(False),
+                _PENDING,
+                L.value_ordered <= max_unit_value * func.greatest(L.qty_ordered, 1),
+                L.line_key.not_in(select(LR.line_key)),
+            )
+            result = await session.execute(
+                pg_insert(LR)
+                .from_select(["line_key", "reason_id", "assigned_by", "assigned_at"], chosen)
+                .on_conflict_do_nothing(index_elements=[LR.line_key])
+            )
+        return result.rowcount or 0
 
     # --- ABCD ---
 

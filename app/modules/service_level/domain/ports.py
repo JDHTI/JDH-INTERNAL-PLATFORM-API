@@ -134,6 +134,13 @@ class ServiceLevelRepository(Protocol):
         now: datetime,
     ) -> int: ...
 
+    async def assign_automatic_reason(
+        self, code: str, max_unit_value: Decimal, actor: str, now: datetime
+    ) -> int:
+        """Give the reason ``code`` to the pending lines without reason sold at most at
+        ``max_unit_value`` per unit; the lines that took it."""
+        ...
+
     # --- ABCD ---
 
     async def class_values(self, kind: str, since: date, until: date) -> list[ClassValue]: ...

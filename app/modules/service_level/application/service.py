@@ -8,6 +8,7 @@ import logging
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, timedelta
+from decimal import Decimal
 from typing import Any, Protocol
 from uuid import UUID, uuid4
 from zoneinfo import ZoneInfo
@@ -24,6 +25,8 @@ from app.modules.service_level.domain.entities import (
     MAX_NOTE,
     MAX_REASON_NAME,
     MAX_RESPONSIBLE,
+    PROMOTIONAL_ACTOR,
+    PROMOTIONAL_REASON,
     Bands,
     ClassRun,
     ClassShare,
@@ -159,6 +162,8 @@ class ServiceLevelService:
         today: Callable[[], date] = lambda: datetime.now(_BOGOTA).date(),
         clock: Callable[[], datetime] = lambda: datetime.now(UTC),
         report_writer: ReportWriter | None = None,
+        promotional_reason: str | None = PROMOTIONAL_REASON,
+        promotional_max_unit: Decimal = Decimal(1),
     ) -> None:
         """Create the service.
 
@@ -188,6 +193,10 @@ class ServiceLevelService:
         self.max_range_days = max_range_days
         self.backfill_months = backfill_months
         self.report_writer = report_writer
+        # The reason (its code) the pending lines sold at most at this unit value take on their
+        # own; ``None`` switches it off.
+        self.promotional_reason = promotional_reason
+        self.promotional_max_unit = promotional_max_unit
         self.today = today
         self.clock = clock
 
@@ -559,6 +568,7 @@ class ServiceLevelService:
         window = self.class_window()
         # A month of the ranking copied whole now changes what it read.
         refreshed = any(window[0] <= month <= window[1] for month in copied)
+        promotional = await self.mark_promotional()
         if run is None or (run.period_from, run.period_to) != window or refreshed:
             classes = (await self._classify(None)).counts
         return SyncReport(
@@ -571,7 +581,26 @@ class ServiceLevelService:
             classes=classes,
             months=tuple(month.strftime("%Y-%m") for month in copied),
             months_missing=len(pending_months) - len(copied),
+            promotional=promotional,
         ).as_dict()
+
+    async def mark_promotional(self) -> int:
+        """Give the reason «PROMOCIONAL» to every pending line sold at a unit value of at most
+        ``promotional_max_unit`` (the gifts and promotions SIESA prices at $0 or $1) that has
+        no reason yet (2026-12-07). A reason someone gave is never replaced.
+
+        Returns:
+            int: The lines that took it.
+        """
+
+        if not self.promotional_reason:
+            return 0
+        return await self.repository.assign_automatic_reason(
+            self.promotional_reason,
+            self.promotional_max_unit,
+            PROMOTIONAL_ACTOR,
+            self.clock(),
+        )
 
 
 __all__ = [

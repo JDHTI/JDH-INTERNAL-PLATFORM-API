@@ -74,6 +74,10 @@ GROUP_SORTS = ("value", "value_pending", "qty_pending", "ns_value", "name", "key
 # A line without reason, when filtering by reason.
 WITHOUT_REASON = "none"
 NO_REASON_LABEL = "SIN MOTIVO"
+# A pending line sold at a unit value of at most $1 (gifts and promotions, priced $0 or $1 in
+# SIESA) takes this reason on its own (2026-12-07); who answers for it: COMERCIAL.
+PROMOTIONAL_REASON = "promocional"
+PROMOTIONAL_ACTOR = "Automático: valor unitario ≤ $1"
 MAX_REASON_NAME = 120
 MAX_RESPONSIBLE = 60
 MAX_NOTE = 500
@@ -492,6 +496,8 @@ class SyncReport:
     # The whole months copied this run (``YYYY-MM``) and how many are still missing.
     months: tuple[str, ...] = ()
     months_missing: int = 0
+    # Pending lines that took the reason «PROMOCIONAL» on their own this run.
+    promotional: int = 0
 
     def as_dict(self) -> dict:
         return {
@@ -505,6 +511,7 @@ class SyncReport:
             "skipped": self.skipped,
             "months": list(self.months),
             "months_missing": self.months_missing,
+            "promotional": self.promotional,
         }
 
 
@@ -520,6 +527,8 @@ __all__ = [
     "NO_REASON_LABEL",
     "PENDING_DIMENSIONS",
     "PRODUCT",
+    "PROMOTIONAL_ACTOR",
+    "PROMOTIONAL_REASON",
     "WITHOUT_REASON",
     "Bands",
     "ClassRun",
