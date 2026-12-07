@@ -122,6 +122,8 @@ from app.modules.identity.application.provisioning import UserProvisioning
 from app.modules.identity.application.service import IdentityService
 from app.modules.identity.infrastructure.entra import EntraClient
 from app.modules.identity.infrastructure.repository import IdentityRepository
+from app.modules.inventory.application.service import InventoryService
+from app.modules.inventory.infrastructure.dwh_source import WarehouseStockSource
 from app.modules.jobs.application.service import JobService, JobsSettings, PollStatus
 from app.modules.jobs.infrastructure.dwh_source import WarehouseSequenceSource
 from app.modules.jobs.infrastructure.handlers import build_job_handlers
@@ -1334,6 +1336,21 @@ class V1Container(containers.DeclarativeContainer):
         start_date=config.supplier_service_level.start_date,
         max_range_days=config.supplier_service_level.max_range_days,
         backfill_months=config.supplier_service_level.backfill_months,
+    )
+    # --- Inventarios (Ventas e inventarios): stock against the cost of sales, live ---
+    inventory_service = providers.Factory(
+        InventoryService,
+        source=providers.Singleton(
+            WarehouseStockSource,
+            connection=data_provider,
+            schema=settings.provided.DWH_SCHEMA,
+            timeout=config.inventory.dwh_timeout,
+            cache_seconds=config.inventory.cache_seconds,
+        ),
+        calendar=pqrsf_calendar,
+        default_window_days=config.inventory.default_window_days,
+        max_window_days=config.inventory.max_window_days,
+        default_overstock_days=config.inventory.default_overstock_days,
     )
     # --- Liquidación de apoyos (BI): what each supplier owes for a month of sales ---
     support_settlement_service = providers.Factory(

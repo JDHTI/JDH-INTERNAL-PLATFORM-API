@@ -23,6 +23,7 @@ from app.modules.documents.presentation.router import router as documents_router
 from app.modules.dwh_monitoring.presentation.router import router as dwh_monitoring_router
 from app.modules.dwh_publish.presentation.router import router as dwh_publish_router
 from app.modules.identity.presentation.router import router as identity_router
+from app.modules.inventory.presentation.router import router as inventory_router
 from app.modules.jobs.presentation.router import router as jobs_router
 from app.modules.masters.presentation.router import router as masters_router
 from app.modules.notifications.presentation.router import (
@@ -123,6 +124,7 @@ v1_router.include_router(
     prefix="/supplier-service-level",
     tags=["supplier-service-level"],
 )
+v1_router.include_router(inventory_router, prefix="/inventory", tags=["inventory"])
 v1_router.include_router(
     commercial_budget_router, prefix="/commercial-budget", tags=["commercial-budget"]
 )
