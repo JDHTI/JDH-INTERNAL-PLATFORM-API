@@ -5,9 +5,15 @@ Rules agreed with the area (2026-12-07):
 - **Warehouse segments.** Each warehouse falls in one: ``bp`` (SIESA group «BP», the main
   warehouses), ``bsp`` (group «BSP», on-demand requests), ``promocional`` (the PROMOCIONES group)
   or ``otras`` (every other one: in transit, supplier returns, satellites...). The screen shows
-  all four; the figures count the segments chosen, by default all but the promotional ones.
-- **Operation center** of the stock and of the sales: the warehouse's, so both sides measure the
-  same place.
+  all four; the figures count the warehouses chosen: whole segments plus single warehouses
+  (2026-12-07: «una o varias bodegas» of any group). With neither, all but the promotional ones.
+  The sales are the ones the chosen warehouses dispatched, so both sides measure the same
+  warehouses.
+- **Operation center** of the stock and of the sales: the warehouse's.
+- **Breakdowns.** The table groups by operation center (default), warehouse, category,
+  subcategory, line, manufacturer or supplier. By warehouse each row is one chosen warehouse
+  with the sales it dispatched, and a reference is out of stock in that warehouse; in the other
+  breakdowns a reference is measured in its operation center.
 - **Cost** of the stock: the average cost per installation (``costo_prom_tot_ins``), the one
   SIESA's reports show and the only one with month-end history.
 - **Cost of sales:** ``consumo.ventas.costo`` of the window (returns subtract), without the
@@ -54,7 +60,32 @@ STATUS_NO_SALES = "sin_venta"
 STATUS_NORMAL = "normal"
 STATUSES = (STATUS_OUT_OF_STOCK, STATUS_OVERSTOCK, STATUS_NO_SALES, STATUS_NORMAL)
 
-ITEM_SORTS = ("value", "cost", "days", "sku", "description", "co", "qty")
+ITEM_SORTS = ("value", "cost", "days", "sku", "description", "co", "qty", "warehouse")
+
+BY_CO = "co"
+BY_WAREHOUSE = "bodega"
+BY_CATEGORY = "categoria"
+BY_SUBCATEGORY = "subcategoria"
+BY_LINE = "linea"
+BY_MANUFACTURER = "fabricante"
+BY_SUPPLIER = "proveedor"
+DIMENSIONS = (
+    BY_CO,
+    BY_WAREHOUSE,
+    BY_CATEGORY,
+    BY_SUBCATEGORY,
+    BY_LINE,
+    BY_MANUFACTURER,
+    BY_SUPPLIER,
+)
+# Rows without a value in the products master (a reference without category, say).
+WITHOUT_VALUE = {
+    BY_CATEGORY: "Sin categoría",
+    BY_SUBCATEGORY: "Sin subcategoría",
+    BY_LINE: "Sin línea",
+    BY_MANUFACTURER: "Sin fabricante",
+    BY_SUPPLIER: "Sin proveedor",
+}
 
 
 @dataclass(frozen=True)
@@ -131,18 +162,26 @@ class InventoryFilters:
     manufacturer: str | None = None
     supplier: str | None = None
     channel: str | None = None
+    # The warehouses counted: every warehouse of these segments plus these single warehouses.
     segments: tuple[str, ...] = DEFAULT_SEGMENTS
+    warehouses: tuple[str, ...] = ()
     window_days: int = 90
     overstock_days: int = 60
     basis: str = BASIS_CALENDAR
 
 
 @dataclass(frozen=True)
-class CenterRow:
-    """One operation center (or the national total, ``co`` ``None``)."""
+class GroupRow:
+    """One row of a breakdown (or the national total, ``key`` ``None``).
 
-    co: str | None
+    ``co`` is the operation center of a center's or a warehouse's row; ``segment`` the
+    warehouse's segment.
+    """
+
+    key: str | None
     name: str | None
+    co: str | None
+    segment: str | None
     stock_by_segment: Mapping[str, Decimal]
     stock: Decimal
     cost: Decimal
@@ -157,10 +196,13 @@ class CenterRow:
 
 
 @dataclass(frozen=True)
-class CenterTotals:
-    """The sums a center's row is built from, as the warehouse returns them."""
+class GroupTotals:
+    """The sums a breakdown's row is built from, as the warehouse returns them."""
 
-    co: str
+    key: str | None
+    name: str | None = None
+    co: str | None = None
+    segment: str | None = None
     stock_by_segment: Mapping[str, Decimal] = field(default_factory=dict)
     stock: Decimal = ZERO
     cost: Decimal = ZERO
@@ -174,9 +216,10 @@ class CenterTotals:
 
 @dataclass(frozen=True)
 class ItemRow:
-    """One reference in one operation center."""
+    """One reference in one operation center, or in one warehouse (``warehouse``)."""
 
     co: str
+    warehouse: str | None
     sku: str | None
     description: str | None
     supplier_code: str | None
@@ -213,6 +256,18 @@ class ProductGroup:
 
 
 @dataclass(frozen=True)
+class Warehouse:
+    """A warehouse with its segment; ``has_stock`` when it holds stock today."""
+
+    code: str
+    name: str
+    co: str | None
+    segment: str
+    has_stock: bool
+    active: bool = True
+
+
+@dataclass(frozen=True)
 class Options:
     """The values the filters offer."""
 
@@ -220,3 +275,4 @@ class Options:
     groups: list[ProductGroup]
     manufacturers: list[str]
     channels: list[str]
+    warehouses: list[Warehouse] = field(default_factory=list)

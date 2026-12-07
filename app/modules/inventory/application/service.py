@@ -1,4 +1,5 @@
-"""Inventarios: the operation centers' stock against their sales, and its references."""
+"""Inventarios: the stock against its sales by operation center, warehouse or product group,
+and its references."""
 
 from __future__ import annotations
 
@@ -9,13 +10,17 @@ from decimal import Decimal
 
 from app.core.errors import InvalidInputError
 from app.modules.inventory.domain.entities import (
+    BY_CO,
+    BY_WAREHOUSE,
     DAY_BASES,
+    DIMENSIONS,
     ITEM_SORTS,
     SEGMENTS,
     STATUSES,
+    WITHOUT_VALUE,
     ZERO,
-    CenterRow,
-    CenterTotals,
+    GroupRow,
+    GroupTotals,
     InventoryFilters,
     ItemPage,
     Options,
@@ -26,16 +31,18 @@ from app.modules.inventory.domain.entities import (
 from app.modules.inventory.domain.ports import Calendar, InventorySource
 
 MAX_PAGE_SIZE = 200
+MAX_WAREHOUSES = 100
 
 
 @dataclass(frozen=True)
 class Summary:
-    """The table by operation center with its national total."""
+    """A breakdown with its national total."""
 
     filters: InventoryFilters
     window: Window
-    rows: list[CenterRow]
-    total: CenterRow
+    by: str
+    rows: list[GroupRow]
+    total: GroupRow
     stock_taken_at: datetime | None
 
 
@@ -53,12 +60,19 @@ def _text(value: str | None) -> str | None:
     return text or None
 
 
-def center_row(totals: CenterTotals, name: str | None, window: Window) -> CenterRow:
-    """A center's row: its sums with the days of inventory in both bases."""
+def group_row(totals: GroupTotals, window: Window, by: str | None = None) -> GroupRow:
+    """A breakdown's row: its sums with the days of inventory in both bases."""
 
-    return CenterRow(
-        co=totals.co or None,
+    name = totals.name
+    if name is None and totals.key is None and by in WITHOUT_VALUE:
+        name = WITHOUT_VALUE[by]
+    elif name is None:
+        name = totals.key
+    return GroupRow(
+        key=totals.key,
         name=name,
+        co=totals.co,
+        segment=totals.segment,
         stock_by_segment=dict(totals.stock_by_segment),
         stock=totals.stock,
         cost=totals.cost,
@@ -73,16 +87,17 @@ def center_row(totals: CenterTotals, name: str | None, window: Window) -> Center
     )
 
 
-def national(rows: Iterable[CenterTotals]) -> CenterTotals:
-    """The sum of every center (a reference counts once per center it is in)."""
+def national(rows: Iterable[GroupTotals]) -> GroupTotals:
+    """The sum of every row: each breakdown splits the same references without repeats."""
 
     rows = list(rows)
     segments: dict[str, Decimal] = {}
     for row in rows:
         for segment, value in row.stock_by_segment.items():
             segments[segment] = segments.get(segment, ZERO) + value
-    return CenterTotals(
-        co="",
+    return GroupTotals(
+        key=None,
+        name="Nacional",
         stock_by_segment=segments,
         stock=sum((row.stock for row in rows), ZERO),
         cost=sum((row.cost for row in rows), ZERO),
@@ -93,6 +108,13 @@ def national(rows: Iterable[CenterTotals]) -> CenterTotals:
         no_sales=sum(row.no_sales for row in rows),
         no_sales_value=sum((row.no_sales_value for row in rows), ZERO),
     )
+
+
+def _order(rows: list[GroupTotals], by: str) -> list[GroupTotals]:
+    if by in (BY_CO, BY_WAREHOUSE):
+        return sorted(rows, key=lambda row: (row.co or "", row.key or ""))
+    # Product groups: the largest stock first, the rows without a value last.
+    return sorted(rows, key=lambda row: (row.key is None, -row.stock, row.key or ""))
 
 
 class InventoryService:
@@ -133,14 +155,19 @@ class InventoryService:
         supplier: str | None = None,
         channel: str | None = None,
         segments: Iterable[str] | None = None,
+        warehouses: Iterable[str] | None = None,
         window_days: int | None = None,
         overstock_days: int | None = None,
         basis: str | None = None,
     ) -> InventoryFilters:
         """Checked filters, with the defaults filled in.
 
+        The warehouses counted are the whole ``segments`` plus the single ``warehouses``; with
+        neither, every segment but the promotional one.
+
         Raises:
-            InvalidInputError: An unknown segment or basis, or days out of range.
+            InvalidInputError: An unknown segment or basis, too many warehouses or days out of
+                range.
         """
 
         chosen = tuple(
@@ -149,6 +176,14 @@ class InventoryService:
         unknown = [item for item in chosen if item not in SEGMENTS]
         if unknown:
             raise InvalidInputError(f"Segmento de bodega desconocido: {', '.join(unknown)}")
+        singles = tuple(
+            sorted(
+                # As SIESA writes them: two codes carry a lowercase letter (VUPx, BTAx).
+                dict.fromkeys(item.strip() for item in (warehouses or ()) if item.strip())
+            )
+        )
+        if len(singles) > MAX_WAREHOUSES:
+            raise InvalidInputError(f"Se eligen a lo sumo {MAX_WAREHOUSES} bodegas")
         window = self.default_window_days if window_days is None else window_days
         if not 1 <= window <= self.max_window_days:
             raise InvalidInputError(f"La ventana de venta va de 1 a {self.max_window_days} días")
@@ -158,7 +193,9 @@ class InventoryService:
         day_basis = (basis or DAY_BASES[0]).strip().lower()
         if day_basis not in DAY_BASES:
             raise InvalidInputError("Los días son «calendario» o «habiles»")
-        defaults = InventoryFilters()
+        picked = tuple(item for item in SEGMENTS if item in chosen)
+        if not picked and not singles:
+            picked = InventoryFilters().segments
         return InventoryFilters(
             co=_text(co),
             category=_text(category),
@@ -167,7 +204,8 @@ class InventoryService:
             manufacturer=_text(manufacturer),
             supplier=_text(supplier),
             channel=_text(channel),
-            segments=tuple(item for item in SEGMENTS if item in chosen) or defaults.segments,
+            segments=picked,
+            warehouses=singles,
             window_days=window,
             overstock_days=overstock,
             basis=day_basis,
@@ -181,20 +219,26 @@ class InventoryService:
         start = date(today.year - 1, 1, 1)
         return sales_window(today, filters.window_days, self.calendar.holidays(start, today))
 
-    async def summary(self, filters: InventoryFilters) -> Summary:
-        """The table by operation center, ordered by code, and its national total."""
+    async def summary(self, filters: InventoryFilters, by: str = BY_CO) -> Summary:
+        """A breakdown (by operation center by default) and its national total.
 
+        Raises:
+            InvalidInputError: An unknown breakdown.
+        """
+
+        if by not in DIMENSIONS:
+            raise InvalidInputError(f"Desglose desconocido: {by}")
         window = self.window(filters)
-        totals, names = await self.source.centers(filters, window)
-        totals = sorted(totals, key=lambda item: item.co)
-        rows = [center_row(item, names.get(item.co), window) for item in totals]
-        total = center_row(national(totals), "Nacional", window)
-        return Summary(filters, window, rows, total, await self.source.stock_taken_at())
+        totals = _order(await self.source.groups(filters, window, by), by)
+        rows = [group_row(item, window, by) for item in totals]
+        total = group_row(national(totals), window)
+        return Summary(filters, window, by, rows, total, await self.source.stock_taken_at())
 
     async def items(
         self,
         filters: InventoryFilters,
         *,
+        by_warehouse: bool = False,
         status: str | None = None,
         search: str | None = None,
         sort: str = "value",
@@ -202,7 +246,7 @@ class InventoryService:
         page: int = 1,
         size: int = 50,
     ) -> Items:
-        """A page of references (one per operation center they are in).
+        """A page of references, one per operation center they are in (or per warehouse).
 
         Raises:
             InvalidInputError: An unknown status or sort, or a page out of range.
@@ -218,6 +262,7 @@ class InventoryService:
         found = await self.source.items(
             filters,
             window,
+            by_warehouse=by_warehouse,
             status=status,
             search=_text(search),
             sort=sort,

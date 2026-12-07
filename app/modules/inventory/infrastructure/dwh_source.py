@@ -5,12 +5,13 @@
   ``abastecimiento`` and ``inventario_intradia``. Its operation center is the warehouse's.
 - ``consumo.ventas``: the invoiced lines; their operation center is the one of the warehouse
   that dispatched (``cod_bodega`` → ``consumo.bodegas.co``).
-- ``consumo.productos`` for the product filters, ``consumo.clientes`` for the channel and
-  ``consumo.centros_operacion`` for the names.
+- ``consumo.bodegas`` for the warehouses' segment (the same «BP», «BSP» and PROMOCIONES groups
+  ``inventario_fecha`` carries: 0 differences in 270 warehouses on 2026-12-07),
+  ``consumo.productos`` for the product filters and groups, ``consumo.clientes`` for the
+  channel and ``consumo.centros_operacion`` for the names.
 
-Measured on 2026-12-07: the table by center reads in 2.5 s, 3.6 s with product and channel
-filters. Answers are kept ``cache_seconds`` and at most two queries run at once (the warehouse
-has two cores and BI shares it).
+Measured on 2026-12-07: a breakdown reads in 1.3-3.6 s. Answers are kept ``cache_seconds`` and at
+most two queries run at once (the warehouse has two cores and BI shares it).
 """
 
 from __future__ import annotations
@@ -26,6 +27,13 @@ from typing import Any
 from app.core.errors import DependencyUnavailableError
 from app.infrastructure.data_provider import DataProviderConnection, DataProviderUnavailable
 from app.modules.inventory.domain.entities import (
+    BY_CATEGORY,
+    BY_CO,
+    BY_LINE,
+    BY_MANUFACTURER,
+    BY_SUBCATEGORY,
+    BY_SUPPLIER,
+    BY_WAREHOUSE,
     SEGMENT_BP,
     SEGMENT_BSP,
     SEGMENT_OTHER,
@@ -36,12 +44,13 @@ from app.modules.inventory.domain.entities import (
     STATUS_OUT_OF_STOCK,
     STATUS_OVERSTOCK,
     ZERO,
-    CenterTotals,
+    GroupTotals,
     InventoryFilters,
     ItemPage,
     ItemRow,
     Options,
     ProductGroup,
+    Warehouse,
     Window,
 )
 
@@ -50,10 +59,25 @@ _IDENTIFIER = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
 DISCOUNT_SKU = "NC530535"
 _TAG = "/* plataforma:inventarios */"
 
-_SEGMENT = f"""case when i.clasificacion_bodega = 'BP' then '{SEGMENT_BP}'
-         when i.clasificacion_bodega = 'BSP' then '{SEGMENT_BSP}'
-         when i.bodega_promocional then '{SEGMENT_PROMOTIONAL}'
+
+def _segment(classification: str, promotional: str) -> str:
+    return f"""case when {classification} = 'BP' then '{SEGMENT_BP}'
+         when {classification} = 'BSP' then '{SEGMENT_BSP}'
+         when {promotional} then '{SEGMENT_PROMOTIONAL}'
          else '{SEGMENT_OTHER}' end"""
+
+
+_STOCK_SEGMENT = _segment("i.clasificacion_bodega", "i.bodega_promocional")
+_WAREHOUSE_SEGMENT = _segment("b.clasificacion_bodega", "b.promocional = 'Si'")
+
+# The product column each product breakdown groups by.
+_PRODUCT_DIMENSIONS = {
+    BY_CATEGORY: "p.categoria",
+    BY_SUBCATEGORY: "p.subcategoria",
+    BY_LINE: "p.linea",
+    BY_MANUFACTURER: "p.fabricante",
+    BY_SUPPLIER: "p.cod_proveedor",
+}
 
 _ITEM_SORTS = {
     "value": "item.value",
@@ -61,6 +85,7 @@ _ITEM_SORTS = {
     "days": "days",
     "qty": "item.qty",
     "co": "item.co",
+    "warehouse": "item.bodega",
     "sku": "p.sku",
     "description": "p.descripcion",
 }
@@ -156,8 +181,15 @@ class WarehouseStockSource:
 
     # --- Queries ---
 
-    def _items_sql(self, filters: InventoryFilters, window: Window, params: _Params) -> str:
-        """The CTEs ``item``: one row per center and reference with stock or sales."""
+    def _items_sql(
+        self, filters: InventoryFilters, window: Window, params: _Params, by_warehouse: bool
+    ) -> str:
+        """The CTE ``item``: one row per operation center (or warehouse) and reference with
+        stock or sales.
+
+        The stock and the sales are the chosen warehouses' (the sales they dispatched); the
+        segments of the stock are always all four, for the breakdown by segment.
+        """
 
         schema = self.schema
         product_filters = []
@@ -191,7 +223,25 @@ class WarehouseStockSource:
                 f"join {schema}.clientes c on c.cliente_key = v.cliente_key "
                 f"and c.canal = {params.add(filters.channel)}"
             )
-        chosen = params.add(list(filters.segments))
+        segments = params.add(list(filters.segments))
+        warehouses = params.add(list(filters.warehouses))
+        chosen = f"(segment = any({segments}::text[]) or bodega = any({warehouses}::text[]))"
+        # The sales are always the ones the chosen warehouses dispatched, so both sides
+        # measure the same warehouses; by warehouse, the others' stock is left out too.
+        sales_where.append(
+            f"({_WAREHOUSE_SEGMENT} = any({segments}::text[]) "
+            f"or v.cod_bodega = any({warehouses}::text[]))"
+        )
+        if by_warehouse:
+            stock_where.append(
+                f"({_STOCK_SEGMENT} = any({segments}::text[]) "
+                f"or i.bodega = any({warehouses}::text[]))"
+            )
+        keys = "co, bodega, producto_key" if by_warehouse else "co, producto_key"
+        sales_warehouse = "v.cod_bodega" if by_warehouse else "null::text"
+        stock_join = "x.co = s.co and x.producto_key = s.producto_key" + (
+            " and x.bodega = s.bodega" if by_warehouse else ""
+        )
         segment_sums = ",\n".join(
             f"sum(value) filter (where segment = '{segment}') as seg_{segment}"
             for segment in SEGMENTS
@@ -201,30 +251,31 @@ class WarehouseStockSource:
         )
         return f"""
 with inv as (
-  select i.co_bodega as co, i.producto_key, {_SEGMENT} as segment,
+  select i.co_bodega as co, i.bodega, i.producto_key, {_STOCK_SEGMENT} as segment,
          sum(i.existencia) as qty, sum(i.costo_prom_tot_ins) as value
   from {schema}.inventario_fecha i {products.format(key="i.producto_key")}
   where {" and ".join(stock_where)}
-  group by 1, 2, 3),
+  group by 1, 2, 3, 4),
 stock as (
-  select co, producto_key, {segment_sums},
-         coalesce(sum(value) filter (where segment = any({chosen}::text[])), 0) as value,
-         coalesce(sum(qty) filter (where segment = any({chosen}::text[])), 0) as qty
-  from inv group by 1, 2),
+  select {keys if by_warehouse else "co, null::text as bodega, producto_key"}, {segment_sums},
+         coalesce(sum(value) filter (where {chosen}), 0) as value,
+         coalesce(sum(qty) filter (where {chosen}), 0) as qty
+  from inv group by {keys}),
 sal as (
-  select b.co, v.producto_key, sum(v.costo) as cost, sum(v.cantidad) as qty,
-         max(v.fecha) as last_sale
+  select b.co, {sales_warehouse} as bodega, v.producto_key, sum(v.costo) as cost,
+         sum(v.cantidad) as qty, max(v.fecha) as last_sale
   from {schema}.ventas v
   join {schema}.bodegas b on b.codigo = v.cod_bodega
   {products.format(key="v.producto_key")} {channel}
   where {" and ".join(sales_where)}
-  group by 1, 2),
+  group by 1, 2, 3),
 item as (
-  select coalesce(s.co, x.co) as co, coalesce(s.producto_key, x.producto_key) as producto_key,
+  select coalesce(s.co, x.co) as co, coalesce(s.bodega, x.bodega) as bodega,
+         coalesce(s.producto_key, x.producto_key) as producto_key,
          {segment_items},
          coalesce(s.value, 0) as value, coalesce(s.qty, 0) as qty,
          coalesce(x.cost, 0) as cost, coalesce(x.qty, 0) as qty_sold, x.last_sale
-  from stock s full join sal x on x.co = s.co and x.producto_key = s.producto_key)"""
+  from stock s full join sal x on {stock_join})"""
 
     @staticmethod
     def _conditions(days: str, threshold: str) -> dict[str, str]:
@@ -242,22 +293,30 @@ item as (
             STATUS_OVERSTOCK: f"not ({out}) and not ({no_sales}) and {over}",
         }
 
-    async def centers(
-        self, filters: InventoryFilters, window: Window
-    ) -> tuple[list[CenterTotals], dict[str, str]]:
-        """The sums of each operation center and the centers' names by code."""
+    async def groups(self, filters: InventoryFilters, window: Window, by: str) -> list[GroupTotals]:
+        """The sums of each row of a breakdown, named."""
 
         async def load():
             params = _Params()
-            base = self._items_sql(filters, window, params)
+            by_warehouse = by == BY_WAREHOUSE
+            base = self._items_sql(filters, window, params, by_warehouse)
             days = params.add(window.days(filters.basis))
             threshold = params.add(filters.overstock_days)
             status = self._conditions(days, threshold)
+            if by == BY_CO:
+                key, co, name, join = "item.co", "item.co", "null::text", ""
+            elif by_warehouse:
+                key, co, name, join = "item.bodega", "item.co", "null::text", ""
+            else:
+                column = _PRODUCT_DIMENSIONS[by]
+                key, co = column, "null::text"
+                name = "max(p.proveedor)" if by == BY_SUPPLIER else "null::text"
+                join = f"left join {self.schema}.productos p on p.producto_key = item.producto_key"
             segments = ",\n".join(
                 f"sum(item.seg_{segment}) as seg_{segment}" for segment in SEGMENTS
             )
             query = f"""{base}
-select item.co, {segments},
+select {key} as key, {co} as co, {name} as name, {segments},
        sum(item.value) as value, sum(item.cost) as cost,
        count(*) filter (where item.value > 0) as with_stock,
        count(*) filter (where {status[STATUS_OUT_OF_STOCK]}) as out_of_stock,
@@ -265,33 +324,52 @@ select item.co, {segments},
        coalesce(sum(item.value) filter (where {status[STATUS_OVERSTOCK]}), 0) as overstock_value,
        count(*) filter (where {status[STATUS_NO_SALES]}) as no_sales,
        coalesce(sum(item.value) filter (where {status[STATUS_NO_SALES]}), 0) as no_sales_value
-from item
-group by item.co"""
+from item {join}
+where item.value <> 0 or item.cost <> 0
+group by 1, 2"""
             rows = await self._fetch(query, *params.values)
-            totals = [
-                CenterTotals(
-                    co=_text(row["co"]) or "",
-                    stock_by_segment=_segments(row),
-                    stock=_decimal(row["value"]),
-                    cost=_decimal(row["cost"]),
-                    references_with_stock=int(row["with_stock"] or 0),
-                    out_of_stock=int(row["out_of_stock"] or 0),
-                    overstock=int(row["overstock"] or 0),
-                    overstock_value=_decimal(row["overstock_value"]),
-                    no_sales=int(row["no_sales"] or 0),
-                    no_sales_value=_decimal(row["no_sales_value"]),
+            centers = await self._names() if by == BY_CO else {}
+            stores = await self._warehouses() if by_warehouse else {}
+            totals = []
+            for row in rows:
+                code = _text(row["key"])
+                segment = None
+                label = _text(row["name"])
+                if by == BY_CO:
+                    label = centers.get(code or "", code)
+                elif by_warehouse:
+                    store = stores.get(code or "")
+                    label = store.name if store else code
+                    segment = store.segment if store else None
+                elif label is None:
+                    label = code
+                totals.append(
+                    GroupTotals(
+                        key=code,
+                        name=label,
+                        co=_text(row["co"]),
+                        segment=segment,
+                        stock_by_segment=_segments(row),
+                        stock=_decimal(row["value"]),
+                        cost=_decimal(row["cost"]),
+                        references_with_stock=int(row["with_stock"] or 0),
+                        out_of_stock=int(row["out_of_stock"] or 0),
+                        overstock=int(row["overstock"] or 0),
+                        overstock_value=_decimal(row["overstock_value"]),
+                        no_sales=int(row["no_sales"] or 0),
+                        no_sales_value=_decimal(row["no_sales_value"]),
+                    )
                 )
-                for row in rows
-            ]
-            return totals, await self._names()
+            return totals
 
-        return await self._cached(("centers", filters, window), load)
+        return await self._cached(("groups", filters, window, by), load)
 
     async def items(
         self,
         filters: InventoryFilters,
         window: Window,
         *,
+        by_warehouse: bool,
         status: str | None,
         search: str | None,
         sort: str,
@@ -299,11 +377,11 @@ group by item.co"""
         offset: int,
         limit: int,
     ) -> ItemPage:
-        """A page of references, one per operation center they have stock or sales in."""
+        """A page of references, one per operation center (or warehouse) they are in."""
 
         async def load():
             params = _Params()
-            base = self._items_sql(filters, window, params)
+            base = self._items_sql(filters, window, params, by_warehouse)
             days = params.add(window.days(filters.basis))
             threshold = params.add(filters.overstock_days)
             conditions = self._conditions(days, threshold)
@@ -331,12 +409,13 @@ select item.*, p.sku, p.descripcion, p.cod_proveedor, p.proveedor, p.categoria,
 from item
 left join {self.schema}.productos p on p.producto_key = item.producto_key
 where {" and ".join(where)}
-order by {order} {direction} nulls last, item.co, p.sku
+order by {order} {direction} nulls last, item.co, item.bodega, p.sku
 limit {params.add(limit)} offset {params.add(offset)}"""
             rows = await self._fetch(query, *params.values)
             items = [
                 ItemRow(
                     co=_text(row["co"]) or "",
+                    warehouse=_text(row["bodega"]),
                     sku=_text(row["sku"]),
                     description=_text(row["descripcion"]),
                     supplier_code=_text(row["cod_proveedor"]),
@@ -358,28 +437,33 @@ limit {params.add(limit)} offset {params.add(offset)}"""
             ]
             total = int(rows[0]["total"]) if rows else 0
             if not rows and offset:
-                total = await self._count(filters, window, status, search)
+                first = await self.items(
+                    filters,
+                    window,
+                    by_warehouse=by_warehouse,
+                    status=status,
+                    search=search,
+                    sort="value",
+                    descending=True,
+                    offset=0,
+                    limit=1,
+                )
+                total = first.total
             return ItemPage(items, total)
 
-        key = ("items", filters, window, status, search, sort, descending, offset, limit)
-        return await self._cached(key, load)
-
-    async def _count(
-        self, filters: InventoryFilters, window: Window, status: str | None, search: str | None
-    ) -> int:
-        """The references of a filter, for a page past the last one."""
-
-        page = await self.items(
+        key = (
+            "items",
             filters,
             window,
-            status=status,
-            search=search,
-            sort="value",
-            descending=True,
-            offset=0,
-            limit=1,
+            by_warehouse,
+            status,
+            search,
+            sort,
+            descending,
+            offset,
+            limit,
         )
-        return page.total
+        return await self._cached(key, load)
 
     async def _names(self) -> dict[str, str]:
         async def load():
@@ -393,6 +477,31 @@ limit {params.add(limit)} offset {params.add(offset)}"""
             }
 
         return await self._cached(("names",), load)
+
+    async def _warehouses(self) -> dict[str, Warehouse]:
+        """Every warehouse by code, with its segment (inactive ones too, for old stock)."""
+
+        async def load():
+            rows = await self._fetch(
+                f"""select b.codigo, b.descripcion, b.co, b.estado, {_WAREHOUSE_SEGMENT} as segment,
+       exists (select 1 from {self.schema}.inventario_fecha i
+               where i.bodega_key = b.bodega_key and i.existencia <> 0) as has_stock
+from {self.schema}.bodegas b"""
+            )
+            return {
+                str(row["codigo"]).strip(): Warehouse(
+                    code=str(row["codigo"]).strip(),
+                    name=_text(row["descripcion"]) or str(row["codigo"]).strip(),
+                    co=_text(row["co"]),
+                    segment=str(row["segment"]),
+                    has_stock=bool(row["has_stock"]),
+                    active=_text(row["estado"]) == "Activo",
+                )
+                for row in rows
+                if row["codigo"] is not None
+            }
+
+        return await self._cached(("warehouses",), load)
 
     async def options(self) -> Options:
         """The values the filters offer."""
@@ -414,6 +523,7 @@ limit {params.add(limit)} offset {params.add(offset)}"""
             channels = await self._fetch(
                 f"select distinct canal from {schema}.clientes where canal is not null order by 1"
             )
+            stores = await self._warehouses()
             return Options(
                 centers=[
                     (str(row["codigo"]).strip(), _text(row["descripcion"]) or "") for row in centers
@@ -428,6 +538,10 @@ limit {params.add(limit)} offset {params.add(offset)}"""
                 ],
                 manufacturers=[str(row["fabricante"]).strip() for row in makers],
                 channels=[str(row["canal"]).strip() for row in channels],
+                warehouses=sorted(
+                    (store for store in stores.values() if store.active or store.has_stock),
+                    key=lambda store: (store.co or "", SEGMENTS.index(store.segment), store.code),
+                ),
             )
 
         return await self._cached(("options",), load)

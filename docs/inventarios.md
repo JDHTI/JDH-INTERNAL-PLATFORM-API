@@ -27,9 +27,25 @@ Acordadas con el área el 2026-12-07.
 
 - El grupo se filtra por **código** (`BP`), nunca por descripción: SIESA tiene otros dos grupos que también se llaman «BODEGAS PRINCIPALES».
 - La respuesta trae el valor de los cuatro segmentos.
-- Las cifras (inventario, días, agotados, sobreinventario) cuentan **los segmentos elegidos**. Por defecto entran todos menos los promocionales.
 
-**C.O.:** el de la bodega, tanto para el inventario como para la venta (la bodega que despachó: `ventas.cod_bodega` → `bodegas.co`). Así los dos lados miden lo mismo. Frente al C.O. del documento solo se mueven 006 (va a Occidente) y 007 (va a JDH Market Apartadó).
+**Bodegas elegidas** (2026-12-07: «una o varias bodegas» de cualquier grupo):
+- Las cifras (inventario, venta, días, agotadas, sobreinventario) cuentan **los segmentos completos elegidos (`segments`) más las bodegas sueltas (`warehouses`)**. Por ejemplo, `segments=bp&warehouses=MDE25` es todo BP más la cava de Listo el Pollo.
+- Sin `segments` ni `warehouses` entran todos los segmentos menos los promocionales. Con solo `warehouses` cuentan solo esas bodegas.
+- **La venta es la que despacharon las bodegas elegidas**, para que inventario y venta midan las mismas bodegas. Con los valores por defecto la venta de Antioquia queda en $32.003 M: la de las promocionales y otras bodegas que se dejan fuera es menor al 1 %.
+- Los códigos van como los escribe SIESA: dos traen minúscula (`VUPx`, `BTAx`).
+
+**C.O.:** el de la bodega, tanto para el inventario como para la venta (la bodega que despachó: `ventas.cod_bodega` → `bodegas.co`). Frente al C.O. del documento solo se mueven 006 (va a Occidente) y 007 (va a JDH Market Apartadó).
+
+**Desgloses** (`by`):
+
+| Desglose | Cada fila es |
+| --- | --- |
+| `co` (por defecto) | un C.O.; una referencia se mide en su C.O. |
+| `bodega` | una bodega elegida, con la venta que despachó; una referencia está agotada en esa bodega |
+| `categoria`, `subcategoria`, `linea`, `fabricante`, `proveedor` | un valor del maestro de productos, por inventario de mayor a menor; las referencias sin valor van al final («Sin categoría»…) |
+
+- Una fila sin inventario ni venta no sale.
+- El total nacional es la suma de las filas. Por bodega, las agotadas suman más que por C.O.: una referencia puede faltar en la cava y estar en la principal.
 
 **Costo del inventario:** `costo_prom_tot_ins`, el costo promedio por instalación. Es el que muestran los reportes de SIESA y el único que tiene historia de cierre de mes.
 
@@ -68,19 +84,23 @@ Los tres comparten los filtros:
 | `category`, `subcategory`, `line`, `manufacturer` | valores exactos de `consumo.productos` |
 | `supplier` | código del proveedor comercial; se busca con `/commercial/suppliers` |
 | `channel` | canal del cliente |
-| `segments` | se repite: `segments=bp&segments=bsp` |
+| `segments` | segmentos completos; se repite: `segments=bp&segments=bsp` |
+| `warehouses` | bodegas sueltas por código, hasta 100; se repite |
 | `window_days` | 1 a 365, 90 por defecto |
 | `overstock_days` | 60 por defecto |
 | `basis` | `calendario` o `habiles` |
 
 | Método y ruta | Qué devuelve |
 | --- | --- |
-| `GET /inventory/summary` | Una fila por C.O. y el total nacional, con los filtros aplicados, la ventana y la hora de la foto de inventario (`stock_taken_at`) |
-| `GET /inventory/items` | Una fila por referencia y C.O. con inventario o venta. Admite `status`, `q` (referencia o descripción), `sort` (`value`, `cost`, `days`, `qty`, `co`, `sku`, `description`), `order`, `page` y `size` (≤ 200) |
-| `GET /inventory/options` | C.O. activos, combinaciones de categoría, subcategoría y línea para filtros en cascada, fabricantes, canales y segmentos |
+| `GET /inventory/summary?by=` | Una fila por C.O., bodega, categoría, subcategoría, línea, fabricante o proveedor, y el total nacional, con los filtros aplicados, el desglose, la ventana y la hora de la foto de inventario (`stock_taken_at`) |
+| `GET /inventory/items` | Una fila por referencia y C.O. con inventario o venta; con `grain=bodega`, una por referencia y bodega elegida. Admite `status`, `q` (referencia o descripción), `sort` (`value`, `cost`, `days`, `qty`, `co`, `warehouse`, `sku`, `description`), `order`, `page` y `size` (≤ 200) |
+| `GET /inventory/options` | C.O. activos, combinaciones de categoría, subcategoría y línea para filtros en cascada, fabricantes, canales, segmentos y bodegas (activas, o inactivas con inventario) con su C.O., segmento y si tienen inventario hoy |
+
+Para bajar de una fila al detalle se llama a `GET /inventory/items` con los mismos filtros más el de la fila: `co`; `grain=bodega` y `warehouses`; o `category`, `supplier`, etc.
 
 Cada fila de `GET /inventory/summary` trae:
-- el inventario por segmento (`stock_by_segment`) y el de los segmentos elegidos (`stock`);
+- `key`, `name`, `co` (de la fila de un C.O. o una bodega) y `segment` (de una bodega);
+- el inventario por segmento (`stock_by_segment`) y el de las bodegas elegidas (`stock`);
 - la venta a costo (`cost`);
 - los días de inventario en las dos bases (`days` en calendario, `working_days` en hábiles);
 - las referencias con inventario;
@@ -111,14 +131,25 @@ Configuración: `INVENTORY_DWH_TIMEOUT_SECONDS`, `INVENTORY_CACHE_SECONDS`, `INV
 
 | C.O. | Días (área) | Días (plataforma) | Agotadas con venta (área) | Agotadas con venta (plataforma) |
 | --- | --- | --- | --- | --- |
-| Antioquia | 27 | 28 | 1.371 | 1.001 |
-| Occidente | 35 | 34 | 372 | 383 |
-| Centro | 33 | 33 | 454 | 459 |
-| Costa | 35 | 35 | 329 | 344 |
-| Oriente | 29 | 28 | 181 | 191 |
+| Antioquia | 27 | 28 | 1.371 | 978 |
+| Occidente | 35 | 35 | 372 | 360 |
+| Centro | 33 | 33 | 454 | 441 |
+| Costa | 35 | 35 | 329 | 309 |
+| Oriente | 29 | 28 | 181 | 169 |
 
 - La captura es de otra fecha.
-- En Antioquia, las agotadas del área quedan entre las dos reglas: todas las bodegas no promocionales dan 1.001, solo BP + BSP dan 1.484.
+- En Antioquia, las agotadas del área quedan entre dos reglas: todas las bodegas no promocionales dan 978, solo BP + BSP dan unas 1.480.
+
+**Desgloses y bodegas sueltas** (Antioquia, 90 días):
+
+| Consulta | Inventario | Venta a costo | Días | Agotadas |
+| --- | --- | --- | --- | --- |
+| BP + MDE25, por C.O. | $9.427 M | $30.362 M | 28 | 875 |
+| BP + MDE25, por bodega: MDE1 principal | $8.846 M | $27.481 M | 29 | 834 |
+| BP + MDE25, por bodega: MDE3 cava | $522 M | $2.880 M | 16 | 45 |
+| BP + MDE25, por bodega: MDE25 cava Listo el Pollo | $60 M | $1 M | 7.112 | 1 |
+
+Las tres bodegas suman lo mismo que la consulta por C.O.: $9.427 M de inventario y $30.362 M de venta.
 
 **Contra UnoEE_Real** (dwh-agent): la foto de inventario se calcula con el mismo método que SIESA.
 - Las referencias sin movimiento cuadran a $0,1 M.
@@ -127,4 +158,6 @@ Configuración: `INVENTORY_DWH_TIMEOUT_SECONDS`, `INVENTORY_CACHE_SECONDS`, `INV
 ## Pendiente
 
 - Confirmar con el área qué bodegas cuentan para «agotada» en Antioquia.
-- El cierre de noviembre en `consumo.inventario_corte` tiene un error en Centro: −$452 M en la bodega BTA8, donde las referencias 25848, 25849 y 25850 quedaron a costo 0. No afecta este módulo, que lee la foto de hoy, pero sí el reparto del gasto de almacenamiento de Ventas y márgenes. Se reportó a dwh-agent.
+- El cierre de noviembre en `consumo.inventario_corte` tiene un error en Centro: −$452 M en la bodega BTA8, donde las referencias 25848, 25849 y 25850 quedaron a costo 0. No afecta este módulo, que lee la foto de hoy, pero sí el reparto del gasto de almacenamiento de Ventas y márgenes.
+  - Causa (dwh-agent): el costo del mes es el del último movimiento del kardex, y unos sobrecostos con cantidad 0 lo dejan en 0.
+  - El arreglo, ignorar esas líneas o tomar el cierre de costos del ERP, está por decidir.

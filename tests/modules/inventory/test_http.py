@@ -85,8 +85,10 @@ def test_a_reader_of_the_module_sees_the_table_by_center(client, world) -> None:
         # Without the four Sundays of November, the 16th (a holiday) and December's 6th.
         "working_days": 24,
     }
+    assert body["by"] == "co"
     assert [row["co"] for row in body["rows"]] == ["001", "003"]
-    assert body["total"]["name"] == "Nacional"
+    assert [row["key"] for row in body["rows"]] == ["001", "003"]
+    assert body["total"]["name"] == "Nacional" and body["total"]["key"] is None
     assert [segment["code"] for segment in body["segments"]] == [
         "bp",
         "bsp",
@@ -95,16 +97,35 @@ def test_a_reader_of_the_module_sees_the_table_by_center(client, world) -> None:
     ]
 
 
-def test_the_references_and_the_options(client, world) -> None:
+def test_a_breakdown_by_single_warehouses(client, world, source) -> None:
     world.caller = world.member("compras@jdh.com.co", [("inventarios", "read")])
 
-    items = client.get(f"{BASE}/items", params={"status": "agotada", "co": "001"})
+    response = client.get(
+        f"{BASE}/summary",
+        params=[("by", "bodega"), ("segments", "bp"), ("warehouses", "MDE25")],
+    )
+
+    assert response.status_code == 200
+    assert response.json()["filters"]["warehouses"] == ["MDE25"]
+    _, filters, _, by = source.asked[-1]
+    assert by == "bodega" and filters.segments == ("bp",) and filters.warehouses == ("MDE25",)
+
+
+def test_the_references_and_the_options(client, world, source) -> None:
+    world.caller = world.member("compras@jdh.com.co", [("inventarios", "read")])
+
+    items = client.get(
+        f"{BASE}/items", params={"status": "agotada", "co": "001", "grain": "bodega"}
+    )
     options = client.get(f"{BASE}/options")
 
     assert items.status_code == 200 and items.json()["total"] == 1
     assert items.json()["items"][0]["sku"] == "10360"
+    assert items.json()["items"][0]["warehouse"] == "MDE1"
+    assert source.asked[-1][3] is True  # by warehouse
     assert options.status_code == 200
     assert options.json()["channels"] == ["RESTAURANTES"]
+    assert options.json()["warehouses"][0]["segment"] == "bp"
 
 
 def test_someone_without_the_key_opens_nothing(client, world) -> None:
@@ -120,4 +141,5 @@ def test_wrong_values_are_refused(client, world) -> None:
 
     assert client.get(f"{BASE}/summary", params={"segments": "bodega"}).status_code == 422
     assert client.get(f"{BASE}/summary", params={"window_days": 400}).status_code == 422
+    assert client.get(f"{BASE}/summary", params={"by": "cliente"}).status_code == 422
     assert client.get(f"{BASE}/items", params={"status": "vencida"}).status_code == 422
