@@ -429,8 +429,9 @@ def template_workbook(
         "La columna Excepción margen mínimo autorizado JDH es el margen de la Excepción margen "
         "JDH; en los demás tipos, el margen mínimo que da el precio apoyado mínimo. El % Margen "
         "Garantizado lleva dos columnas: Margen garantizado y Margen mínimo garantizado "
-        "proveedor (un archivo anterior con el margen garantizado en la columna de la "
-        "Excepción se sigue leyendo).",
+        "proveedor. La Excepción vale en cualquier tipo, también en el % Margen Garantizado. "
+        "Solo un archivo anterior, sin la columna Margen garantizado, se lee con el margen "
+        "garantizado en la columna de la Excepción.",
         _MARGINS_LINE,
         "Las columnas de margen tienen formato de porcentaje: escribe 15 y la celda muestra "
         "15,00 %. Revisa que el porcentaje que ves sea el margen; una celda con formato de "

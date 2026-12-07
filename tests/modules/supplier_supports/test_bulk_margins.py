@@ -122,6 +122,36 @@ async def test_a_margen_minimo_column_is_the_suppliers_minimum_of_a_guaranteed_m
     assert saved.data.min_margin_pct is None
 
 
+async def test_with_its_own_column_the_exception_is_a_real_jdh_exception(
+    bulk, repo, manager
+) -> None:
+    # Any type may carry a JDH exception (2026-12-07): the old-file stand-in (the guaranteed
+    # margin in the Excepción column) applies only to a file without «Margen garantizado».
+    header = [*HEADER[:6], "Excepción margen mínimo autorizado JDH", *HEADER[6:]]
+
+    blank = await load(bulk, manager, xlsx(header, [*ROW, 9, None, 2]))
+
+    assert blank.blocked and blank.errors[0].field == "target_margin_pct"
+
+    report = await load(bulk, manager, xlsx(header, [*ROW, 9, 18, 2]), apply=True)
+
+    assert report.errors == []
+    (saved,) = repo.items.values()
+    assert (
+        saved.data.supported_margin_pct,
+        saved.data.target_margin_pct,
+        saved.data.supplier_min_margin_pct,
+    ) == (Decimal("0.09"), Decimal("0.18"), Decimal("0.02"))
+
+
+async def test_with_the_suppliers_column_a_margen_minimo_column_is_not_moved(bulk, manager) -> None:
+    header = [*HEADER, "Margen mínimo"]
+
+    report = await load(bulk, manager, xlsx(header, [*ROW, 18, None, 2]))
+
+    assert report.blocked and report.errors[0].field == "supplier_min_margin_pct"
+
+
 async def test_the_download_with_data_carries_the_guaranteed_margin(bulk, repo, manager) -> None:
     await load(bulk, manager, xlsx(HEADER, [*ROW, 18, "-0,5"]), apply=True)
     rows = await bulk.export_rows(manager, "233")
