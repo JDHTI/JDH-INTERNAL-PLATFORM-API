@@ -294,8 +294,13 @@ sola.
 - Con la columna Clase apoyo, una fila sin clase es error. Solo un archivo sin esa columna (el
   formato propio de un proveedor) deduce la clase.
 - El margen garantizado de un % Margen Garantizado (`target_margin_pct`) tiene su columna en la
-  plantilla corta desde el 2026-12-07, y la descarga con datos lo llena. Un archivo anterior
-  que lo trae en la columna de la Excepción margen JDH se sigue leyendo.
+  plantilla corta desde el 2026-12-07, y la descarga con datos lo llena.
+  - **Archivo anterior sin la columna «Margen garantizado»:** el margen garantizado se lee de la
+    columna de la Excepción margen JDH.
+  - **Archivo con la columna:** la Excepción es una excepción JDH real, que vale en cualquier
+    tipo. Si «Margen garantizado» viene vacío, es error.
+  - **«Margen mínimo»:** igual, solo se toma como mínimo del proveedor si el archivo no tiene
+    la columna «Margen mínimo garantizado proveedor».
 - **Derivados de los maestros** (carga simulada y aplicada, alta manual y descarga con datos):
   - desde el NIT: nombre del cliente y grupo empresarial (los del maestro, no los escritos).
     La sucursal debe ser una del NIT: `1`, `1.0` y `001` son la misma, y se guarda como `001`.
@@ -538,6 +543,13 @@ cada campo (`name`, `label`, `group`, `type`, `choices`, `help`) y, por método 
 exige (`requires`) y cuáles muestra (`shows`). Siempre se exigen `kind` y `calc_method`. La
 creación es `POST /supplier-supports` y las mismas reglas que en el formulario las aplica el
 servidor. El catálogo vive en `domain/fields.py` y es el mismo de la plantilla de carga masiva.
+
+**Excepción margen mínimo autorizado JDH en todos los tipos** (Daniel, 2026-12-07).
+- `supported_margin_pct` está en `shows` de todos los métodos, así que el formulario individual
+  la pide con cualquier tipo. Antes solo aparecía con la Excepción margen JDH.
+- Solo es obligatoria en la Excepción margen JDH.
+- En los demás tipos es opcional: da el precio apoyado mínimo y el piso de margen del apoyo.
+- La carga masiva y la edición ya la aceptaban en cualquier tipo.
 
 ## Perfil de apoyos por proveedor
 

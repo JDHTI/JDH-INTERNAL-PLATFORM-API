@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import asyncio
 import hashlib
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Collection, Mapping, Sequence
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime, time, timedelta
 from decimal import Decimal, InvalidOperation
@@ -472,7 +472,13 @@ class SupportBulkService:
                     skipped += 1  # a blank «Validación» leaves the row alone
                     continue
             support, row_supplier, problems, given = self._support(
-                number, row_cells, effective_defaults, code, filename, "kind" in positions
+                number,
+                row_cells,
+                effective_defaults,
+                code,
+                filename,
+                "kind" in positions,
+                positions.keys(),
             )
             issues.extend(problems)
             if support is not None and not problems:
@@ -909,6 +915,7 @@ class SupportBulkService:
         supplier_code: str | None,
         filename: str,
         kind_column: bool = False,
+        columns: Collection[str] = (),
     ) -> tuple[SupportData | None, str | None, list[RowIssue], frozenset[str]]:
         """The support of one row, its supplier, its problems and the fields it gives.
 
@@ -916,6 +923,7 @@ class SupportBulkService:
         it clears that field when the row updates a stored support. The class is deduced only
         when the file has no Clase apoyo column (a supplier's own layout); with the column
         (the template) a blank class is an error, as the template marks it required.
+        ``columns`` are the fields the file has a column for (blank or not in this row).
         """
 
         values: dict[str, Any] = {}
@@ -964,16 +972,21 @@ class SupportBulkService:
         ):
             # The short template has one margin column: for a minimum margin it is that margin.
             values["min_margin_pct"] = values["supported_margin_pct"]
+        # Stand-ins of a % Margen Garantizado, only for a file without the field's own column:
+        # with it (blank), the Excepción is a real JDH exception, which any type may carry
+        # (2026-12-07), and the missing guaranteed margin is an error.
         if (
             values.get("calc_method") == "precio_neto"
+            and "target_margin_pct" not in columns
             and values.get("target_margin_pct") is None
             and values.get("supported_margin_pct") is not None
         ):
-            # ... and for a % Margen Garantizado it is the guaranteed margin (no minimum price):
-            # files from before its own column (2026-12-07) still read.
+            # Files from before the «Margen garantizado» column (2026-12-07) had it in the
+            # Excepción column.
             values["target_margin_pct"] = values.pop("supported_margin_pct")
         if (
             values.get("calc_method") == "precio_neto"
+            and "supplier_min_margin_pct" not in columns
             and values.get("supplier_min_margin_pct") is None
             and values.get("min_margin_pct") is not None
         ):

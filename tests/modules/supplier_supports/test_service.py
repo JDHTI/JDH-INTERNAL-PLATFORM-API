@@ -468,6 +468,25 @@ def test_the_form_shows_every_field_a_creation_requires() -> None:
     assert schema["methods"]["margen_minimo"]["requires_on_create"] == []
 
 
+async def test_any_type_may_carry_a_jdh_margin_exception(service, manager) -> None:
+    """Daniel, 2026-12-07: the form asks the «Excepción margen mínimo autorizado JDH» with
+    every type, not only with the Excepción margen JDH."""
+
+    schema = fields.form_schema()
+    for method, rule in schema["methods"].items():
+        assert "supported_margin_pct" in rule["shows"], method
+    # Required only in the exception itself.
+    assert "supported_margin_pct" not in schema["methods"]["pct_costo"]["requires"]
+    assert schema["methods"]["margen_minimo"]["requires"] == ["supported_margin_pct"]
+
+    created = await service.create(
+        manager, tactic(supported_margin_pct=D("0.08")), supplier_code="233"
+    )
+
+    assert created.support.data.calc_method == "costo_neto"
+    assert created.support.data.supported_margin_pct == D("0.08")
+
+
 async def test_changing_the_unit_by_hand_records_the_provenance(service, manager) -> None:
     created = await service.create(manager, tactic(), supplier_code="233")
 

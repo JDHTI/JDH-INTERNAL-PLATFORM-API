@@ -7,7 +7,7 @@ and the bulk file reader, so the three never drift apart.
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 from app.modules.supplier_supports.domain import vocabulary
 
@@ -579,6 +579,13 @@ METHOD_RULES: dict[str, MethodRule] = {
         "Excepción margen JDH: no usa valor del proveedor; el margen mínimo autorizado es "
         "obligatorio.",
     ),
+}
+# A support of any type may carry a JDH margin exception, and the creation form asks it with
+# every type (Daniel, 2026-12-07); before, only the Excepción margen JDH showed it.
+JDH_EXCEPTION_FIELD = "supported_margin_pct"
+METHOD_RULES = {
+    name: replace(rule, shows=tuple(dict.fromkeys((*rule.shows, JDH_EXCEPTION_FIELD))))
+    for name, rule in METHOD_RULES.items()
 }
 
 
