@@ -263,7 +263,8 @@ FIELD_SPECS: tuple[FieldSpec, ...] = (
         ),
         help="Obligatorio en una Excepción margen JDH: es su margen mínimo autorizado. En los "
         "demás tipos es opcional y da el Precio Apoyado Mínimo = (costo − apoyo) / (1 − margen). "
-        "En la plantilla, con % Margen Garantizado es el margen garantizado.",
+        "En puntos, entre 0 y 99,99: 15 = 15 %. Un archivo anterior que trae aquí el margen "
+        "garantizado de un % Margen Garantizado se sigue leyendo.",
         core=True,
     ),
     FieldSpec(
@@ -285,7 +286,8 @@ FIELD_SPECS: tuple[FieldSpec, ...] = (
         FRACTION,
         ("margen objetivo", "margen optimo", "% margen optimo", "% margen garantizado"),
         help="Obligatorio con % Margen Garantizado: el margen con el apoyo que el proveedor "
-        "garantiza al precio apoyado.",
+        "garantiza al precio apoyado. En puntos, entre 0 y 99,99: 18 = 18 %.",
+        core=True,
     ),
     FieldSpec(
         "supplier_min_margin_pct",
@@ -300,7 +302,8 @@ FIELD_SPECS: tuple[FieldSpec, ...] = (
         ),
         help="Obligatorio con % Margen Garantizado: el margen sin apoyo al que se fija el precio "
         "apoyado = costo / (1 − margen). El proveedor pone $ Apoyo = costo − precio apoyado × "
-        "(1 − margen garantizado). Puede ser 0 o negativo (excepción del proveedor). Bajarlo se "
+        "(1 − margen garantizado). En puntos: 0,5 = 0,5 %, -5 = -5 %. Puede ser 0 o negativo "
+        "(excepción del proveedor) y debe ser menor que el Margen garantizado. Bajarlo se "
         "pide como solicitud de margen proveedor. Distinto de la Excepción margen mínimo "
         "autorizado JDH, que es rentabilidad que pierde JDH.",
         core=True,
@@ -467,6 +470,7 @@ _ORDER = (
     "supplier_value",
     "value_unit",
     "supported_margin_pct",
+    "target_margin_pct",
     "supplier_min_margin_pct",
     "valid_from",
     "valid_to",

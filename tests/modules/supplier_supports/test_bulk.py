@@ -299,6 +299,7 @@ async def test_template_follows_the_profile_layout(profiles, manager) -> None:
         "Valor apoyo",
         "Unidad valor",
         "Excepción margen mínimo autorizado JDH",
+        "Margen garantizado",
         "Margen mínimo garantizado proveedor",
         "Fecha Inicio",
         "Fecha Fin",

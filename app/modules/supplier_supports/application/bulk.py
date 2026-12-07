@@ -140,7 +140,21 @@ def _header_lookup(*column_maps: Mapping[str, Sequence[str]]) -> dict[str, str]:
         for name, headers in column_map.items():
             for header in headers:
                 lookup[n.fold(header)] = name
+    # «Margen garantizado (%)» and «% Margen garantizado» are «Margen garantizado».
+    for key, name in list(lookup.items()):
+        lookup.setdefault(_loose(key), name)
     return lookup
+
+
+def _loose(folded: str) -> str:
+    """A folded header without its percent signs."""
+
+    return " ".join(folded.replace("%", " ").split())
+
+
+def _header_field(cell: Any, lookup: Mapping[str, str]) -> str | None:
+    key = n.fold(cell)
+    return lookup.get(key) or lookup.get(_loose(key))
 
 
 def _find_header(
@@ -152,7 +166,7 @@ def _find_header(
     for index, row in enumerate(rows[:HEADER_SCAN_ROWS]):
         positions: dict[str, list[int]] = {}
         for column, cell in enumerate(row):
-            if not _blank(cell) and (name := lookup.get(n.fold(cell))):
+            if not _blank(cell) and (name := _header_field(cell, lookup)):
                 positions.setdefault(name, []).append(column)
         if len(positions) >= MIN_HEADER_FIELDS and (best is None or len(positions) > len(best[1])):
             best = (index, positions)
@@ -225,6 +239,11 @@ def _convert(name: str, raw: Any, calc: str | None, values: dict[str, Any]) -> A
         if any(issue.code != "fecha_texto" for issue in issues):
             raise _BadCell(f"fecha no válida: {raw!r} (usa dd/mm/aaaa o aaaa-mm-dd)")
         return parsed
+    if name in cells.MARGIN_FIELDS:
+        try:
+            return cells.margin(raw)
+        except ValueError as exc:
+            raise _BadCell(str(exc)) from exc
     if spec.type == fields.FRACTION or (
         name == "supplier_value" and calc in fields.PERCENT_METHODS
     ):
@@ -950,8 +969,16 @@ class SupportBulkService:
             and values.get("target_margin_pct") is None
             and values.get("supported_margin_pct") is not None
         ):
-            # ... and for a % Margen Garantizado it is the guaranteed margin (no minimum price).
+            # ... and for a % Margen Garantizado it is the guaranteed margin (no minimum price):
+            # files from before its own column (2026-12-07) still read.
             values["target_margin_pct"] = values.pop("supported_margin_pct")
+        if (
+            values.get("calc_method") == "precio_neto"
+            and values.get("supplier_min_margin_pct") is None
+            and values.get("min_margin_pct") is not None
+        ):
+            # A «Margen mínimo» column in a % Margen Garantizado is the supplier's minimum.
+            values["supplier_min_margin_pct"] = values.pop("min_margin_pct")
         if not values.get("kind") and "kind" not in row_cells:
             if kind_column:
                 problems.append(
