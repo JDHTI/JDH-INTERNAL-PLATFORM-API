@@ -17,25 +17,77 @@ _ISO_DATE = re.compile(r"^\s*(\d{4})-(\d{1,2})-(\d{1,2})(?:[T ].*)?$")
 _EVERYTHING = {"TODOS", "TODAS", "TODO", "NACIONAL"}
 
 
+class PercentCell(float):
+    """A number from an Excel cell formatted as a percentage: it already is the fraction (the
+    cell shows 0,50 % and holds 0.005). The file reader marks them; the rest of the code sees
+    a plain float."""
+
+    __slots__ = ()
+
+
+# The margin columns of a support: always written in points (Daniel, 2026-12-07).
+MARGIN_FIELDS = frozenset(
+    {
+        "supported_margin_pct",
+        "target_margin_pct",
+        "supplier_min_margin_pct",
+        "min_margin_pct",
+        "list_margin_pct",
+    }
+)
+
+
+def _points(raw: Any, what: str) -> tuple[Decimal, bool]:
+    """``(number, written with %)`` of a cell; a :class:`PercentCell` is already a fraction."""
+
+    if isinstance(raw, PercentCell):
+        value, _ = n.parse_number(float(raw), "valor")
+        if value is None:  # pragma: no cover - a float always parses
+            raise ValueError(f"no es un {what}: {raw!r}")
+        return value * 100, True
+    text = str(raw).strip()
+    explicit = text.endswith("%")
+    value, issues = n.parse_number(text.removesuffix("%").strip() if explicit else raw, "valor")
+    if value is None or issues:
+        raise ValueError(f"no es un {what}: {raw!r}")
+    return value, explicit
+
+
 def percent(raw: Any) -> Decimal:
     """A percentage as a fraction: ``0.18``, ``18``, ``18 %`` and ``18,5%`` are all read.
 
-    Under 1 (in absolute value) it is already a fraction; from 1 to 100 it is in points.
+    Under 1 (in absolute value) it is already a fraction; from 1 to 100 it is in points. A
+    cell Excel formats as a percentage is the fraction it holds, whatever its size.
 
     Raises:
         ValueError: If it is not a number or is outside -100..100.
     """
 
-    text = str(raw).strip()
-    explicit = text.endswith("%")
-    value, issues = n.parse_number(text.removesuffix("%").strip() if explicit else raw, "valor")
-    if value is None or issues:
-        raise ValueError(f"no es un porcentaje: {raw!r}")
+    value, explicit = _points(raw, "porcentaje")
     if explicit or abs(value) >= 1:
         value = value / 100
     if abs(value) > 1:
         raise ValueError(f"porcentaje fuera de rango: {raw!r}")
     return value
+
+
+def margin(raw: Any) -> Decimal:
+    """A margin as a fraction, always written in points: ``15`` = 15 %, ``0,5`` = 0,5 % and
+    ``-0,5`` = -0,5 % (Daniel, 2026-12-07; ``-0,5`` used to be -50 % without a word).
+
+    ``15 %`` reads the same, and a cell Excel formats as a percentage
+    (:class:`PercentCell`) is the fraction it holds.
+
+    Raises:
+        ValueError: If it is not a number or is not between -100 % and 100 %.
+    """
+
+    value, _ = _points(raw, "margen")
+    if abs(value) >= 100:
+        raise ValueError(
+            f"margen fuera de rango: {raw!r}. Se escribe en puntos: 15 = 15 %, 0,5 = 0,5 %"
+        )
+    return value / 100
 
 
 _YES = {"si", "s", "x", "true", "1", "yes", "verdadero"}

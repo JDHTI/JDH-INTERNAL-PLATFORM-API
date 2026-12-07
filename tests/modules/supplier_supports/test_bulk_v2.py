@@ -115,6 +115,7 @@ def test_the_short_template_has_bi_order_dropdowns_and_date_checks() -> None:
         "Valor apoyo",
         "Unidad valor",
         "Excepción margen mínimo autorizado JDH",
+        "Margen garantizado",
         "Margen mínimo garantizado proveedor",
         "Fecha Inicio",
         "Fecha Fin",
@@ -131,12 +132,27 @@ def test_the_short_template_has_bi_order_dropdowns_and_date_checks() -> None:
     ]
     checks = {str(item.sqref).split(":")[0]: item for item in sheet.data_validations.dataValidation}
     assert checks["A2"].type == "list" and checks["B2"].type == "list"
-    assert checks["D2"].type == "list" and checks["G2"].type == "date"
+    assert checks["D2"].type == "list" and checks["H2"].type == "date"
     # The date columns are dates down to Excel's last row (it used to stop at row 2001), so
     # what is typed in any row is a date.
-    assert str(checks["G2"].sqref) == "G2:G1048576"
-    assert {sheet.column_dimensions[column].number_format for column in "GH"} == {"dd/mm/yyyy"}
-    assert sheet.column_dimensions["I"].number_format == "General"
+    assert str(checks["H2"].sqref) == "H2:H1048576"
+    assert {sheet.column_dimensions[column].number_format for column in "HI"} == {"dd/mm/yyyy"}
+    assert sheet.column_dimensions["J"].number_format == "General"
+    # The margins are percentages on the whole column, with a decimal check (2026-12-07): the
+    # supplier's minimum may be negative, the other two from 0.
+    assert {sheet.column_dimensions[column].number_format for column in "EFG"} == {"0.00%"}
+    margins = {column: checks[f"{column}2"] for column in "EFG"}
+    assert {item.type for item in margins.values()} == {"decimal"}
+    assert str(margins["G"].sqref) == "G2:G1048576"
+    assert [(item.formula1, item.formula2) for item in margins.values()] == [
+        ("0", "0.9999"),
+        ("0", "0.9999"),
+        ("-0.9999", "0.9999"),
+    ]
+    comments = {cell.value: cell.comment.text for cell in sheet[1] if cell.comment}
+    assert "Obligatorio: Con Tipo apoyo % Margen Garantizado." in comments["Margen garantizado"]
+    assert "-5 = -5 %" in comments["Margen mínimo garantizado proveedor"]
+    assert sheet["F1"].fill.start_color.rgb[-6:] == "B45309"  # orange: required by type
     assert "Apoyo táctico" in [cell.value for cell in book["Valores"]["A"]]
     grouped = openpyxl.load_workbook(io.BytesIO(template_workbook(groups=True)))["Apoyos"]
     group_headers = [cell.value for cell in grouped[1]]

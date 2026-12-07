@@ -247,11 +247,27 @@ sola.
   - El job `supplier-supports-costs` sigue siendo solo la actualización diaria de los costos;
     la carga no depende de él.
 - Plantilla (`GET /bulk/template`), solo estas columnas y en este orden (BI, 2026-11-18): Clase
-  apoyo, Tipo apoyo, Valor apoyo, Unidad valor, Excepción margen mínimo autorizado JDH, Fecha
-  Inicio, Fecha Fin, NIT Cliente, Cliente, Sucursal, Grupo Empresarial, SKU JDH, SKU Proveedor,
-  Regional, Unidad Negocio, Canal, Bodega. Clase, Tipo y Unidad con lista desplegable; las
-  columnas de fecha ya tienen formato `dd/mm/aaaa` y validación de fecha (también en la descarga
-  con datos). `?groups=true` quita las columnas del cliente.
+  apoyo, Tipo apoyo, Valor apoyo, Unidad valor, Excepción margen mínimo autorizado JDH, Margen
+  garantizado, Margen mínimo garantizado proveedor, Fecha Inicio, Fecha Fin, NIT Cliente,
+  Cliente, Sucursal, Grupo Empresarial, SKU JDH, SKU Proveedor, Regional, Unidad Negocio, Canal,
+  Bodega. Clase, Tipo y Unidad con lista desplegable; las columnas de fecha ya tienen formato
+  `dd/mm/aaaa` y validación de fecha (también en la descarga con datos). `?groups=true` quita
+  las columnas del cliente.
+- **Márgenes en la carga** (Daniel, 2026-12-07). Antes, `-0,5` en el Margen mínimo garantizado
+  proveedor se leía -50 % sin aviso, y `0,5` como 50 %.
+  - **Lectura:** en las columnas de margen (Excepción, Margen garantizado, Margen mínimo
+    garantizado proveedor, Margen Mínimo y Margen Lista) un número escrito está en puntos:
+    `15` = 15 %, `0,5` = 0,5 %, `-0,5` = -0,5 %. `15 %` también vale. El lector marca la celda
+    con formato de porcentaje de Excel (`cells.PercentCell`), que ya trae la fracción y se lee
+    tal como se ve. Fuera de -100 %..100 % es error.
+  - **Los demás porcentajes no cambian:** el Valor apoyo de un tipo en % y el % Apoyo JDH
+    siguen leyendo `0,05` como 5 %.
+  - **Plantilla:** las tres columnas de margen de la plantilla corta tienen formato `0.00%` en
+    toda la columna y validación decimal. El Margen mínimo garantizado proveedor va entre
+    -99,99 % y 99,99 %; el Margen garantizado y la Excepción, entre 0 y 99,99 %.
+  - **Encabezados:** se reconocen con `%` o `(%)` (`Margen Mínimo Garantizado Proveedor (%)`,
+    `% Margen garantizado`).
+  - En un % Margen Garantizado, una columna `Margen mínimo` es el mínimo del proveedor.
 - Llave de la carga: proveedor + NIT + SKU JDH + fecha inicio. El SKU Proveedor se toma del
   maestro de productos (solo sin SKU JDH sirve para encontrarlo).
 - **Colores de encabezado** (todas las plantillas y la descarga con datos), calculados con las
@@ -262,7 +278,8 @@ sola.
   - **naranja**: obligatoria según el tipo, con una nota en el encabezado y la columna
     Obligatorio de la hoja Instrucciones;
     - Valor apoyo: todos los tipos salvo Margen mínimo autorizado;
-    - Excepción margen mínimo autorizado JDH: Margen mínimo autorizado y % Margen Garantizado;
+    - Excepción margen mínimo autorizado JDH: Margen mínimo autorizado;
+    - Margen garantizado y Margen mínimo garantizado proveedor: % Margen Garantizado;
   - **azul**: opcional. La fecha inicio es parte de la llave, pero vacía vale (sin inicio);
   - si el perfil fija el tipo, sus campos pasan a rojo.
 - **Bodegas promocionales (grupo 23)** en la carga (`promo_warehouses`):
@@ -276,8 +293,9 @@ sola.
     lista: el formulario tiene su propio control.
 - Con la columna Clase apoyo, una fila sin clase es error. Solo un archivo sin esa columna (el
   formato propio de un proveedor) deduce la clase.
-- En la plantilla corta, la columna de margen es el margen garantizado de un % Margen
-  Garantizado (`target_margin_pct`) y el margen de la Excepción margen JDH.
+- El margen garantizado de un % Margen Garantizado (`target_margin_pct`) tiene su columna en la
+  plantilla corta desde el 2026-12-07, y la descarga con datos lo llena. Un archivo anterior
+  que lo trae en la columna de la Excepción margen JDH se sigue leyendo.
 - **Derivados de los maestros** (carga simulada y aplicada, alta manual y descarga con datos):
   - desde el NIT: nombre del cliente y grupo empresarial (los del maestro, no los escritos).
     La sucursal debe ser una del NIT: `1`, `1.0` y `001` son la misma, y se guarda como `001`.
@@ -559,7 +577,9 @@ al subir.
 | `Tipo apoyo` | Los seis tipos de las reglas v2 (lista) |
 | `Valor apoyo` | El valor según el tipo |
 | `Unidad valor` | Unidad o Caja (lista); la caja se divide por el factor de empaque del maestro |
-| `Excepción margen mínimo autorizado JDH` | Opcional: da el precio apoyado mínimo |
+| `Excepción margen mínimo autorizado JDH` | Obligatoria en la Excepción margen JDH; en los demás, opcional: da el precio apoyado mínimo |
+| `Margen garantizado` | Obligatoria con % Margen Garantizado |
+| `Margen mínimo garantizado proveedor` | Obligatoria con % Margen Garantizado; puede ser 0 o negativo y menor que el garantizado |
 | `Fecha Inicio`, `Fecha Fin` | Formato de fecha ya aplicado. Fecha Fin vacía o `INDEFINIDO` = sin fin. La fecha inicio es parte de la llave |
 | `NIT Cliente`, `Cliente` | Vacío = todos los clientes. El nombre sale del maestro si se deja vacío |
 | `Sucursal` | Vacía = todas |
@@ -586,8 +606,7 @@ En la respuesta van en `derived`: `product_margin_pct`, `recomposed_list_margin`
 y el panel de solicitudes JDH siguen funcionando como antes.
 
 Todo lo demás es **opcional y no va en la plantilla corta**: `% Apoyo JDH`, `Unidad del valor`
-(caja o unidad; vacío se infiere del DWH), `Margen garantizado` (obligatorio con `Precio apoyado
-sin IVA`), `Autorizado por` (quién autorizó comercialmente el apoyo, texto libre),
+(caja o unidad; vacío se infiere del DWH), `Autorizado por` (quién autorizó comercialmente el apoyo, texto libre),
 `Volumen Comprometido` y `Referencia externa` (n.º de acuerdo; hoy solo Kimberly), `Forma de
 liquidación`, `Cod. Proveedor`. Se leen igual si el archivo las trae y están en la plantilla
 completa (`full=true`).

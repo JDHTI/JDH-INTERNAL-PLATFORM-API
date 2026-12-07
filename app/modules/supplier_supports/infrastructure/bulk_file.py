@@ -22,6 +22,7 @@ from openpyxl.utils.exceptions import InvalidFileException
 from openpyxl.worksheet.datavalidation import DataValidation
 
 from app.core.errors import InvalidInputError
+from app.modules.supplier_supports.application import cells
 from app.modules.supplier_supports.application import normalize as n
 from app.modules.supplier_supports.domain import fields, vocabulary
 from app.modules.supplier_supports.domain.profiles import Profile
@@ -133,6 +134,20 @@ def _slice(rows: list[list[Any]], ref: str) -> list[list[Any]]:
     ]
 
 
+def _value(cell: Any) -> Any:
+    """A cell's value; a number Excel formats as a percentage is marked as such, so a margin
+    cell that shows 0,50 % (and holds 0.005) is not read as 0,005 points."""
+
+    value = cell.value
+    if (
+        isinstance(value, int | float)
+        and not isinstance(value, bool)
+        and "%" in (getattr(cell, "number_format", None) or "")
+    ):
+        return cells.PercentCell(value)
+    return value
+
+
 def _xlsx_sheets(content: bytes, sheet: str | None) -> list[Sheet]:
     """Every Excel table of the book (``sheet / table``) and then every whole sheet.
 
@@ -151,7 +166,7 @@ def _xlsx_sheets(content: bytes, sheet: str | None) -> list[Sheet]:
         whole: list[Sheet] = []
         # The template's own sheet first, then the others in book order.
         for item in sorted(book.worksheets, key=lambda value: value.title != TEMPLATE_SHEET):
-            rows = [list(row) for row in item.iter_rows(values_only=True)]
+            rows = [[_value(cell) for cell in row] for row in item.iter_rows()]
             for name, ref in tables.get(item.title, []):
                 candidates.append((f"{item.title} / {name}", _slice(rows, ref)))
             whole.append((item.title, rows))
@@ -203,6 +218,25 @@ _UNIT_LABELS = {"unidad": "Unidad", "caja": "Caja", "kg": "Kg"}
 # to stop 2000 rows below the filled ones).
 _LAST_ROW = 1_048_576
 _DATE_FORMAT = "dd/mm/yyyy"
+# The margin columns: percentage format on the whole column and a decimal check (as fractions,
+# which is what a percentage cell holds), Daniel 2026-12-07.
+_PERCENT_FORMAT = "0.00%"
+_MARGIN_RANGES = {
+    "supported_margin_pct": ("0", "0.9999"),
+    "target_margin_pct": ("0", "0.9999"),
+    "supplier_min_margin_pct": ("-0.9999", "0.9999"),
+}
+_MARGINS_LINE = (
+    "Los márgenes se escriben en puntos: 15 = 15 %, 0,5 = 0,5 %, -5 = -5 %. El Margen mínimo "
+    "garantizado proveedor puede ser 0 o negativo y debe ser menor que el Margen garantizado."
+)
+_MARGIN_NOTES = {
+    "supported_margin_pct": "En puntos, entre 0 y 99,99: 15 = 15 %.",
+    "target_margin_pct": "Con % Margen Garantizado: el margen con el apoyo que garantiza el "
+    "proveedor. En puntos, entre 0 y 99,99: 18 = 18 %.",
+    "supplier_min_margin_pct": "En puntos, entre -99,99 y 99,99: 0,5 = 0,5 %, -5 = -5 %. Puede "
+    "ser 0 o negativo y debe ser menor que el Margen garantizado.",
+}
 
 
 def template_headers(
@@ -212,9 +246,10 @@ def template_headers(
 
     By default the short general template, in BI's order and with nothing else (2026-11-18):
     Clase apoyo, Tipo apoyo, Valor apoyo, Unidad valor, Excepción margen mínimo autorizado
-    JDH, Fecha Inicio, Fecha Fin, NIT Cliente, Cliente, Sucursal, Grupo Empresarial, SKU JDH,
-    SKU Proveedor, Regional, Unidad Negocio, Canal and Bodega; costs, prices and margins come
-    from the DWH and are never asked. ``validation`` (the download with data) adds
+    JDH, Margen garantizado, Margen mínimo garantizado proveedor (2026-12-07), Fecha Inicio,
+    Fecha Fin, NIT Cliente, Cliente, Sucursal, Grupo Empresarial, SKU JDH, SKU Proveedor,
+    Regional, Unidad Negocio, Canal and Bodega; costs, prices and margins come from the DWH and
+    are never asked. ``validation`` (the download with data) adds
     Observaciones, the reason of a «Validación» No. ``full`` adds every field. ``groups`` is
     the business-group upload: Grupo Empresarial without the customer columns. With a profile
     the columns follow the supplier's own layout: fields it fixes with a default are left
@@ -361,8 +396,11 @@ def template_workbook(
             else _BY_TYPE_COLOR
         )
         cell.fill = _fill(color)
-        if methods:
-            cell.comment = Comment(f"Obligatorio: {_requirement_text(methods)}.", "Plataforma")
+        notes = [f"Obligatorio: {_requirement_text(methods)}."] if methods else []
+        if name in _MARGIN_NOTES:
+            notes.append(_MARGIN_NOTES[name])
+        if notes:
+            cell.comment = Comment("\n".join(notes), "Plataforma")
         sheet.column_dimensions[get_column_letter(index)].width = max(14, len(header) + 4)
     sheet.freeze_panes = "A2"
     for row_number, record in enumerate(rows, start=2):
@@ -389,8 +427,14 @@ def template_workbook(
         "unidad de empaque. Solo si la fila no trae SKU JDH, el SKU Proveedor se usa para "
         "encontrarlo: si no corresponde a ninguno, o a varios, la fila falla.",
         "La columna Excepción margen mínimo autorizado JDH es el margen de la Excepción margen "
-        "JDH y el margen garantizado del % Margen Garantizado; en los demás tipos, el margen "
-        "mínimo que da el precio apoyado mínimo.",
+        "JDH; en los demás tipos, el margen mínimo que da el precio apoyado mínimo. El % Margen "
+        "Garantizado lleva dos columnas: Margen garantizado y Margen mínimo garantizado "
+        "proveedor (un archivo anterior con el margen garantizado en la columna de la "
+        "Excepción se sigue leyendo).",
+        _MARGINS_LINE,
+        "Las columnas de margen tienen formato de porcentaje: escribe 15 y la celda muestra "
+        "15,00 %. Revisa que el porcentaje que ves sea el margen; una celda con formato de "
+        "porcentaje se lee tal como se ve.",
         "Grupo Empresarial (sin NIT): la fila crea un apoyo por cada cliente activo del grupo.",
         "Solo se escribe lo que se negocia: el costo, el precio lista, el margen y los nombres "
         "salen del DWH y se calculan en la plataforma.",
@@ -411,8 +455,9 @@ def template_workbook(
         "Antes de guardar se simula: si una sola fila tiene un error no se guarda ninguna, "
         "y el reporte dice qué corregir y en qué fila, y qué apoyos se crean, cambian, "
         "quedan igual o ya no vienen.",
-        "Los porcentajes pueden escribirse como 5 %, 5 o 0,05. Los campos de alcance vacíos "
-        "significan «todos».",
+        "Los demás porcentajes (Valor apoyo de un tipo en %) pueden escribirse como 5 %, 5 o "
+        "0,05; los márgenes no: 0,05 es 0,05 %. Los campos de alcance vacíos significan "
+        "«todos».",
         "Fechas: las columnas de fecha ya tienen formato dd/mm/aaaa; también se lee "
         "aaaa-mm-dd. Fecha Fin vacía, INDEFINIDO o UFN = sin fecha final.",
         "SKU JDH, NIT y proveedor deben existir en los maestros; si no, la fila falla. El "
@@ -502,9 +547,10 @@ def _list_values(name: str) -> list[str]:
 def _add_checks(
     book: Any, sheet: Any, columns: Sequence[tuple[str, str]], validation: bool, filled: int
 ) -> None:
-    """Dropdowns from the «Valores» sheet, and date checks and the date format on the whole
-    column, so a typed date is a date and not a text in any row. The filled rows carry the
-    format on each cell (a written cell does not take the column's style)."""
+    """Dropdowns from the «Valores» sheet, and date and margin checks with their format on the
+    whole column, so a typed date is a date and a typed margin a percentage in any row. The
+    filled rows carry the format on each cell (a written cell does not take the column's
+    style)."""
 
     values = book.create_sheet("Valores")
     ranges: dict[str, str] = {}
@@ -542,6 +588,21 @@ def _add_checks(
                 showErrorMessage=True,
                 errorTitle="Fecha no válida",
                 error="Escribe una fecha (dd/mm/aaaa). Fecha Fin vacía = sin fecha final.",
+            )
+        elif name in _MARGIN_RANGES:
+            sheet.column_dimensions[letter].number_format = _PERCENT_FORMAT
+            for row in range(2, filled + 2):
+                sheet.cell(row=row, column=index).number_format = _PERCENT_FORMAT
+            low, high = _MARGIN_RANGES[name]
+            check = DataValidation(
+                type="decimal",
+                operator="between",
+                formula1=low,
+                formula2=high,
+                allow_blank=True,
+                showErrorMessage=True,
+                errorTitle="Margen no válido",
+                error=f"{_MARGIN_NOTES[name]} La celda tiene formato de porcentaje.",
             )
         else:
             continue
