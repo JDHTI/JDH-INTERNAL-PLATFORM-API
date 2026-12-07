@@ -132,6 +132,9 @@ class PurchaseFilters:
     manufacturer: str | None = None
     supplier: str | None = None
     nit: str | None = None
+    # Exact: a warehouse code and a purchase order (``ODC-64102``), to open a row's lines.
+    warehouse: str | None = None
+    document: str | None = None
     search: str | None = None
 
 

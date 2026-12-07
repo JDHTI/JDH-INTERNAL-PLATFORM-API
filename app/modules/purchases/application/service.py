@@ -152,6 +152,8 @@ class PurchasesService:
         manufacturer: str | None = None,
         supplier: str | None = None,
         nit: str | None = None,
+        warehouse: str | None = None,
+        document: str | None = None,
         search: str | None = None,
     ) -> PurchaseFilters:
         """The filters trimmed; the C.O. and the NIT as the warehouse writes them."""
@@ -164,6 +166,8 @@ class PurchasesService:
             manufacturer=_text(manufacturer),
             supplier=_text(supplier),
             nit=normalize_nit(_text(nit)),
+            warehouse=_text(warehouse),
+            document=_text(document),
             search=_text(search),
         )
 
@@ -176,6 +180,8 @@ class PurchasesService:
             for line in lines
             if (filters.co is None or line.co == filters.co)
             and (filters.nit is None or line.nit == filters.nit)
+            and (filters.warehouse is None or line.warehouse == filters.warehouse)
+            and (filters.document is None or line.document == filters.document)
             and matches(line.product, filters)
             and (filters.search is None or _search(line, filters.search))
         ]
@@ -190,6 +196,8 @@ class PurchasesService:
             for lead in leads
             if (filters.co is None or lead.co == filters.co)
             and (filters.nit is None or lead.nit == filters.nit)
+            and (filters.warehouse is None or lead.warehouse == filters.warehouse)
+            and (filters.document is None or lead.document == filters.document)
             and matches(lead.product, filters)
         ]
 

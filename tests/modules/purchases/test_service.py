@@ -115,6 +115,18 @@ def test_the_filters_and_the_search_narrow_the_lines() -> None:
     assert by_nit.total.lines == 2 and by_nit.total.real_lead_days == Decimal(5)
 
 
+def test_a_row_of_a_warehouse_or_an_order_opens_exactly_its_lines() -> None:
+    service = _service()
+
+    by_warehouse = asyncio.run(service.pending_lines(service.filters(warehouse="BTA1")))
+    by_order = asyncio.run(service.pending_lines(service.filters(document="ODC-1")))
+    summary = asyncio.run(service.pending(service.filters(warehouse="BTA1"), "proveedor"))
+
+    assert [item.document for item in by_warehouse.items] == ["ODC-2"]
+    assert {item.document for item in by_order.items} == {"ODC-1"} and by_order.total == 2
+    assert summary.total.real_lead_days == Decimal(2)  # only BTA1's entries
+
+
 def test_without_agreed_days_there_is_no_agreed_lead_time() -> None:
     service = _service(lead_times=FakeLeadTimes({}))
 

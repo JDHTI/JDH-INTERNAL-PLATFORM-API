@@ -52,6 +52,10 @@ _GROUP = Query(default=None, max_length=120)
 _MANUFACTURER = Query(default=None, max_length=160)
 _SUPPLIER = Query(default=None, max_length=20, description="Commercial supplier code")
 _NIT = Query(default=None, max_length=20, description="The order's or document's supplier NIT")
+_WAREHOUSE = Query(default=None, max_length=20, description="One warehouse, by code (MDE1)")
+_DOCUMENT = Query(
+    default=None, max_length=30, description="One purchase order, exactly (ODC-64102)"
+)
 _SEARCH = Query(
     default=None, max_length=100, description="Supplier, NIT, order or reference (pending only)"
 )
@@ -78,6 +82,8 @@ class FilterParams:
         manufacturer: str | None = _MANUFACTURER,
         supplier: str | None = _SUPPLIER,
         nit: str | None = _NIT,
+        warehouse: str | None = _WAREHOUSE,
+        document: str | None = _DOCUMENT,
         q: str | None = _SEARCH,
     ) -> None:
         self.values = {
@@ -88,6 +94,8 @@ class FilterParams:
             "manufacturer": manufacturer,
             "supplier": supplier,
             "nit": nit,
+            "warehouse": warehouse,
+            "document": document,
             "search": q,
         }
 

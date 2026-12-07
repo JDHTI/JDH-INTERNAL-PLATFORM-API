@@ -99,6 +99,8 @@ Filtros comunes:
 | `category`, `subcategory`, `line`, `manufacturer` | valores del producto |
 | `supplier` | código del proveedor comercial |
 | `nit` | NIT del proveedor legal |
+| `warehouse` | una bodega, por código; abre las líneas de una fila «por bodega» |
+| `document` | una orden de compra exacta (`ODC-64102`); abre las líneas de una fila «por orden». En compras ingresadas filtra la orden de la entrada (`docto_orden`) |
 | `q` | búsqueda; solo aplica a pendientes |
 
 | Método y ruta | Qué devuelve |

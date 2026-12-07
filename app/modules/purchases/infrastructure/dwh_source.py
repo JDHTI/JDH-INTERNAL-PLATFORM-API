@@ -256,6 +256,8 @@ class WarehousePurchaseReportSource:
             ("p.fabricante", filters.manufacturer),
             ("p.cod_proveedor", filters.supplier),
             (_NIT, filters.nit),
+            ("e.bodega", filters.warehouse),
+            ("e.docto_orden", filters.document),
         ):
             if value is not None:
                 values.append(value)

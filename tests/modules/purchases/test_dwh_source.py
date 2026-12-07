@@ -123,6 +123,18 @@ def test_the_entries_query_binds_the_filters_and_counts_ea_and_de() -> None:
     assert row.real_lead_days == Decimal("4.5")
 
 
+def test_the_entries_of_a_warehouse_and_an_order() -> None:
+    connection = FakeConnection()
+    source = WarehousePurchaseReportSource(connection)
+    filters = PurchaseFilters(warehouse="MDE1", document="ODC-64102")
+
+    asyncio.run(source.entry_totals(filters, date(2026, 11, 1), date(2026, 11, 30)))
+
+    query, args = connection.calls[0]
+    assert "e.bodega = $3" in query and "e.docto_orden = $4" in query
+    assert args[2:] == ("MDE1", "ODC-64102")
+
+
 def test_the_labels_of_centers_and_nothing_for_suppliers() -> None:
     source = WarehousePurchaseReportSource(FakeConnection())
 
