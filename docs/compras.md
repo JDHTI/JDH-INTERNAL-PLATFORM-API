@@ -72,7 +72,7 @@ Cualquiera de las dos claves abre también:
 **Fuente:** `consumo.entradas_compras`.
 - Cuenta las entradas de almacén (`EA-`) menos las devoluciones a proveedores (`DE-`, que vienen negativas), sin anuladas, con `valor_subtotal_local` (antes de IVA).
 - No entran los traslados `SB-` ni los `ED-`.
-- **Rango:** de mes a mes (`since` y `until` como `AAAA-MM`), por defecto de enero del año en curso a hoy, hasta 24 meses.
+- **Rango:** de día a día (`since` y `until` como `AAAA-MM-DD`, como los manda el selector de rango de fechas compartido): un solo día, una semana o varios meses. También acepta meses completos (`AAAA-MM`). Por defecto va del 1 de enero del año en curso a hoy, y abarca hasta 24 meses del calendario.
 
 **Desglose** (`by`): `mes` (por defecto), `proveedor`, `nit`, `co`, `bodega`, `categoria`, `subcategoria`, `linea` o `fabricante`.
 - Meses, C.O. y bodegas van en orden; el resto, de mayor a menor neto.
