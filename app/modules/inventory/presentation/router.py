@@ -29,8 +29,12 @@ from app.modules.inventory.domain.entities import (
     Window,
 )
 from app.modules.inventory.domain.modules import INVENTORY
+from app.modules.purchases.domain.modules import PENDING_ORDERS, PURCHASES_RECEIVED
 
-router = APIRouter(dependencies=[Depends(require_permission(INVENTORY))])
+router = APIRouter()
+_GATE = Depends(require_permission(INVENTORY))
+# The options also feed the filters of the purchases views of the same section.
+_OPTIONS_GATE = Depends(require_permission(INVENTORY, PENDING_ORDERS, PURCHASES_RECEIVED))
 _service = Depends(Provide[ApplicationContainer.v1_container.inventory_service])
 
 Segment = Literal["bp", "bsp", "promocional", "otras"]
@@ -299,7 +303,12 @@ def _segments() -> list[SegmentResponse]:
 # --- Endpoints ---
 
 
-@router.get("/summary", response_model=SummaryResponse, summary="Stock against sales")
+@router.get(
+    "/summary",
+    response_model=SummaryResponse,
+    dependencies=[_GATE],
+    summary="Stock against sales",
+)
 @inject
 async def summary(
     params: FilterParams = _filters,
@@ -323,7 +332,12 @@ async def summary(
     )
 
 
-@router.get("/items", response_model=ItemPageResponse, summary="References with their status")
+@router.get(
+    "/items",
+    response_model=ItemPageResponse,
+    dependencies=[_GATE],
+    summary="References with their status",
+)
 @inject
 async def items(
     params: FilterParams = _filters,
@@ -358,7 +372,12 @@ async def items(
     )
 
 
-@router.get("/options", response_model=OptionsResponse, summary="Values of the filters")
+@router.get(
+    "/options",
+    response_model=OptionsResponse,
+    dependencies=[_OPTIONS_GATE],
+    summary="Values of the filters",
+)
 @inject
 async def options(service: InventoryService = _service) -> OptionsResponse:
     """Operation centers, product groups, manufacturers, channels, segments and warehouses."""

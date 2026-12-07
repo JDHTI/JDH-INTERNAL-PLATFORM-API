@@ -323,6 +323,19 @@ MODULES: tuple[Module, ...] = (
         ("bi", "abastecimiento"),
         "Inventario por C.O. y bodega contra la venta a costo: días, agotados y sobreinventario",
     ),
+    # The purchases of the same section (2026-12-07), read live from the DWH; read only.
+    Module(
+        "odc-pendientes",
+        "ODC pendientes",
+        ("bi", "abastecimiento"),
+        "Órdenes de compra por llegar: antigüedad, proveedor, C.O. y lead time pactado y real",
+    ),
+    Module(
+        "compras-ingresadas",
+        "Compras ingresadas",
+        ("bi", "abastecimiento"),
+        "Entradas de almacén menos devoluciones a proveedor por mes, proveedor, C.O. y grupo",
+    ),
     # The month's settlement of the supplier supports (2026-11-24): BI only. ``read`` sees and
     # downloads it, ``manage`` recalculates and closes; the area's leader reopens.
     Module(

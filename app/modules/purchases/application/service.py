@@ -1,0 +1,373 @@
+"""ODC pendientes and Compras ingresadas: the pending orders grouped in memory (some 5 400
+lines) and the entries grouped in the warehouse."""
+
+from __future__ import annotations
+
+from collections.abc import Callable, Iterable, Mapping
+from dataclasses import dataclass, replace
+from datetime import date, datetime, timedelta
+from decimal import Decimal
+
+from app.core.errors import InvalidInputError
+from app.modules.purchases.domain.entities import (
+    AGE_BUCKETS,
+    BY_CO,
+    BY_MONTH,
+    BY_ORDER,
+    BY_WAREHOUSE,
+    ENTRY_DIMENSIONS,
+    OLD_AFTER_DAYS,
+    PENDING_DIMENSIONS,
+    PENDING_SORTS,
+    ZERO,
+    Bucket,
+    EntryGroup,
+    EntryLead,
+    PendingGroup,
+    PendingLine,
+    PurchaseFilters,
+    bucket_of,
+    group_key,
+    matches,
+)
+from app.modules.purchases.domain.ports import AgreedLeadTimes, PurchaseSource
+from app.modules.supplier_service_level.domain.entities import normalize_co, normalize_nit
+
+MAX_PAGE_SIZE = 200
+REAL_LEAD_DAYS = 90
+MAX_MONTHS = 24
+_STARTS = {label: first for label, first, _ in AGE_BUCKETS}
+
+
+@dataclass(frozen=True)
+class PendingSummary:
+    """The pending orders: buckets by age, the rows of a dimension and the total."""
+
+    read_at: datetime
+    by: str
+    buckets: list[Bucket]
+    rows: list[PendingGroup]
+    total: PendingGroup
+
+
+@dataclass(frozen=True)
+class PendingPage:
+    """A page of pending lines."""
+
+    read_at: datetime
+    items: list[PendingLine]
+    total: int
+
+
+@dataclass(frozen=True)
+class EntrySummary:
+    """The purchases received of some months by a dimension, with the total."""
+
+    since: date
+    until: date
+    data_until: date | None
+    by: str
+    rows: list[EntryGroup]
+    total: EntryGroup
+
+
+def _text(value: str | None) -> str | None:
+    text = (value or "").strip()
+    return text or None
+
+
+def _month(value: str | None, name: str) -> date | None:
+    if value is None:
+        return None
+    try:
+        year, month = (int(part) for part in value.strip().split("-")[:2])
+        return date(year, month, 1)
+    except ValueError as exc:
+        raise InvalidInputError(f"{name} es un mes AAAA-MM") from exc
+
+
+def _month_end(first: date) -> date:
+    following = date(first.year + first.month // 12, first.month % 12 + 1, 1)
+    return following - timedelta(days=1)
+
+
+def _weighted(pairs: Iterable[tuple[Decimal, Decimal]]) -> Decimal | None:
+    """The average of the values weighted by the weights; ``None`` without weight."""
+
+    total = weight = ZERO
+    for value, share in pairs:
+        total += value * share
+        weight += share
+    return total / weight if weight > ZERO else None
+
+
+def _search(line: PendingLine, term: str) -> bool:
+    term = term.lower()
+    fields = (
+        line.document,
+        line.product.sku,
+        line.product.description,
+        line.product.supplier_code,
+        line.product.supplier,
+        line.nit,
+        line.nit_name,
+    )
+    return any(term in field.lower() for field in fields if field)
+
+
+class PurchasesService:
+    """Reads the purchases live from the warehouse; it keeps nothing."""
+
+    def __init__(
+        self,
+        source: PurchaseSource,
+        lead_times: AgreedLeadTimes,
+        today: Callable[[], date],
+        real_lead_days: int = REAL_LEAD_DAYS,
+        max_months: int = MAX_MONTHS,
+    ) -> None:
+        """Create the service.
+
+        Args:
+            source (PurchaseSource): The warehouse reads.
+            lead_times (AgreedLeadTimes): The agreed delivery days.
+            today (Callable[[], date]): Today in Bogotá.
+            real_lead_days (int): Days of entries the real lead time is measured on.
+            max_months (int): The longest range of the purchases received.
+        """
+
+        self.source = source
+        self.lead_times = lead_times
+        self.today = today
+        self.real_lead_days = real_lead_days
+        self.max_months = max_months
+
+    def filters(
+        self,
+        *,
+        co: str | None = None,
+        category: str | None = None,
+        subcategory: str | None = None,
+        line: str | None = None,
+        manufacturer: str | None = None,
+        supplier: str | None = None,
+        nit: str | None = None,
+        search: str | None = None,
+    ) -> PurchaseFilters:
+        """The filters trimmed; the C.O. and the NIT as the warehouse writes them."""
+
+        return PurchaseFilters(
+            co=normalize_co(_text(co)),
+            category=_text(category),
+            subcategory=_text(subcategory),
+            line=_text(line),
+            manufacturer=_text(manufacturer),
+            supplier=_text(supplier),
+            nit=normalize_nit(_text(nit)),
+            search=_text(search),
+        )
+
+    # --- ODC pendientes ---
+
+    async def _pending(self, filters: PurchaseFilters) -> tuple[list[PendingLine], datetime]:
+        lines, read_at = await self.source.pending_lines()
+        found = [
+            line
+            for line in lines
+            if (filters.co is None or line.co == filters.co)
+            and (filters.nit is None or line.nit == filters.nit)
+            and matches(line.product, filters)
+            and (filters.search is None or _search(line, filters.search))
+        ]
+        return found, read_at
+
+    async def _real_leads(self, filters: PurchaseFilters) -> list[EntryLead]:
+        until = self.today() - timedelta(days=1)
+        since = until - timedelta(days=self.real_lead_days - 1)
+        leads = await self.source.recent_leads(since, until)
+        return [
+            lead
+            for lead in leads
+            if (filters.co is None or lead.co == filters.co)
+            and (filters.nit is None or lead.nit == filters.nit)
+            and matches(lead.product, filters)
+        ]
+
+    def _group(
+        self,
+        key: str | None,
+        name: str | None,
+        lines: list[PendingLine],
+        agreed: Mapping[tuple[str, str], int],
+        real: list[EntryLead],
+    ) -> PendingGroup:
+        oldest = max(lines, key=lambda line: line.days, default=None)
+        return PendingGroup(
+            key=key,
+            name=name,
+            value=sum((line.value for line in lines), ZERO),
+            value_with_tax=sum((line.value_with_tax for line in lines), ZERO),
+            orders=len({(line.co, line.document) for line in lines}),
+            lines=len(lines),
+            old_value=sum((line.value for line in lines if line.days > OLD_AFTER_DAYS), ZERO),
+            oldest_order_date=oldest.order_date if oldest else None,
+            oldest_days=oldest.days if oldest else None,
+            agreed_lead_days=_weighted(
+                (Decimal(agreed[(line.co, line.nit)]), line.value)
+                for line in lines
+                if line.nit is not None and (line.co, line.nit) in agreed
+            ),
+            real_lead_days=_weighted((Decimal(lead.days), Decimal(1)) for lead in real),
+        )
+
+    async def pending(self, filters: PurchaseFilters, by: str) -> PendingSummary:
+        """The pending orders by age and by a dimension, largest value first.
+
+        Raises:
+            InvalidInputError: An unknown dimension.
+        """
+
+        if by not in PENDING_DIMENSIONS:
+            raise InvalidInputError(f"Desglose desconocido: {by}")
+        lines, read_at = await self._pending(filters)
+        agreed = await self.lead_times.agreed()
+        real = await self._real_leads(filters)
+        total_value = sum((line.value for line in lines), ZERO)
+        buckets = []
+        for label, first, last in AGE_BUCKETS:
+            inside = [line for line in lines if line.bucket == label]
+            value = sum((line.value for line in inside), ZERO)
+            buckets.append(
+                Bucket(
+                    label,
+                    first,
+                    last,
+                    value,
+                    len(inside),
+                    value / total_value if total_value > ZERO else None,
+                )
+            )
+        grouped: dict[str | None, tuple[str | None, list[PendingLine]]] = {}
+        for line in lines:
+            key, name = group_key(
+                by,
+                co=line.co,
+                warehouse=line.warehouse,
+                product=line.product,
+                nit=line.nit,
+                nit_name=line.nit_name,
+                document=line.document,
+            )
+            grouped.setdefault(key, (name, []))[1].append(line)
+        labels = await self.source.labels(by)
+        grouped = {
+            key: (labels.get(key or "", name) if labels else name, items)
+            for key, (name, items) in grouped.items()
+        }
+        leads: dict[str | None, list[EntryLead]] = {}
+        if by != BY_ORDER:
+            for lead in real:
+                key, _ = group_key(
+                    by,
+                    co=lead.co,
+                    warehouse=lead.warehouse,
+                    product=lead.product,
+                    nit=lead.nit,
+                    document=lead.document,
+                )
+                leads.setdefault(key, []).append(lead)
+        rows = [
+            self._group(key, name, items, agreed, leads.get(key, []))
+            for key, (name, items) in grouped.items()
+        ]
+        rows.sort(key=lambda row: (-row.value, row.key or ""))
+        total = self._group(None, "Total", lines, agreed, real)
+        return PendingSummary(read_at, by, buckets, rows, total)
+
+    async def pending_lines(
+        self,
+        filters: PurchaseFilters,
+        *,
+        bucket: str | None = None,
+        sort: str = "value",
+        order: str = "desc",
+        page: int = 1,
+        size: int = 50,
+    ) -> PendingPage:
+        """A page of pending lines, oldest or largest first.
+
+        Raises:
+            InvalidInputError: An unknown bucket or sort, or a page out of range.
+        """
+
+        if bucket is not None and bucket not in _STARTS:
+            raise InvalidInputError(f"Antigüedad desconocida: {bucket}")
+        if sort not in PENDING_SORTS:
+            raise InvalidInputError(f"Orden desconocido: {sort}")
+        if page < 1 or not 1 <= size <= MAX_PAGE_SIZE:
+            raise InvalidInputError(f"Página desde 1 y tamaño de 1 a {MAX_PAGE_SIZE}")
+        lines, read_at = await self._pending(filters)
+        if bucket is not None:
+            lines = [line for line in lines if bucket_of(line.days) == bucket]
+        keys: dict[str, Callable[[PendingLine], object]] = {
+            "value": lambda line: line.value,
+            "days": lambda line: line.days,
+            "order_date": lambda line: line.order_date or date.min,
+            "document": lambda line: line.document,
+            "co": lambda line: line.co,
+            "supplier": lambda line: line.product.supplier or "",
+            "sku": lambda line: line.product.sku or "",
+        }
+        lines.sort(key=lambda line: (line.document, line.product.sku or ""))
+        lines.sort(key=keys[sort], reverse=order != "asc")
+        start = (page - 1) * size
+        return PendingPage(read_at, lines[start : start + size], len(lines))
+
+    async def pending_export(self, filters: PurchaseFilters) -> tuple[list[PendingLine], datetime]:
+        """Every pending line of the filters, oldest first, for the spreadsheet."""
+
+        lines, read_at = await self._pending(filters)
+        lines.sort(key=lambda line: (-line.days, line.document, line.product.sku or ""))
+        return lines, read_at
+
+    # --- Compras ingresadas ---
+
+    def months(self, since: str | None, until: str | None) -> tuple[date, date]:
+        """The first and last day of a range of months; by default this year to today.
+
+        Raises:
+            InvalidInputError: A month out of shape, backwards or a range too long.
+        """
+
+        today = self.today()
+        first = _month(since, "Desde") or date(today.year, 1, 1)
+        last_month = _month(until, "Hasta") or date(today.year, today.month, 1)
+        if last_month < first:
+            raise InvalidInputError("«Hasta» va después de «Desde»")
+        span = (last_month.year - first.year) * 12 + last_month.month - first.month + 1
+        if span > self.max_months:
+            raise InvalidInputError(f"Se consultan a lo sumo {self.max_months} meses")
+        return first, min(_month_end(last_month), today)
+
+    async def received(
+        self, filters: PurchaseFilters, since: date, until: date, by: str
+    ) -> EntrySummary:
+        """The purchases received of some days by a dimension (months in order, the rest by net
+        value) and the total.
+
+        Raises:
+            InvalidInputError: An unknown dimension.
+        """
+
+        if by not in ENTRY_DIMENSIONS:
+            raise InvalidInputError(f"Desglose desconocido: {by}")
+        rows = await self.source.entry_groups(filters, since, until, by)
+        labels = await self.source.labels(by)
+        if labels:
+            rows = [replace(row, name=labels.get(row.key or "", row.name)) for row in rows]
+        if by in (BY_MONTH, BY_CO, BY_WAREHOUSE):
+            rows = sorted(rows, key=lambda row: row.key or "")
+        else:
+            rows = sorted(rows, key=lambda row: (row.key is None, -row.net, row.key or ""))
+        total = await self.source.entry_totals(filters, since, until)
+        return EntrySummary(since, until, await self.source.entries_until(), by, rows, total)
