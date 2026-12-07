@@ -96,6 +96,8 @@ Los tres comparten los filtros:
 | `GET /inventory/items` | Una fila por referencia y C.O. con inventario o venta; con `grain=bodega`, una por referencia y bodega elegida. Admite `status`, `q` (referencia o descripción), `sort` (`value`, `cost`, `days`, `qty`, `co`, `warehouse`, `sku`, `description`), `order`, `page` y `size` (≤ 200) |
 | `GET /inventory/options` | C.O. activos, combinaciones de categoría, subcategoría y línea para filtros en cascada, fabricantes, canales, segmentos y bodegas (activas, o inactivas con inventario) con su C.O., segmento y si tienen inventario hoy |
 
+`GET /inventory/options` también lo abren `odc-pendientes` y `compras-ingresadas`, cuyas vistas usan los mismos filtros (ver [`compras.md`](compras.md)).
+
 Para bajar de una fila al detalle se llama a `GET /inventory/items` con los mismos filtros más el de la fila: `co`; `grain=bodega` y `warehouses`; o `category`, `supplier`, etc.
 
 Cada fila de `GET /inventory/summary` trae:

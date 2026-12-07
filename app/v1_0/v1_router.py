@@ -48,6 +48,7 @@ from app.modules.pqrsf.presentation.supplier_messages_router import (
 )
 from app.modules.pqrsf.presentation.tracking_router import router as pqrsf_tracking_router
 from app.modules.projects.presentation.router import area_router as area_projects_router
+from app.modules.purchases.presentation.router import router as purchases_router
 from app.modules.quotations.presentation.board_router import router as main_board_router
 from app.modules.quotations.presentation.list_router import (
     router as price_list_updates_router,
@@ -125,6 +126,7 @@ v1_router.include_router(
     tags=["supplier-service-level"],
 )
 v1_router.include_router(inventory_router, prefix="/inventory", tags=["inventory"])
+v1_router.include_router(purchases_router, prefix="/purchases", tags=["purchases"])
 v1_router.include_router(
     commercial_budget_router, prefix="/commercial-budget", tags=["commercial-budget"]
 )

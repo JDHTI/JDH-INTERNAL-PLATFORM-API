@@ -105,6 +105,9 @@ Si alguno de los puertos publicados ya está ocupado, cambia los valores
   el inventario de hoy por C.O. y segmento de bodega contra la venta a costo de una ventana, leído
   en vivo del DWH, con días de inventario, agotados con venta y sobreinventario. Ver
   [`docs/inventarios.md`](docs/inventarios.md).
+- ODC pendientes y Compras ingresadas (misma sección) viven en `/api/v1/purchases`: las órdenes de
+  compra por llegar con su antigüedad y lead time pactado y real, y las entradas de almacén menos
+  devoluciones por mes, proveedor, C.O. o grupo. Ver [`docs/compras.md`](docs/compras.md).
 - El mapa comercial (Comercial → Mapa comercial) vive en `/api/v1/territory`: prospectos del
   archivo mensual sobre el mapa (PostGIS), zonas comerciales trazadas y rutas de visita por
   calles con openrouteservice; ver [`docs/mapa-comercial.md`](docs/mapa-comercial.md).

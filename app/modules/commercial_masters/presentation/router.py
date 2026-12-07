@@ -68,8 +68,10 @@ router = APIRouter(
                 # Nivel de servicio: the customer and supplier searches of the filters.
                 "pendientes-pedidos",
                 "nivel-servicio",
-                # Inventarios: the supplier search of the filters.
+                # Ventas e inventarios: the supplier search of the filters.
                 "inventarios",
+                "odc-pendientes",
+                "compras-ingresadas",
             )
         )
     ]

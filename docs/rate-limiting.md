@@ -452,6 +452,11 @@ Agregar una `Rule` en `app/core/rate_policy.py` y regenerar la tabla de abajo co
 | `GET` | `/v1/public/pqrsf/executives` | `read` |  |
 | `GET` | `/v1/public/pqrsf/products` | `read` |  |
 | `POST` | `/v1/public/pqrsf/requests` | `strict` | Abierto a cualquiera: además tamaño, tope global y CAPTCHA (public_guard) |
+| `GET` | `/v1/purchases/pending/export` | `read` |  |
+| `GET` | `/v1/purchases/pending/lines` | `read` |  |
+| `GET` | `/v1/purchases/pending/summary` | `read` |  |
+| `GET` | `/v1/purchases/received/export` | `read` |  |
+| `GET` | `/v1/purchases/received/summary` | `read` |  |
 | `GET` | `/v1/quotations` | `read` |  |
 | `POST` | `/v1/quotations` | `relaxed` |  |
 | `GET` | `/v1/quotations/billing-centers` | `read` |  |

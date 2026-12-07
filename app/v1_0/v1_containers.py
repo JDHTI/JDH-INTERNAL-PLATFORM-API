@@ -208,6 +208,9 @@ from app.modules.pqrsf.infrastructure.word_renderer import DocxTemplateRenderer
 from app.modules.projects.application.live import ProjectLiveService
 from app.modules.projects.application.service import ProjectService
 from app.modules.projects.infrastructure.repository import SqlAlchemyProjectRepository
+from app.modules.purchases.application.service import PurchasesService
+from app.modules.purchases.infrastructure.dwh_source import WarehousePurchaseReportSource
+from app.modules.purchases.infrastructure.lead_times import SqlAgreedLeadTimes
 from app.modules.quotations.application.liquor_taxes import LiquorTaxService
 from app.modules.quotations.application.list_review import ListReviewService
 from app.modules.quotations.application.main_board import MainBoardService
@@ -1351,6 +1354,19 @@ class V1Container(containers.DeclarativeContainer):
         default_window_days=config.inventory.default_window_days,
         max_window_days=config.inventory.max_window_days,
         default_overstock_days=config.inventory.default_overstock_days,
+    )
+    # --- ODC pendientes y Compras ingresadas (Ventas e inventarios): purchases, live ---
+    purchases_service = providers.Factory(
+        PurchasesService,
+        source=providers.Singleton(
+            WarehousePurchaseReportSource,
+            connection=data_provider,
+            schema=settings.provided.DWH_SCHEMA,
+            timeout=config.inventory.dwh_timeout,
+            cache_seconds=config.inventory.cache_seconds,
+        ),
+        lead_times=providers.Factory(SqlAgreedLeadTimes, database=database),
+        today=pqrsf_calendar.provided.today,
     )
     # --- Liquidación de apoyos (BI): what each supplier owes for a month of sales ---
     support_settlement_service = providers.Factory(
