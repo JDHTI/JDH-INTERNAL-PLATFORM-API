@@ -76,14 +76,22 @@ def _text(value: str | None) -> str | None:
     return text or None
 
 
-def _month(value: str | None, name: str) -> date | None:
-    if value is None:
+def _day(value: str | None, name: str, *, last: bool) -> date | None:
+    """A day ``AAAA-MM-DD``, or a month ``AAAA-MM`` as its first day (its last with ``last``)."""
+
+    text = _text(value)
+    if text is None:
         return None
     try:
-        year, month = (int(part) for part in value.strip().split("-")[:2])
-        return date(year, month, 1)
+        parts = [int(part) for part in text.split("-")]
+        if len(parts) == 3:
+            return date(*parts)
+        if len(parts) == 2:
+            first = date(parts[0], parts[1], 1)
+            return _month_end(first) if last else first
     except ValueError as exc:
-        raise InvalidInputError(f"{name} es un mes AAAA-MM") from exc
+        raise InvalidInputError(f"{name} es un día AAAA-MM-DD o un mes AAAA-MM") from exc
+    raise InvalidInputError(f"{name} es un día AAAA-MM-DD o un mes AAAA-MM")
 
 
 def _month_end(first: date) -> date:
@@ -341,21 +349,25 @@ class PurchasesService:
     # --- Compras ingresadas ---
 
     def months(self, since: str | None, until: str | None) -> tuple[date, date]:
-        """The first and last day of a range of months; by default this year to today.
+        """The first and last day of a range of days (``AAAA-MM-DD``, as the shared date range
+        picker sends them) or of months (``AAAA-MM``, whole months); by default this year to
+        today. The range spans at most ``max_months`` calendar months.
 
         Raises:
-            InvalidInputError: A month out of shape, backwards or a range too long.
+            InvalidInputError: A day or month out of shape, backwards or a range too long.
         """
 
         today = self.today()
-        first = _month(since, "Desde") or date(today.year, 1, 1)
-        last_month = _month(until, "Hasta") or date(today.year, today.month, 1)
-        if last_month < first:
+        first = _day(since, "Desde", last=False) or date(today.year, 1, 1)
+        last = _day(until, "Hasta", last=True) or today
+        if last < first:
             raise InvalidInputError("«Hasta» va después de «Desde»")
-        span = (last_month.year - first.year) * 12 + last_month.month - first.month + 1
+        if first > today:
+            raise InvalidInputError("«Desde» no puede ser después de hoy")
+        span = (last.year - first.year) * 12 + last.month - first.month + 1
         if span > self.max_months:
             raise InvalidInputError(f"Se consultan a lo sumo {self.max_months} meses")
-        return first, min(_month_end(last_month), today)
+        return first, min(last, today)
 
     async def received(
         self, filters: PurchaseFilters, since: date, until: date, by: str

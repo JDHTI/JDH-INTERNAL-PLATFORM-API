@@ -66,8 +66,12 @@ _SORT = Query(default="value")
 _ORDER = Query(default="desc")
 _PAGE = Query(default=1, ge=1)
 _SIZE = Query(default=50, ge=1, le=MAX_PAGE_SIZE)
-_SINCE = Query(default=None, description="First month, YYYY-MM (January of this year)")
-_UNTIL = Query(default=None, description="Last month, YYYY-MM (this month)")
+_SINCE = Query(
+    default=None, description="First day, YYYY-MM-DD, or month, YYYY-MM (January 1st of this year)"
+)
+_UNTIL = Query(
+    default=None, description="Last day, YYYY-MM-DD, or month, YYYY-MM, as a whole (today)"
+)
 
 
 class FilterParams:

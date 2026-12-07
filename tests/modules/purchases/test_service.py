@@ -172,11 +172,25 @@ def test_the_months_default_to_this_year_up_to_today() -> None:
     assert service.months(None, None) == (date(2026, 1, 1), TODAY)
     assert service.months("2025-02", "2025-02") == (date(2025, 2, 1), date(2025, 2, 28))
     assert service.months("2024-12", "2026-11")[1] == date(2026, 11, 30)
+    # The shared date range picker sends days: a single day or any range of them.
+    assert service.months("2026-11-03", "2026-11-03") == (date(2026, 11, 3), date(2026, 11, 3))
+    assert service.months("2026-10-15", "2026-11-20") == (date(2026, 10, 15), date(2026, 11, 20))
+    assert service.months(str(TODAY), None) == (TODAY, TODAY)
+    assert service.months("2026-11-01", "2027-01-31")[1] == TODAY
 
 
 @pytest.mark.parametrize(
     ("since", "until"),
-    [("2026-13", None), ("enero", None), ("2026-05", "2026-04"), ("2024-11", "2026-11")],
+    [
+        ("2026-13", None),
+        ("enero", None),
+        ("2026-05", "2026-04"),
+        ("2024-11", "2026-11"),
+        ("2026-02-30", None),
+        ("2026-11-20", "2026-11-19"),
+        ("2024-11-30", "2026-11-01"),
+        ("2027-01-01", "2027-01-31"),
+    ],
 )
 def test_wrong_months_are_refused(since, until) -> None:
     with pytest.raises(InvalidInputError):
