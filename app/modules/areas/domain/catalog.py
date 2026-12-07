@@ -315,6 +315,14 @@ MODULES: tuple[Module, ...] = (
         ("abastecimiento",),
         "OTIF, cantidades, valor y líneas por proveedor, referencia, clase ABCD, motivo y C.O.",
     ),
+    # Ventas e inventarios (2026-12-07): its own section, not a general master. Inventarios
+    # reads today's stock against the cost of the sales live from the DWH; read only.
+    Module(
+        "inventarios",
+        "Inventarios",
+        ("bi", "abastecimiento"),
+        "Inventario por C.O. y bodega contra la venta a costo: días, agotados y sobreinventario",
+    ),
     # The month's settlement of the supplier supports (2026-11-24): BI only. ``read`` sees and
     # downloads it, ``manage`` recalculates and closes; the area's leader reopens.
     Module(

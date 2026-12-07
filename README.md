@@ -101,6 +101,10 @@ Si alguno de los puertos publicados ya está ocupado, cambia los valores
   tiempo de entrega del proveedor, la orden original de una entrega por partes, los motivos de
   incumplimiento y de faltante, y las novedades por orden. Ver
   [`docs/nivel-servicio-proveedores.md`](docs/nivel-servicio-proveedores.md).
+- Inventarios (sección «Ventas e inventarios», BI y Abastecimiento) vive en `/api/v1/inventory`:
+  el inventario de hoy por C.O. y segmento de bodega contra la venta a costo de una ventana, leído
+  en vivo del DWH, con días de inventario, agotados con venta y sobreinventario. Ver
+  [`docs/inventarios.md`](docs/inventarios.md).
 - El mapa comercial (Comercial → Mapa comercial) vive en `/api/v1/territory`: prospectos del
   archivo mensual sobre el mapa (PostGIS), zonas comerciales trazadas y rutas de visita por
   calles con openrouteservice; ver [`docs/mapa-comercial.md`](docs/mapa-comercial.md).

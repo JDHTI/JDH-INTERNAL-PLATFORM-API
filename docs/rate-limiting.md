@@ -305,6 +305,9 @@ Agregar una `Rule` en `app/core/rate_policy.py` y regenerar la tabla de abajo co
 | `GET` | `/v1/internal-support-requests/{request_id}` | `read` |  |
 | `POST` | `/v1/internal-support-requests/{request_id}/approve` | `relaxed` |  |
 | `POST` | `/v1/internal-support-requests/{request_id}/reject` | `relaxed` |  |
+| `GET` | `/v1/inventory/items` | `read` |  |
+| `GET` | `/v1/inventory/options` | `read` |  |
+| `GET` | `/v1/inventory/summary` | `read` |  |
 | `GET` | `/v1/jobs` | `read` |  |
 | `GET` | `/v1/jobs/runs` | `read` |  |
 | `POST` | `/v1/jobs/{key}/run` | `strict` | Lanza una sincronización de maestros contra el datawarehouse |

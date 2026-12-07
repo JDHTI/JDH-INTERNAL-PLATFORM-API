@@ -280,6 +280,16 @@ class Settings(BaseSettings):
     # the first running share, B the second, C the third, the rest D.
     SUPPLIER_SERVICE_LEVEL_ABCD_CUTS: str = "0.80,0.95,0.99"
 
+    # Inventarios (Ventas e inventarios). Read live from the DWH: today's stock against the cost
+    # of the sales of a window of days. Answers are kept a few minutes (the stock photo changes
+    # four times a day) and the query stops before the proxy's 30 s.
+    INVENTORY_DWH_TIMEOUT_SECONDS: float = 25.0
+    INVENTORY_CACHE_SECONDS: float = 600.0
+    INVENTORY_DEFAULT_WINDOW_DAYS: int = 90
+    INVENTORY_MAX_WINDOW_DAYS: int = 365
+    # Days of inventory from which a reference counts as overstock, unless the screen asks.
+    INVENTORY_DEFAULT_OVERSTOCK_DAYS: int = 60
+
     # Liquidación de apoyos. A month of sales reads in seconds warm but minutes cold, so the
     # warehouse query waits long; months before the start were not loaded in the platform.
     SUPPORT_SETTLEMENTS_DWH_TIMEOUT_SECONDS: float = 600.0
@@ -853,6 +863,13 @@ class Settings(BaseSettings):
                 "max_range_days": self.SUPPLIER_SERVICE_LEVEL_MAX_RANGE_DAYS,
                 "business_days": self.SUPPLIER_SERVICE_LEVEL_BUSINESS_DAYS,
                 "abcd_cuts": self.SUPPLIER_SERVICE_LEVEL_ABCD_CUTS,
+            },
+            "inventory": {
+                "dwh_timeout": self.INVENTORY_DWH_TIMEOUT_SECONDS,
+                "cache_seconds": self.INVENTORY_CACHE_SECONDS,
+                "default_window_days": self.INVENTORY_DEFAULT_WINDOW_DAYS,
+                "max_window_days": self.INVENTORY_MAX_WINDOW_DAYS,
+                "default_overstock_days": self.INVENTORY_DEFAULT_OVERSTOCK_DAYS,
             },
             "support_settlements": {
                 "dwh_timeout": self.SUPPORT_SETTLEMENTS_DWH_TIMEOUT_SECONDS,
