@@ -395,6 +395,21 @@ class FakeRepository:
                 self.line_reasons[key] = (reason_id, note, actor, now)
         return len(keys)
 
+    async def assign_automatic_reason(self, code, max_unit_value, actor, now) -> int:
+        reason = next(
+            (r for r in self.reason_rows.values() if r.code == code and r.is_active), None
+        )
+        if reason is None:
+            return 0
+        given = 0
+        for key, item in self.stored.items():
+            if key in self.voided or key in self.line_reasons or not item.is_pending:
+                continue
+            if item.value_ordered <= max_unit_value * max(item.qty_ordered, 1):
+                self.line_reasons[key] = (reason.id, None, actor, now)
+                given += 1
+        return given
+
     # --- ABCD ---
 
     async def class_values(self, kind, since, until) -> list[ClassValue]:

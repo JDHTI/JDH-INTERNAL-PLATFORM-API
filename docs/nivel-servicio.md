@@ -113,6 +113,23 @@ dos capturas del tablero (99,7 % y 93,2 %), como se ve en `tests/modules/service
 - Un ítem que el último cálculo no alcanzó (no se pidió en esos meses) es **D** (2026-11-30): no
   hay «sin clasificar».
 
+## Motivo automático «PROMOCIONAL» (2026-12-07)
+
+Una línea pendiente vendida a **$1 o menos por unidad** toma sola el motivo «PROMOCIONAL», cuyo
+responsable es COMERCIAL. Son los obsequios y promociones que SIESA factura a $0 o $1.
+
+- **La regla:** valor subtotal de la línea ≤ $1 × cantidad pedida. Una línea sin cantidad se
+  compara por su valor total.
+- **Cuándo se aplica:** el job `service-level-sync`, en cada corrida y sobre toda la copia, apenas
+  copia las líneas. `assigned_by` es «Automático: valor unitario ≤ $1» y el detalle del job dice
+  cuántas líneas lo tomaron (`promotional`).
+- **No reemplaza:** si alguien ya le había puesto un motivo a la línea, ese se queda. Si alguien
+  le cambia el motivo a mano, el job no lo vuelve a poner. Si se lo quita, la siguiente corrida
+  se lo vuelve a poner.
+- La línea sigue contando en los KPIs como cualquier otra pendiente; solo deja de estar «sin
+  motivo».
+- El motivo lo siembra la migración `0111`. Desactivarlo en el catálogo apaga la regla.
+
 ## Endpoints (`/api/v1/service-level`)
 
 ### Filtros
