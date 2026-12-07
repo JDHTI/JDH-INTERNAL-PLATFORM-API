@@ -138,6 +138,12 @@ from app.modules.masters.infrastructure.access import AreaMasterAccess
 from app.modules.masters.infrastructure.cache import MasterReadCache
 from app.modules.masters.infrastructure.dwh_source import WarehouseMasterReader
 from app.modules.masters.infrastructure.repository import SqlAlchemyMasterRepository
+from app.modules.masters_refresh.application.service import MasterRefreshService
+from app.modules.masters_refresh.infrastructure.dwh_api import DwhSequenceClient
+from app.modules.masters_refresh.infrastructure.repository import (
+    JobFollowUp,
+    SqlAlchemyRefreshRepository,
+)
 from app.modules.notifications.application.service import (
     NotificationService as BellNotificationService,
 )
@@ -1573,6 +1579,26 @@ class V1Container(containers.DeclarativeContainer):
         settings=job_settings,
         request_run=job_request.provided.set,
         wait_for_dwh_seconds=config.jobs.wait_for_dwh,
+    )
+    # --- Actualización de maestros: dwh-api launches a DWH master's sequence; a success queues
+    # the platform's own copies of that master (the jobs above) ---
+    masters_refresh_service = providers.Factory(
+        MasterRefreshService,
+        repository=providers.Factory(SqlAlchemyRefreshRepository, database=database),
+        launcher=providers.Factory(
+            DwhSequenceClient,
+            base_url=config.masters_refresh.url,
+            api_key=config.masters_refresh.api_key,
+            timeout=config.masters_refresh.timeout,
+        ),
+        policy=providers.Factory(
+            PermissionPolicy, areas=area_service, area_slug=None, module="actualizacion-maestros"
+        ),
+        bell=notification_service,
+        follow_up=providers.Factory(JobFollowUp, jobs=job_service),
+        enabled=config.masters_refresh.enabled,
+        max_hours=config.masters_refresh.max_hours,
+        area_slug=config.masters_refresh.area_slug,
     )
     # --- Application monitoring (TI → Monitoreo → Aplicativos) and the general board ---
     app_monitoring_repository = providers.Factory(

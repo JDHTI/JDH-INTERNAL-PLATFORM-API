@@ -27,6 +27,7 @@ from app.modules.directory.infrastructure.worker import DirectorySyncWorker
 from app.modules.dwh_monitoring.infrastructure.worker import MonitoringSyncWorker
 from app.modules.dwh_publish.infrastructure.worker import DwhPublishWorker
 from app.modules.jobs.infrastructure.worker import JobsWorker
+from app.modules.masters_refresh.infrastructure.worker import MastersRefreshWorker
 from app.modules.notifications.infrastructure.worker import NotificationDispatchWorker
 from app.modules.pqrsf.infrastructure.email_worker import EmailIntakeWorker
 from app.modules.pqrsf.infrastructure.notification_worker import NotificationWorker
@@ -50,6 +51,7 @@ def create_app(app_settings: Settings | None = None) -> FastAPI:
         notification_worker_loop: NotificationDispatchWorker | None = None
         jobs_worker: JobsWorker | None = None
         publish_worker: DwhPublishWorker | None = None
+        refresh_worker: MastersRefreshWorker | None = None
         try:
             # Instantiate clients at startup; network probes remain part of readiness.
             resources = await initialize_global_resources(container)
@@ -139,6 +141,16 @@ def create_app(app_settings: Settings | None = None) -> FastAPI:
                     f"{runtime_settings.DWH_PUBLISH_POLL_SECONDS}s as "
                     f"{runtime_settings.DWH_WRITER_USER or '(writer not configured)'}"
                 )
+            if runtime_settings.MASTERS_REFRESH_ENABLED:
+                refresh_worker = MastersRefreshWorker(
+                    container.v1_container.masters_refresh_service,
+                    runtime_settings.MASTERS_REFRESH_POLL_SECONDS,
+                )
+                refresh_worker.start()
+                logger.info(
+                    "Masters refresh following the DWH launches every "
+                    f"{runtime_settings.MASTERS_REFRESH_POLL_SECONDS}s"
+                )
             logger.info(f"{runtime_settings.APP_NAME} starting in {runtime_settings.APP_ENV}")
             logger.info(
                 f"API running on http://localhost:{runtime_settings.PORT}{runtime_settings.API_PREFIX}"
@@ -153,6 +165,8 @@ def create_app(app_settings: Settings | None = None) -> FastAPI:
             yield
         finally:
             logger.info(f"{runtime_settings.APP_NAME} shutdown")
+            if refresh_worker is not None:
+                await refresh_worker.stop()
             if publish_worker is not None:
                 await publish_worker.stop()
                 await container.v1_container.dwh_writer().close()

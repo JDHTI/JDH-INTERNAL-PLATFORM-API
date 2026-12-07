@@ -26,6 +26,7 @@ from app.modules.identity.presentation.router import router as identity_router
 from app.modules.inventory.presentation.router import router as inventory_router
 from app.modules.jobs.presentation.router import router as jobs_router
 from app.modules.masters.presentation.router import router as masters_router
+from app.modules.masters_refresh.presentation.router import router as masters_refresh_router
 from app.modules.notifications.presentation.router import (
     ingest_router as notifications_ingest_router,
 )
@@ -133,6 +134,9 @@ v1_router.include_router(
     commercial_budget_router, prefix="/commercial-budget", tags=["commercial-budget"]
 )
 v1_router.include_router(vendor_master_router, prefix="/vendor-master", tags=["vendor-master"])
+v1_router.include_router(
+    masters_refresh_router, prefix="/masters-refresh", tags=["masters-refresh"]
+)
 # The bulk router goes first: its fixed paths (/form-schema) must win over /{support_id}.
 v1_router.include_router(
     supports_bulk_router, prefix="/supplier-supports", tags=["supplier-supports"]
