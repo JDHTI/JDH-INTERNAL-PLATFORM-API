@@ -92,6 +92,10 @@ LIST_MAX_LINES = 10_000
 # A list with more active branches than this reads the whole company's last sales: reading
 # by its 28 thousand branches (list 1) passed 20 s.
 LIST_SALES_BRANCH_LIMIT = 1_000
+# A list with more customers (NITs) than this is a general list (1 GENERAL…): only BI and
+# directors update it; a restricted person updates their own customers' lists and the group
+# lists where they have a branch (2026-12-04, Daniel).
+GROUP_LIST_MAX_CUSTOMERS = 50
 # SKUs one paste may carry.
 MAX_PASTED_SKUS = 500
 # The list update template of a 10.000-reference list weighs about 1 MB.
@@ -796,6 +800,15 @@ class QuotationService:
     def _restricted(scope: SalesScope | None) -> bool:
         return scope is not None and not scope.is_all
 
+    def _seller_scope(self, scope: SalesScope | None) -> tuple[str, ...] | None:
+        """The seller codes a restricted person works on, without the company's own accounts
+        (2026-12-04): a salesperson's, or a coordinator's team. ``None`` for everyone else
+        (BI, directors, administrators), who see every branch."""
+
+        if not self._restricted(scope):
+            return None
+        return tuple(sorted(set(scope.codes or ()) - self.policy.internal_accounts))  # type: ignore[union-attr]
+
     @staticmethod
     def _coordinates(scope: SalesScope | None) -> bool:
         """A coordinator: linked to SIESA supervisor codes, so the scope is their sellers'."""
@@ -853,11 +866,21 @@ class QuotationService:
             tuple[CustomerPage, bool]: The page and whether the caller is linked to a seller.
         """
 
+        internal = sorted(self.policy.internal_accounts)
         if kind in vocabulary.LIST_KINDS:
-            # A list update is about the list, not a portfolio: every customer can be searched.
             await self._require_manager(principal, kind)
             _page(page, size)
-            return await self.masters.customers(None, q, page, size), False
+            # A list update of a restricted person starts from their own customers
+            # (2026-12-04); the rest search every customer.
+            mine = (
+                self._seller_scope(await self._scope(principal))
+                if kind == vocabulary.LIST_UPDATE
+                else None
+            )
+            found = await self.masters.customers(
+                list(mine) if mine is not None else None, q, page, size, internal=internal
+            )
+            return found, False
         await self._require_manager(principal)
         _page(page, size)
         sales = await self._scope(principal)
@@ -866,16 +889,19 @@ class QuotationService:
             if sales.is_all:
                 codes = list(sales.seller_codes) if scope == "mine" else None
             else:
-                codes = list(sales.codes or ())
-            return await self.masters.customers(codes, q, page, size), linked
+                # Only their branches, never the company's own accounts (2026-12-04).
+                codes = list(self._seller_scope(sales) or ())
+            return await self.masters.customers(codes, q, page, size, internal=internal), linked
         if scope == "mine":
             codes = [seller.code for seller in await self.warehouse.sellers(principal.email)]
-            return await self.masters.customers(codes, q, page, size), bool(codes)
+            return await self.masters.customers(codes, q, page, size, internal=internal), bool(
+                codes
+            )
         try:
             linked = bool(await self.warehouse.sellers(principal.email))
         except Exception:  # noqa: BLE001 - searching every customer needs no warehouse
             linked = False
-        return await self.masters.customers(None, q, page, size), linked
+        return await self.masters.customers(None, q, page, size, internal=internal), linked
 
     async def business_groups(
         self, principal: Principal, scope: str, q: str | None, page: int, size: int
@@ -896,7 +922,7 @@ class QuotationService:
             if sales.is_all:
                 codes = list(sales.seller_codes) if scope == "mine" else None
             else:
-                codes = list(sales.codes or ())
+                codes = list(self._seller_scope(sales) or ())
             return await self.masters.business_groups(codes, q, page, size), linked
         if scope == "mine":
             codes = [seller.code for seller in await self.warehouse.sellers(principal.email)]
@@ -915,52 +941,97 @@ class QuotationService:
         branches = await self.masters.customer_branches(nit)
         if not branches:
             raise NotFoundError(f"No se encontró el cliente con NIT {nit}")
-        scope = await self._scope(principal)
-        if self._restricted(scope) and not any(
-            scope.allows(branch.salesperson_code)  # type: ignore[union-attr]
-            for branch in branches
-        ):
+        mine = self._seller_scope(await self._scope(principal))
+        if mine is None:
+            return branches
+        # A restricted person sees only their own branches of the customer (2026-12-04).
+        own = [branch for branch in branches if branch.salesperson_code in mine]
+        if not own:
             raise ForbiddenError(f"El cliente {nit} no está en tu cartera")
-        return branches
+        return own
 
     # ------------------------------------------------------------ build
 
     async def _context(
-        self, nit: str, scope: SalesScope | None = None, branch_id: str | None = None
+        self,
+        nit: str,
+        seller_scope: tuple[str, ...] | None = None,
+        branch_id: str | None = None,
+        *,
+        choose: bool = False,
     ) -> CustomerContext:
         """The customer as one (its branches merged), or one branch of it (``branch_id``,
-        2026-11-24): then only that branch decides the list, channel, center and seller."""
+        2026-11-24): then only that branch decides the list, channel, center and seller.
+
+        Segmentation by branch and seller (2026-12-04, Daniel): with ``seller_scope`` (a
+        restricted person's codes) only their branches count, for the context, the sales and
+        the supports, and a branch of another seller is refused. Without it, the branches of
+        the company's own accounts do not vote while a commercial one exists. ``choose`` (a
+        new quotation): branches with more than one list or channel are not merged by
+        majority, the person picks the branch (``elige_sucursal``); several billing centers
+        keep their own rule. A refresh keeps merging, so a draft made before never fails.
+
+        Raises:
+            NotFoundError: No such customer, or no such branch.
+            ForbiddenError: Not in the person's portfolio, or a branch of another seller.
+            InvalidInputError: The branches differ and a branch must be chosen.
+        """
 
         branches = await self.warehouse.branches(nit)
         if not branches:
             raise NotFoundError(f"No se encontró el cliente con NIT {nit}")
-        if self._restricted(scope) and not any(
-            scope.allows(branch.salesperson_code)  # type: ignore[union-attr]
-            for branch in branches
-        ):
+        visible = rules.visible_branches(branches, seller_scope, self.policy.internal_accounts)
+        if seller_scope is not None and not visible:
             raise ForbiddenError(f"El cliente {nit} no está en tu cartera")
         if branch_id is not None:
-            chosen = [item for item in branches if item.branch_id == branch_id]
+            # Anyone else picks any branch, the company's own accounts included.
+            pool = visible if seller_scope is not None else branches
+            chosen = [item for item in pool if item.branch_id == branch_id]
             if not chosen:
-                known = ", ".join(sorted({item.branch_id or "" for item in branches} - {""}))
+                if any(item.branch_id == branch_id for item in branches):
+                    raise ForbiddenError(
+                        f"La sucursal {branch_id} del cliente {nit} no está en tu cartera"
+                    )
+                known = ", ".join(sorted({item.branch_id or "" for item in pool} - {""}))
                 raise InvalidInputError(
                     f"La sucursal {branch_id} no existe para el NIT {nit} (sucursales: {known})"
                 )
-            branches = chosen
-        draft = rules.customer_context(nit, branches)
+            deciding = chosen
+        else:
+            deciding = visible
+            if choose and rules.branches_differ(deciding):
+                options = sorted(
+                    {item.branch_id for item in deciding if item.branch_id and item.is_active}
+                    or {item.branch_id for item in deciding if item.branch_id}
+                )
+                raise InvalidInputError(
+                    "Las sucursales del cliente tienen distinta lista de precios o canal: elige "
+                    "la sucursal que vas a cotizar",
+                    {"code": "elige_sucursal", "branches": options},
+                )
+        draft = rules.customer_context(nit, deciding)
         shared = await self.warehouse.price_list_customers(draft.price_list_id)
-        context = rules.customer_context(nit, branches, shared)
+        context = rules.customer_context(nit, deciding, shared)
         if branch_id is not None:
             context = replace(context, customer_branch_id=branch_id)
+        if seller_scope is not None:
+            context = replace(
+                context,
+                seller_scope=seller_scope,
+                scope_branches=tuple(item.branch_id for item in deciding if item.branch_id),
+            )
         if context.price_list_id == vocabulary.GENERAL_PRICE_LIST:
             context = replace(context, warnings=(*context.warnings, "lista_general"))
         return context
 
-    async def _group_context(self, group: str, scope: SalesScope | None = None) -> CustomerContext:
+    async def _group_context(
+        self, group: str, seller_scope: tuple[str, ...] | None = None
+    ) -> CustomerContext:
         """A business group as one customer (2026-11-19): the branches of every NIT decide
         the list, channel and center by majority (``listas_distintas`` when they differ); the
-        NIT with the most active branches stands for the group. In the caller's scope when
-        one of its branches is."""
+        NIT with the most active branches stands for the group. With ``seller_scope`` (a
+        restricted person, 2026-12-04) only their branches of the group count, for the
+        context and the sales; without it the company's own accounts do not vote."""
 
         name = (group or "").strip()
         if not name:
@@ -968,14 +1039,15 @@ class QuotationService:
         nits = await self.masters.group_nits(name)
         if not nits:
             raise NotFoundError(f"No se encontró el grupo empresarial {name}")
-        branches = await self.warehouse.group_branches(nits)
-        if not branches:
+        every = await self.warehouse.group_branches(nits)
+        if not every:
             raise NotFoundError(f"El grupo empresarial {name} no tiene sucursales en SIESA")
-        if self._restricted(scope) and not any(
-            scope.allows(branch.salesperson_code)  # type: ignore[union-attr]
-            for branch in branches
-        ):
-            raise ForbiddenError(f"El grupo empresarial {name} no está en tu cartera")
+        branches = rules.visible_branches(every, seller_scope, self.policy.internal_accounts)
+        if seller_scope is not None:
+            if not branches:
+                raise ForbiddenError(f"El grupo empresarial {name} no está en tu cartera")
+            # Only the NITs where the person has a branch.
+            nits = sorted({branch.nit for branch in branches if branch.nit}) or nits
         active: dict[str, int] = {}
         for branch in branches:
             if branch.nit:
@@ -988,6 +1060,7 @@ class QuotationService:
             name=name,
             business_group=name,
             group_nits=tuple(nits),
+            seller_scope=seller_scope,
         )
         if context.price_list_id == vocabulary.GENERAL_PRICE_LIST:
             context = replace(context, warnings=(*context.warnings, "lista_general"))
@@ -1088,6 +1161,18 @@ class QuotationService:
             scope = await self.supports.branch_scope(context.nit, branch) or (
                 replace(scope, branches=frozenset({branch})) if scope else None
             )
+        elif (
+            context.seller_scope is not None and scope is not None and audience is None
+        ) and not group:
+            # A restricted person's NIT (2026-12-04): the NIT-sucursal supports of their own
+            # branches only; a support of another seller's branch never applies. A stored
+            # quotation does not keep its branches: they are read again.
+            own = context.scope_branches or tuple(
+                item.branch_id
+                for item in await self.warehouse.branches(context.nit)
+                if item.branch_id and item.salesperson_code in context.seller_scope
+            )
+            scope = replace(scope, branches=frozenset(own))
         margin_scope = None if group else scope
         today = self.calendar.today()
         lines: list[QuotationLine] = []
@@ -1197,13 +1282,17 @@ class QuotationService:
         """
 
         sales: list[LastSale] = []
+        # A restricted person reads only the sales of their own branches (2026-12-04).
+        mine = context.seller_scope
         if history and context.business_group:
             nits = list(context.group_nits) or await self.masters.group_nits(context.business_group)
-            sales = await self.warehouse.group_last_sales(nits, months)
+            sales = await self.warehouse.group_last_sales(nits, months, seller_scope=mine)
         elif history and context.customer_branch_id:
-            sales = await self.warehouse.last_sales(context.nit, months, context.customer_branch_id)
+            sales = await self.warehouse.last_sales(
+                context.nit, months, context.customer_branch_id, seller_scope=mine
+            )
         elif history:
-            sales = await self.warehouse.last_sales(context.nit, months)
+            sales = await self.warehouse.last_sales(context.nit, months, seller_scope=mine)
         sold = {sale.sku for sale in sales}
         extra = [sku for sku in added if sku not in sold]
         total = len(sales) + len(extra) + reserved
@@ -1244,6 +1333,7 @@ class QuotationService:
             # The group's NITs are read again when it is priced.
             business_group=quotation.business_group,
             customer_branch_id=quotation.customer_branch_id,
+            seller_scope=quotation.seller_scope,
         )
 
     @staticmethod
@@ -1417,12 +1507,13 @@ class QuotationService:
             )
             lines, snapshot, seller = [], None, None
         else:
+            mine = self._seller_scope(await self._scope(principal))
             if group is not None:
-                context = await self._group_context(group, await self._scope(principal))
+                context = await self._group_context(group, mine)
                 nit = context.nit
             else:
                 nit = normalize_nit(customer_nit or "")
-                context = await self._context(nit, await self._scope(principal), branch)
+                context = await self._context(nit, mine, branch, choose=True)
             if center is not None:
                 context = replace(
                     context, billing_center_code=center.code, cost_centers=(center.code,)
@@ -1466,6 +1557,7 @@ class QuotationService:
             billing_center_name=name,
             temporary_customer=temporary,
             with_history=with_history and temporary is None,
+            seller_scope=context.seller_scope,
             **fields,  # type: ignore[arg-type]
         )
         return await self.repository.create(quotation, lines)
@@ -1491,7 +1583,17 @@ class QuotationService:
                 return []
             found = [await self.warehouse.price_list(code) for code in self.main_list_order]
             return [info for info in found if info is not None]
-        return await self.warehouse.price_lists(text[:80])
+        lists = await self.warehouse.price_lists(text[:80])
+        mine = (
+            self._seller_scope(await self._scope(principal))
+            if kind == vocabulary.LIST_UPDATE
+            else None
+        )
+        if mine is None:
+            return lists
+        # A restricted person finds only the lists of their own branches (2026-12-04).
+        own = await self.warehouse.seller_price_lists(mine) if mine else set()
+        return [info for info in lists if info.code in own]
 
     async def stock_breakdown(
         self, principal: Principal, quotation_id: UUID, skus: Sequence[str] | None = None
@@ -1545,8 +1647,16 @@ class QuotationService:
         )
         return list_codes.free_codes([*siesa, *reserved], after, size)
 
-    async def _list_branches(self, code: str) -> list[Branch]:
-        return await self.warehouse.list_branches(code)
+    async def _list_branches(
+        self, code: str, seller_scope: tuple[str, ...] | None = None
+    ) -> list[Branch]:
+        """The list's branches; a restricted person's own only (2026-12-04): the context,
+        the supports and the last sales of their list update come from them."""
+
+        branches = await self.warehouse.list_branches(code)
+        if seller_scope is None:
+            return branches
+        return rules.visible_branches(branches, seller_scope, self.policy.internal_accounts)
 
     def _audience(self, branches: Sequence[Branch], customer_nit: str | None = None) -> _Audience:
         """The NITs (supports) and the branch keys (last sale) of a list update.
@@ -1650,13 +1760,21 @@ class QuotationService:
         return lines, snapshot, read
 
     async def _resolve_list(
-        self, customer_nit: str | None, price_list_id: str | None
+        self,
+        customer_nit: str | None,
+        price_list_id: str | None,
+        seller_scope: tuple[str, ...] | None = None,
     ) -> tuple[PriceListInfo, str, str | None]:
         """The list a list update starts from, its source and the customer's NIT if any.
 
+        A restricted person (``seller_scope``, 2026-12-04) starts from their own branches of
+        the customer: when those carry more than one list, they choose the list.
+
         Raises:
             NotFoundError: No such customer or list.
-            InvalidInputError: Both or neither were given, or the customer has no list.
+            ForbiddenError: A customer outside the person's portfolio.
+            InvalidInputError: Both or neither were given, the customer has no list, or the
+                person's branches carry more than one.
         """
 
         has_nit = bool((customer_nit or "").strip())
@@ -1668,6 +1786,20 @@ class QuotationService:
             branches = await self.warehouse.branches(nit)
             if not branches:
                 raise NotFoundError(f"No se encontró el cliente con NIT {nit}")
+            if seller_scope is not None:
+                branches = rules.visible_branches(
+                    branches, seller_scope, self.policy.internal_accounts
+                )
+                if not branches:
+                    raise ForbiddenError(f"El cliente {nit} no está en tu cartera")
+                active = [item for item in branches if item.is_active] or branches
+                lists = sorted({item.price_list_id for item in active if item.price_list_id})
+                if len(lists) > 1:
+                    raise InvalidInputError(
+                        f"Tus sucursales del cliente {nit} tienen distintas listas "
+                        f"({', '.join(lists)}): elige la lista que vas a actualizar",
+                        {"code": "elige_lista", "price_lists": lists},
+                    )
             draft = rules.customer_context(nit, branches)
             if "sin_lista" in draft.warnings or not draft.price_list_id:
                 raise InvalidInputError(f"El cliente {nit} no tiene lista de precios asignada")
@@ -1706,12 +1838,30 @@ class QuotationService:
         if kind not in vocabulary.LIST_KINDS:
             raise InvalidInputError("Tipo de actualización desconocido: lista o principal")
         await self._require_manager(principal, kind)
-        info, source, nit = await self._resolve_list(customer_nit, price_list_id)
+        mine = (
+            self._seller_scope(await self._scope(principal))
+            if kind == vocabulary.LIST_UPDATE
+            else None
+        )
+        info, source, nit = await self._resolve_list(customer_nit, price_list_id, mine)
         self._check_list_kind(kind, info.code)
         # Its branches and its prices do not depend on each other: one wait instead of two.
-        branches, items = await asyncio.gather(
-            self._list_branches(info.code), self.warehouse.list_items(info.code)
+        every, items = await asyncio.gather(
+            self.warehouse.list_branches(info.code), self.warehouse.list_items(info.code)
         )
+        branches = every
+        if mine is not None:
+            # A restricted person (2026-12-04): a list where they have a branch, never a
+            # general one; it is priced and its sales read from their branches only.
+            branches = rules.visible_branches(every, mine, self.policy.internal_accounts)
+            if not branches:
+                raise ForbiddenError(f"La lista {info.code} no tiene sucursales de tu cartera")
+            customers = {item.nit for item in every if item.is_active and item.nit}
+            if len(customers) > GROUP_LIST_MAX_CUSTOMERS:
+                raise ForbiddenError(
+                    f"La lista {info.code} es general ({len(customers)} clientes): solo la "
+                    "actualizan BI y los directores"
+                )
         customer_name = None
         if nit:
             customer_name = next(
@@ -1770,6 +1920,7 @@ class QuotationService:
             billing_center_name=await self._center_name(context.billing_center_code),
             kind=kind,
             source=source,
+            seller_scope=mine,
             **fields,  # type: ignore[arg-type]
         )
         created = await self.repository.create(quotation, lines)
@@ -1785,8 +1936,9 @@ class QuotationService:
 
         quotation = detail.quotation
         code = quotation.price_list_id or ""
+        # The creator's portfolio, whoever refreshes it (2026-12-04).
         branches, items = await asyncio.gather(
-            self._list_branches(code), self.warehouse.list_items(code)
+            self._list_branches(code, quotation.seller_scope), self.warehouse.list_items(code)
         )
         if quotation.excluded_skus:
             # Taken out with the template (2026-11-25): the list does not bring them back.
@@ -1927,7 +2079,7 @@ class QuotationService:
 
         if not quotation.is_list_update:
             return None
-        branches = await self._list_branches(quotation.price_list_id or "")
+        branches = await self._list_branches(quotation.price_list_id or "", quotation.seller_scope)
         return self._audience(branches, quotation.customer_nit or None)
 
     # ------------------------------------------------------------ read
@@ -2360,11 +2512,13 @@ class QuotationService:
                 warehouses=detail.quotation.cost_warehouses,
                 promos=detail.quotation.promo_warehouses,
             )
+        # The creator's portfolio, whoever refreshes it (2026-12-04).
+        mine = detail.quotation.seller_scope
         context = (
-            await self._group_context(detail.quotation.business_group)
+            await self._group_context(detail.quotation.business_group, mine)
             if detail.quotation.business_group
             else await self._context(
-                detail.quotation.customer_nit, branch_id=detail.quotation.customer_branch_id
+                detail.quotation.customer_nit, mine, detail.quotation.customer_branch_id
             )
         )
         manual = detail.quotation.billing_center_source == vocabulary.CENTER_MANUAL

@@ -136,3 +136,20 @@ async def test_a_group_support_is_seen_by_whoever_has_a_customer_of_the_group(sc
     # Out of the group, a group's row with no NIT is no longer a general one.
     repo.groups = {}
     assert {view.support.id for view in (await scoped.search(SELLER)).items} == set()
+
+
+async def test_a_branch_support_is_only_for_that_branchs_seller(scoped, repo) -> None:
+    """2026-12-04 (Daniel): by branch, not by NIT. 0051 has branch 001 of the NIT and 0099
+    branch 002; the NIT's support is for both, branch 002's only for 0099."""
+
+    whole = (await scoped.create(BI, support(), supplier_code="233")).support
+    theirs = replace(
+        whole, id=uuid4(), data=replace(whole.data, customer_branch_id="002", product_sku="9")
+    )
+    repo.items[theirs.id] = theirs
+    repo.branch_salespeople = {("800116299", "001"): "0051", ("800116299", "002"): "0099"}
+
+    assert {view.support.id for view in (await scoped.search(SELLER)).items} == {whole.id}
+    with pytest.raises(NotFoundError):
+        await scoped.get(theirs.id, SELLER)
+    assert (await scoped.get(whole.id, SELLER)).support.id == whole.id

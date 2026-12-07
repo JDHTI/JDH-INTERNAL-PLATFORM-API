@@ -68,6 +68,40 @@ BI y Comercial salen de `QUOTATIONS_APPROVER_AREA_SLUG` y `QUOTATIONS_MANAGER_AR
 - `GET /quotations/customers`: con alcance `team`, `mine` o `none` se ignora `scope` y se
   devuelve la cartera. Con `all` la persona sigue eligiendo `mine` o `all`.
 - `POST /quotations`: 403 si ninguna sucursal del NIT es de sus códigos.
+
+### Segmentación por sucursal y vendedor (2026-12-04, Daniel)
+
+La unidad de visibilidad es la pareja **sucursal–vendedor** (`cod_vendedor` de cada sucursal de
+`consumo.clientes`). Un vendedor ve un cliente porque tiene al menos una sucursal suya, y dentro
+del cliente solo ve sus sucursales. La lista de precios nunca decide qué clientes ve.
+
+- **Vendedor (`mine`) y coordinador (`team`):** solo las sucursales de sus códigos (o de los de su
+  equipo).
+  - Cotizar el NIT completo usa solo esas sucursales: la lista, el canal, el C.O. y el vendedor
+    salen de ellas, y también las ventas de la ventana y los apoyos NIT-sucursal.
+  - Una sucursal de otro vendedor responde 403, aunque el NIT tenga una suya. Antes se podía
+    elegir cualquier sucursal.
+  - El selector de sucursales (`/customer-branches`) muestra solo las suyas.
+  - Los grupos empresariales se cotizan solo con sus sucursales del grupo; antes entraban
+    todos los NIT y sus ventas.
+  - La cotización guarda la cartera del creador (`quotations.seller_scope`, migración 0110).
+    Al refrescarla se usa esa cartera, la refresque quien la refresque.
+- **Cuentas internas** (`SALES_INTERNAL_ACCOUNTS`, temporal hasta que el DWH las marque):
+  0001, 0010, 0048, 0257 SERVICIOS JDH, 0314 JDH MARKET, 1112, 1111 ACO URABA, 0077 y 200 CALL
+  CENTER, 9999 y 2222 CLIENTE OCASIONAL, 0197 HOGARES JDH.
+  - Ningún vendedor ni coordinador ve sus sucursales, ni en el buscador ni al cotizar.
+  - Para BI, los directores y los administradores no votan en el contexto mientras exista una
+    sucursal comercial. Si el cliente solo tiene cuentas internas, deciden ellas.
+  - El buscador muestra el vendedor comercial con más sucursales, nunca una cuenta interna
+    mientras exista uno comercial. Antes salía `max()` del código y del nombre por separado.
+- **Sin mayoría entre listas o canales:** al crear una cotización por NIT, si las sucursales que
+  cuentan tienen distinta lista de precios o canal, responde 422 con `code: elige_sucursal` y
+  `branches`, y se elige la sucursal. Varios C.O. con la misma lista siguen con su regla
+  (Nacional o el C.O. más caro). Un borrador anterior que se refresca sigue fusionando.
+- **Desempate:** ya no gana el código menor (0257 ganaba todos los empates); gana la primera
+  sucursal por id.
+- **Apoyos:** ver [apoyos-proveedores.md](apoyos-proveedores.md). **Actualización de listas:**
+  ver [actualizacion-listas.md](actualizacion-listas.md).
 - Qué cotizaciones ve cada uno ya no depende del alcance: ver `docs/cotizador.md` (quien no
   valida ve solo las que creó).
 - `GET /quotations/permissions` trae `sales_scope`.

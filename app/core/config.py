@@ -327,6 +327,12 @@ class Settings(BaseSettings):
     # agree (2026-12-04): until they do, the suggestion never goes under the current price; a
     # lot bought at another cost is still being sold (BI: no step-by-step price cuts).
     QUOTATIONS_COST_CONVERGENCE_PCT: Decimal = Decimal("2")
+    # Seller codes that are the company's own accounts, not salespeople (2026-12-04, Daniel):
+    # class 22 «VARIOS» (0001, 0010, 0048, 0257 SERVICIOS JDH, 0314 JDH MARKET, 1112) and the
+    # generic ones (1111 ACO URABA, 0077 and 200 CALL CENTER, 9999 and 2222 CLIENTE OCASIONAL,
+    # 0197 HOGARES JDH). Only administrators see their branches; a commercial branch always
+    # decides over them. Temporary until the DWH marks them (consumo.vendedores).
+    SALES_INTERNAL_ACCOUNTS: str = "0001,0010,0048,0257,0314,1112,1111,0077,200,9999,2222,0197"
     QUOTATIONS_MAX_LINES: int = 3000
     # Seconds per warehouse query of the quoter (the pool default is DWH_COMMAND_TIMEOUT).
     QUOTATIONS_DWH_TIMEOUT_SECONDS: float = 30.0
@@ -888,6 +894,7 @@ class Settings(BaseSettings):
                 "call_center_area_slug": self.QUOTATIONS_CALL_CENTER_AREA_SLUG,
                 "max_points_below_target": self.QUOTATIONS_MAX_POINTS_BELOW_TARGET / 100,
                 "cost_convergence": self.QUOTATIONS_COST_CONVERGENCE_PCT / 100,
+                "internal_accounts": self.sales_internal_accounts,
                 "max_lines": self.QUOTATIONS_MAX_LINES,
                 "dwh_timeout": self.QUOTATIONS_DWH_TIMEOUT_SECONDS,
                 "dwh_sales_timeout": self.QUOTATIONS_DWH_SALES_TIMEOUT_SECONDS,
@@ -1041,6 +1048,14 @@ class Settings(BaseSettings):
             address.strip()
             for address in self.RATE_LIMIT_TRUSTED_PROXY_IPS.split(",")
             if address.strip()
+        )
+
+    @property
+    def sales_internal_accounts(self) -> frozenset[str]:
+        """The seller codes of :attr:`SALES_INTERNAL_ACCOUNTS`, trimmed."""
+
+        return frozenset(
+            code.strip() for code in self.SALES_INTERNAL_ACCOUNTS.split(",") if code.strip()
         )
 
     @property

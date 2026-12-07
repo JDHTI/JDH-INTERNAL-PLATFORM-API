@@ -236,7 +236,22 @@ en la lista no cambia. Quitarlas de la lista en SIESA no lo hace esta carga.
     actualización.
 - **`kind=lista` (o `principal`) en los endpoints comunes:** `GET /quotations`,
   `GET /quotations/permissions` y `GET /quotations/customers`. Para una actualización, este último
-  busca entre todos los clientes, sin cartera.
+  busca entre todos los clientes, salvo para una persona con cartera (abajo).
+- **Cartera por sucursal (2026-12-04, Daniel).** Un vendedor o un coordinador (alcance `mine` o
+  `team`) en `kind=lista`:
+  - **Busca** solo sus clientes (`/customers`) y solo las listas de sus sucursales activas
+    (`/price-lists`).
+  - **Lista propia** de un cliente (un NIT): la abre si tiene al menos una sucursal del cliente
+    con esa lista. Si dos vendedores comparten el cliente, les aparece a los dos (lista 986 de
+    ROCK BAN BURGUER: 0494 y 0612).
+  - **Lista de grupo** (2 a 50 clientes): la abre si tiene una sucursal en ella, pero el
+    contexto, los apoyos y las últimas ventas salen **solo de sus sucursales**. No ve las
+    ventas de los otros clientes del grupo.
+  - **Lista general** (más de 50 clientes, como la 1): 403, solo BI y los directores.
+  - **Por cliente:** si sus sucursales del cliente tienen más de una lista, 422 con
+    `code: elige_lista` y `price_lists`, y elige la lista.
+  - La actualización guarda su cartera (`seller_scope`): al refrescarla, validarla o releer
+    las ventas, se usa la del creador, la haga quien la haga.
 - **Endpoints del cotizador:** el resto funciona igual por `id`.
   - Responden 422 en una actualización: `PATCH /offer`, `GET /offer.xlsx`, `POST /local-lines` y
     `PUT /lines` con cantidades. `confirm`, `validate`, `return`, `uploaded` y `export` funcionan
