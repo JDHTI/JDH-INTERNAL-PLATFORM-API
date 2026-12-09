@@ -79,6 +79,9 @@ class CommercialIncreaseLedger:
                 price=item.values.price,
                 variation_pct=item.values.variation_pct,
                 status=item.values.status,
+                new_cost=item.values.new_cost,
+                new_cost_with_tax=item.values.new_cost_with_tax,
+                margin_pct=item.values.margin_pct,
             )
             for item in await self.repository.by_ids(list(ids))
         }

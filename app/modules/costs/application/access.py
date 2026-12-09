@@ -5,7 +5,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 
 from app.core.errors import ForbiddenError
-from app.modules.costs.domain.modules import ENTRIES, INCREASES, LEDGER, NOVELTIES
+from app.modules.costs.domain.modules import ENTRIES, INCREASES, LEDGER, NOVELTIES, SETTINGS
 from app.modules.costs.domain.ports import ModulePolicy
 from app.modules.identity.domain.principal import Principal
 
@@ -25,6 +25,7 @@ class CostAccess:
         novelties: ModulePolicy,
         increases: ModulePolicy,
         ledger: ModulePolicy,
+        settings: ModulePolicy | None = None,
     ) -> None:
         """Create the access.
 
@@ -33,6 +34,8 @@ class CostAccess:
             novelties (ModulePolicy): ``novedades-compras``.
             increases (ModulePolicy): ``alzas-proveedor``.
             ledger (ModulePolicy): ``acumulado-alzas``.
+            settings (ModulePolicy | None): ``configuracion-costos``; without one nobody
+                but an administrator's policy reaches it.
         """
 
         self.policies: dict[str, ModulePolicy] = {
@@ -41,6 +44,8 @@ class CostAccess:
             INCREASES: increases,
             LEDGER: ledger,
         }
+        if settings is not None:
+            self.policies[SETTINGS] = settings
 
     async def permissions(self, principal: Principal) -> dict[str, ModuleAccess]:
         """``read`` and ``manage`` of every key, for the caller.
@@ -64,7 +69,19 @@ class CostAccess:
         """Whether the caller manages any of the keys."""
 
         for key in keys:
-            if await self.policies[key].is_manager(principal):
+            policy = self.policies.get(key)
+            if policy is not None and await policy.is_manager(principal):
+                return True
+        return False
+
+    async def reads(self, principal: Principal, *keys: str) -> bool:
+        """Whether the caller reads (or manages) any of the keys."""
+
+        for key in keys:
+            policy = self.policies.get(key)
+            if policy is not None and (
+                await policy.can_read(principal) or await policy.is_manager(principal)
+            ):
                 return True
         return False
 

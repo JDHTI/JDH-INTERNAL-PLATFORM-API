@@ -156,6 +156,8 @@ class NoticeBody(BaseModel):
     request_ids: list[UUID] = Field(default_factory=list, max_length=MAX_NOTICE_REQUESTS)
     all: bool = False
     supplier: str | None = Field(default=None, max_length=20)
+    # «Precio Nuevo» with the quoter's 0,4 % on the cost of the General lists (2026-12-09).
+    add_cost_increment: bool = False
 
 
 class RequestDetailResponse(RequestResponse):
@@ -437,6 +439,9 @@ def _notice_response(notice: Notice) -> Response:
     response.headers["X-Notice-Novelties"] = str(notice.novelties)
     # Kept for the screens that read it: nothing is left out any more.
     response.headers["X-Notice-Skipped"] = "0"
+    if notice.increment is not None:
+        # The raise on the cost its prices carry (0.004 is 0,4 %).
+        response.headers["X-Notice-Increment"] = str(notice.increment)
     return response
 
 
@@ -565,10 +570,17 @@ async def notice(body: NoticeBody, service: IncreaseService = _service) -> Respo
     one row per approved line («Estado SIESA» says loaded or pending; ``X-Notice-Pending``
     counts the pending ones) and one per supplier novelty the requests reported
     («DESCONTINUADO» …, ``X-Notice-Novelties``). ``request_ids`` picks the requests one by one;
-    ``all`` takes every approved one (of ``supplier``). 422 when there is nothing to tell."""
+    ``all`` takes every approved one (of ``supplier``). ``add_cost_increment`` works «Precio
+    Nuevo» out with the quoter's increment on the cost of the General lists (0,4 %;
+    ``X-Notice-Increment``). 422 when there is nothing to tell."""
 
     return _notice_response(
-        await service.notice(body.request_ids, all_approved=body.all, supplier=body.supplier)
+        await service.notice(
+            body.request_ids,
+            all_approved=body.all,
+            supplier=body.supplier,
+            add_increment=body.add_cost_increment,
+        )
     )
 
 

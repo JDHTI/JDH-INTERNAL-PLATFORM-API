@@ -247,6 +247,39 @@ histórico.
 costo en el tiempo y la tabla de sus alzas (`GET /price-increases?sku=`, con `co` e
 `installation` cuando el análisis los tiene).
 
+### Comunicado y lote de cargue desde el análisis
+
+Desde el 2026-12-09. Muchas alzas no llegan en la MAESTRA de un proveedor: el área las digita
+en su libro o le llegan de otra forma. Por eso el análisis también genera el plano de cargue a
+SIESA y el comunicado, para las referencias que se elijan:
+- una a una (`skus`, hasta 2.000);
+- o todas las del filtro del análisis (`all: true` con `filters`: periodo, búsqueda, proveedor,
+  movimiento, C.O. e instalación, los mismos de `GET /price-increases/analysis`).
+
+**Lote de cargue a SIESA** (`POST /price-increases/analysis/siesa-loads?apply=`). Es el mismo
+lote del histórico (ver «Cargue a SIESA»), con las mismas reglas de qué va y qué queda por fuera.
+- Toma las alzas **pendientes** de esas referencias, con el C.O. o la instalación del análisis
+  si los tiene, y de cada referencia va la más reciente.
+- Sin `apply` es la revisión. Lo genera solo quien gestiona el acumulado.
+
+**Comunicado** (`POST /price-increases/analysis/notice`): «Comunicado Alza de precios
+proveedor dd-mm-aaaa.xlsx», con las mismas columnas que el de Costos.
+- **Qué filas:** de cada referencia, su alza más reciente del periodo del análisis, una por
+  regional. Una referencia con costo nacional y otro para Antioquia lleva las dos filas. Cuentan
+  las alzas de cualquier origen (libro o solicitud).
+- **Estado SIESA:** `Cargada en SIESA` o `Pendiente de cargue`; `X-Notice-Pending` cuenta las
+  pendientes.
+- **Variación y Analisis:** el costo nuevo contra el anterior en la misma base, como lee el
+  análisis una fila; SUBIO, BAJO o ESTABLE.
+- **Precio Nuevo:** el precio Lista 1 que guarda la fila. Las filas del libro casi nunca lo
+  tienen: entonces es el costo nuevo con el margen Lista 1 del maestro de productos (si el margen
+  de la fila no es una fracción válida, también el del maestro).
+- **Sumar el 0,4 %:** con `add_cost_increment: true`, todos los precios se calculan con el
+  incremento de costo de las listas Generales del «Ajuste de criterios» de BI: costo × 1,004 /
+  (1 − margen).
+  `X-Notice-Increment` dice el aplicado.
+- Lo genera quien lee el análisis. 422 si las referencias elegidas no tienen alzas en el periodo.
+
 ## Permisos
 
 Las tres vistas (maestro de productos, histórico de alzas y análisis) son de la misma página del
@@ -275,6 +308,8 @@ Cada fila dice de dónde vino (`source`, migración `0082`):
 | `GET /price-increases/options` | Los proveedores comerciales con referencias en el histórico (`code`, `name`, `references`, por nombre) y los meses con alzas desde el año 2000 (`month` «AAAA-MM», `changes`, `references`, el más reciente primero), los C.O. (`cos`: `code`, `name`) y las instalaciones (`installations`: `code`, `name`, `cos` donde tiene bodegas, por nombre) con referencias activas: los dropdowns |
 | `GET /price-increases` | `q` (prefijo de referencia o descripción), `supplier` (código del proveedor comercial), `co`, `installation`, `status` (`subio`, `bajo`, `estable`), `pending` (`true`: sin fecha en SIESA), `sku`, `page`, `size` (≤ 100). Devuelve `items`, `total`, `counts: {subio, bajo, estable, pendientes}` del filtro completo y `can_manage` |
 | `GET /price-increases/analysis` | `period` (`12m` por defecto, `1m`, `24m`, `all`), o `since` y `until` (AAAA-MM-DD, ambos incluidos; reemplazan a `period`), `supplier`, `co`, `installation` (503 si el DWH no responde), `movement` (`subio`, `bajo`, `estable`), `q`, `sort` (`accumulated` por defecto, `increases`, `frequency`, `last_change`, `sku`), `order` (`desc` por defecto), `page`, `size` (≤ 100). Devuelve `items` (por referencia: `start_cost`, `end_cost`, `accumulated_pct`, `movement`, `increases`, `decreases`, `changes`, `frequency_days`, `last_increased_on`, `last_status`, `last_change_pct`, `is_pending` y los datos del maestro, con `supplier_code`), `total`, `since`, `until` (null: abierto) y `summary: {references, increases, typical_increase_pct, pending, movements}` de la búsqueda, antes del filtro de movimiento |
+| `POST /price-increases/analysis/siesa-loads?apply=` | Body `{skus: [...]}` o `{all: true, filters: {period, since, until, q, supplier, movement, co, installation}}` (hasta 2.000 referencias). Las alzas pendientes de esas referencias como lote de cargue a SIESA: la misma respuesta de `POST /price-increases/siesa-loads`. 403 sin gestión; 422 si nada se puede cargar |
+| `POST /price-increases/analysis/notice` | El mismo body más `add_cost_increment` (suma el 0,4 % a los precios). El comunicado de alzas de esas referencias (`.xlsx`): su alza más reciente del periodo por regional. Encabezados `X-Notice-Rows`, `X-Notice-Pending` y `X-Notice-Increment` (con la opción). 422 si no tienen alzas en el periodo |
 | `GET /price-increases/export` | `q`, `supplier`, `status`, `pending`, `co`, `installation` (los del histórico). `Acumulado Alza Precios dd-mm-aaaa.xlsx` con las 29 columnas del libro |
 | `POST /price-increases/upload?apply=` | Multipart `file`. Sin `apply`, simula. Devuelve `{applied, rows_read, inserted, updated, unchanged, duplicated, unknown_skus, pending, issues[{row_number, sku, problem}], issues_truncated}`. 403 sin gestión; 422 si el archivo no sirve |
 | `POST /price-increases/system-date` | `{system_updated_on, increase_ids: [...]}` o `{system_updated_on, all: true, filters: {q, status, sku, supplier, co, installation}}` (hasta 2.000). Fecha de hoy o anterior. Devuelve `{updated, skipped}` (ya fechadas o en un lote abierto). 403 sin gestión |

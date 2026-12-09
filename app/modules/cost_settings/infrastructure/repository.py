@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from datetime import datetime
 from decimal import Decimal
 from uuid import UUID
@@ -142,13 +142,17 @@ class SqlAlchemyCostSettingsRepository:
             )
             session.add(_change_model(change))
 
-    async def changes(self, limit: int = 50) -> list[Change]:
+    async def changes(self, limit: int = 50, entities: Sequence[str] | None = None) -> list[Change]:
+        """The latest changes; only those of ``entities`` when given (Costos keeps its own
+        parameters in these tables since 2026-12-09)."""
+
+        statement = select(CostSettingsChangeModel)
+        if entities is not None:
+            statement = statement.where(CostSettingsChangeModel.entity.in_(list(entities)))
         async with self.database.session_factory() as session:
             rows = (
                 await session.scalars(
-                    select(CostSettingsChangeModel)
-                    .order_by(CostSettingsChangeModel.at.desc())
-                    .limit(limit)
+                    statement.order_by(CostSettingsChangeModel.at.desc()).limit(limit)
                 )
             ).all()
         return [

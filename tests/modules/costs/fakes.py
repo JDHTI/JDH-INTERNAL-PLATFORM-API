@@ -16,6 +16,7 @@ from app.modules.costs.domain.entries import (
     EntryLine,
     NoveltyBrief,
     Placement,
+    difference_pct,
 )
 from app.modules.costs.domain.novelties import (
     DIFFERENCE,
@@ -23,9 +24,11 @@ from app.modules.costs.domain.novelties import (
     EVENT_CREDIT_NOTE_REMOVED,
     EVENT_DETECTED,
     EVENT_REASON,
+    NO_LONGER,
     NOVELTY_STATUSES,
     WITHOUT_QUOTATION,
     CreditNote,
+    KeptDifference,
     Novelty,
     NoveltyEvent,
     NoveltyFilters,
@@ -437,3 +440,50 @@ class FakeNoveltyRepository:
     async def set_statuses(self, statuses: Mapping[UUID, str], now: datetime) -> None:
         for novelty_id, status in statuses.items():
             self.rows[novelty_id].update(status=status, updated_at=now)
+
+    async def kept_differences(self) -> list[KeptDifference]:
+        return [
+            KeptDifference(
+                self._state(novelty_id),
+                difference_pct(row["line"].unit_price, row["line"].quotation),
+            )
+            for novelty_id, row in self.rows.items()
+            if row["kind"] in (DIFFERENCE, NO_LONGER) and not row["voided"]
+        ]
+
+
+class FakeSettingsStore:
+    """The ``cost_settings`` tables over dictionaries."""
+
+    def __init__(self) -> None:
+        self.values: dict[str, tuple[Decimal, str | None, datetime | None]] = {}
+        self.history: list = []
+
+    async def parameters(self):
+        return dict(self.values)
+
+    async def set_parameters(self, values, actor, at, changes) -> None:
+        for key, value in values.items():
+            self.values[key] = (value, actor, at)
+        self.history.extend(changes)
+
+    async def changes(self, limit=50, entities=None):
+        found = [
+            change
+            for change in reversed(self.history)
+            if entities is None or change.entity in entities
+        ]
+        return found[:limit]
+
+    async def rules(self):
+        """BI's supplier branch rules (``ajuste-costos`` reads them with the values)."""
+
+        return []
+
+
+class FakeIncrement:
+    def __init__(self, value: str = "0.004") -> None:
+        self.value = Decimal(value)
+
+    async def general_increment(self) -> Decimal:
+        return self.value

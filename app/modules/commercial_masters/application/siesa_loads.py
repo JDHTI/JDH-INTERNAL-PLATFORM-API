@@ -15,7 +15,10 @@ from uuid import UUID
 from zoneinfo import ZoneInfo
 
 from app.core.errors import ForbiddenError, InvalidInputError, NotFoundError
-from app.modules.commercial_masters.application.price_increases import PriceIncreaseService
+from app.modules.commercial_masters.application.price_increases import (
+    AnalysisSelection,
+    PriceIncreaseService,
+)
 from app.modules.commercial_masters.domain.price_increases import (
     EARLIEST_DATE,
     PriceIncreaseFilters,
@@ -146,6 +149,34 @@ class SiesaLoadService:
             raise InvalidInputError("Ninguna de las alzas elegidas se puede cargar en SIESA")
         load = await self.repository.create(result.rows, principal.email, self.clock())
         return LoadResult(result, load)
+
+    async def from_analysis(
+        self, principal: Principal, selection: AnalysisSelection, *, apply: bool
+    ) -> LoadResult:
+        """The same load, from the references picked in the analysis (2026-12-09): their
+        pending increases (those of the center or installation when it has one), of which
+        the plan keeps the latest of each reference.
+
+        Raises:
+            ForbiddenError: The caller does not manage the history.
+            InvalidInputError: As :meth:`PriceIncreaseService.picked_references`, or as
+                :meth:`generate`.
+            ConflictError: An increase went into another load meanwhile.
+            DependencyUnavailableError: The warehouse did not answer.
+        """
+
+        await self._require_manager(principal)
+        picked = await self.increases.picked_references(selection)
+        return await self.generate(
+            principal,
+            Selection(
+                all=True,
+                filters=PriceIncreaseFilters(skus=picked.skus),
+                co=selection.co,
+                installation=selection.installation,
+            ),
+            apply=apply,
+        )
 
     async def page(self, status: str | None, page: int, size: int) -> LoadPage:
         """The loads, the latest first.

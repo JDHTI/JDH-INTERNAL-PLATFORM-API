@@ -6,7 +6,8 @@ the warehouse. Its unit price comes before taxes and after the quotation's scale
 6,596.80 (2026-11-24). So the quotation an entry is compared with is the quotation's unit price
 less its Tasa 1 (:func:`net_quotation`):
 
-- **ok** («Sin cambio»): the price is within the threshold of the quotation (0.1 % by default);
+- **ok** («Correcta»): the price is within the threshold of the quotation (±1 % since
+  2026-12-09, set in «Ajuste de criterios»; it was 0.1 %);
 - **novedad** («Con novedad»): it is farther away, up or down;
 - **sin_cotizacion** («Sin cotización»): the supplier had no quotation for the reference and
   unit on that day.
@@ -28,12 +29,14 @@ OK = "ok"
 NOVELTY = "novedad"
 NO_QUOTATION = "sin_cotizacion"
 ENTRY_STATUSES = (OK, NOVELTY, NO_QUOTATION)
-ENTRY_STATUS_LABELS = {OK: "Sin cambio", NOVELTY: "Con novedad", NO_QUOTATION: "Sin cotización"}
+ENTRY_STATUS_LABELS = {OK: "Correcta", NOVELTY: "Con novedad", NO_QUOTATION: "Sin cotización"}
 # What «only novelties» shows: a difference or a missing quotation.
 NOVELTY_STATUSES = (NOVELTY, NO_QUOTATION)
 
 ENTRY_SORTS = ("date", "difference", "difference_pct", "sku", "supplier", "amount")
-DEFAULT_THRESHOLD = Decimal("0.001")
+# A difference up to ±1 % of the quotation is correct, not a novelty (Abastecimiento,
+# 2026-12-09); «Ajuste de criterios» changes it without a deploy.
+DEFAULT_THRESHOLD = Decimal("0.01")
 
 
 @dataclass(frozen=True)
@@ -325,6 +328,8 @@ class EntryPage:
     fetched_at: datetime | None = None
     # Whether the previous prices come from the warehouse (whole history) or the window only.
     previous_from_warehouse: bool = True
+    # The threshold the statuses were worked out with.
+    threshold: Decimal = DEFAULT_THRESHOLD
 
 
 __all__ = [

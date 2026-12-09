@@ -108,7 +108,15 @@ class FakeLedger:
     async def rows(self, ids) -> dict[UUID, LedgerRow]:
         return {
             row_id: LedgerRow(
-                row_id, entry.sku, loaded, entry.price, entry.variation_pct, entry.status
+                row_id,
+                entry.sku,
+                loaded,
+                entry.price,
+                entry.variation_pct,
+                entry.status,
+                entry.new_cost,
+                entry.new_cost_with_tax,
+                entry.margin_pct,
             )
             for row_id, (entry, loaded) in self.history.items()
             if row_id in ids

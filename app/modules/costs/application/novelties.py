@@ -15,6 +15,7 @@ from zoneinfo import ZoneInfo
 from app.core.errors import ConflictError, InvalidInputError, NotFoundError
 from app.modules.costs.application.access import CostAccess
 from app.modules.costs.application.entries import center_names
+from app.modules.costs.application.settings import threshold_source
 from app.modules.costs.domain.entries import (
     EntryLine,
     FilterOptions,
@@ -44,6 +45,7 @@ from app.modules.costs.domain.novelties import (
     SyncReport,
     derive_status,
     kind_of,
+    reclassified,
 )
 from app.modules.costs.domain.ports import (
     EntrySource,
@@ -51,6 +53,7 @@ from app.modules.costs.domain.ports import (
     NewCreditNoteFile,
     NoveltyRepository,
     ObjectStorage,
+    ThresholdSource,
 )
 from app.modules.identity.domain.principal import Principal
 
@@ -114,7 +117,7 @@ class NoveltyService:
         access: CostAccess,
         storage: ObjectStorage,
         guard: FileGuard,
-        threshold: Decimal,
+        threshold: Decimal | ThresholdSource,
         sync_days: int,
         start_date: date,
         today: Callable[[], date] = lambda: datetime.now(_BOGOTA).date(),
@@ -128,7 +131,8 @@ class NoveltyService:
             access (CostAccess): Who reads and manages each Costos key.
             storage (ObjectStorage): Where the credit note files go.
             guard (FileGuard): Type, size and antivirus of the credit note files.
-            threshold (Decimal): Largest relative difference that is no novelty.
+            threshold (Decimal | ThresholdSource): Largest relative difference that is no
+                novelty: «Ajuste de criterios», or a fixed number.
             sync_days (int): Days back the job re-reads (the warehouse re-reads 45).
             start_date (date): The job never copies lines older than this.
             today (Callable[[], date]): Today in Bogotá.
@@ -140,7 +144,7 @@ class NoveltyService:
         self.access = access
         self.storage = storage
         self.guard = guard
-        self.threshold = threshold
+        self.thresholds = threshold_source(threshold)
         self.sync_days = sync_days
         self.start_date = start_date
         self.today = today
@@ -333,7 +337,8 @@ class NoveltyService:
             line = await self.source.line(line_key)
             if line is None:
                 raise NotFoundError("Entrada no encontrada en el DWH")
-            status = entry_status(line.unit_price, line.quotation, self.threshold)
+            threshold = await self.thresholds.novelty_threshold()
+            status = entry_status(line.unit_price, line.quotation, threshold)
             kind = kind_of(status)
             created = derive_status(
                 kind=kind, voided=False, reason_needs_credit_note=None, has_credit_note=False
@@ -374,9 +379,10 @@ class NoveltyService:
             unknown = [key for key in absent if key not in lines]
             if unknown:
                 raise NotFoundError(f"{len(unknown)} entrada(s) no están en el DWH")
+            threshold = await self.thresholds.novelty_threshold()
             for key in absent:
                 line = lines[key]
-                kind = kind_of(entry_status(line.unit_price, line.quotation, self.threshold))
+                kind = kind_of(entry_status(line.unit_price, line.quotation, threshold))
                 status = derive_status(
                     kind=kind, voided=False, reason_needs_credit_note=None, has_credit_note=False
                 )
@@ -544,16 +550,19 @@ class NoveltyService:
           it into no novelty (it resolves itself if it had no reason yet).
         - A kept line the warehouse no longer has (its document was voided) is marked
           ``anulada``, never deleted; it comes back if the line does.
+        - Then every other kept novelty is put on the side of the threshold in force
+          (2026-12-09): the first run with ±1 % resolves the old differences within it.
 
         Returns:
             Mapping[str, Any]: What the run did (:class:`SyncReport`).
         """
 
         since, until = self.sync_window()
+        threshold = await self.thresholds.novelty_threshold()
         if since > until:
             return SyncReport(since, until, 0, 0, 0, 0, 0, 0).as_dict()
         window = await self.source.lines(since, until)
-        lines: list[EntryLine] = with_status(window.lines, self.threshold)
+        lines: list[EntryLine] = with_status(window.lines, threshold)
         if not window.previous_from_warehouse:
             lines = fill_previous_prices(lines)
         states = {
@@ -599,6 +608,9 @@ class NoveltyService:
                         )
                     )
         await self.repository.apply_sync(created, changed, self.clock())
+        moved = reclassified(await self.repository.kept_differences(), threshold)
+        if moved:
+            await self.repository.apply_sync([], moved, self.clock())
         restored = sum(1 for change in changed if change.event == EVENT_RESTORED)
         refreshed = sum(1 for change in changed if change.line is not None)
         return SyncReport(
@@ -610,6 +622,7 @@ class NoveltyService:
             refreshed=refreshed,
             voided=voided,
             restored=restored,
+            reclassified=len(moved),
         ).as_dict()
 
 

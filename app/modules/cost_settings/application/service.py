@@ -1,4 +1,4 @@
-"""Ajuste de costos: read and change the cost rules of the quoter (module ``ajuste-costos``).
+"""Ajuste de criterios: read and change the cost rules of the quoter (module ``ajuste-costos``).
 
 ``read`` sees the parameters, the supplier branch rules and their history; ``manage``
 changes them. Every change is stored with what it was, who and when. The quoter reads the
@@ -21,6 +21,7 @@ from uuid import UUID, uuid4
 from app.core.errors import ForbiddenError, InvalidInputError, NotFoundError
 from app.modules.cost_settings.domain.entities import (
     BRANCH_RULE,
+    INCREMENT_GENERAL,
     PARAMETER,
     PARAMETER_SPECS,
     PARAMETERS,
@@ -39,6 +40,9 @@ from app.modules.quotations.domain import pricing
 # Seconds the quoter keeps the rules in force before reading them again.
 CACHE_SECONDS = 30.0
 NOTE_LENGTH = 500
+# The history this screen shows: Costos keeps its own parameters in the same tables
+# (``parametro_costos``, 2026-12-09) and they are not BI's.
+OWN_ENTITIES = (PARAMETER, BRANCH_RULE)
 _NIT = re.compile(r"^\d{5,15}$")
 _CODE = re.compile(r"^[0-9A-Za-z]{1,10}$")
 # One process, one snapshot: every request of the quoter shares it.
@@ -116,9 +120,9 @@ class CostSettingsService:
 
     async def _require(self, principal: Principal, manage: bool = False) -> None:
         if manage and not await self.can_manage(principal):
-            raise ForbiddenError("Solo quien gestiona el ajuste de costos lo cambia")
+            raise ForbiddenError("Solo quien gestiona el ajuste de criterios lo cambia")
         if not manage and not await self.can_read(principal):
-            raise ForbiddenError("No tienes acceso al ajuste de costos")
+            raise ForbiddenError("No tienes acceso al ajuste de criterios")
 
     # ------------------------------------------------------------ the engine
 
@@ -148,6 +152,12 @@ class CostSettingsService:
         settings = await self.current()
         return settings.value(THRESHOLD), settings.cost_factors()
 
+    async def general_increment(self) -> Decimal:
+        """The increment on the cost of the General lists in force (0.004: 0,4 % more), for
+        the suggested prices of the increase notices (2026-12-09)."""
+
+        return (await self.current()).value(INCREMENT_GENERAL)
+
     # ------------------------------------------------------------ the screen
 
     async def _parameters(self) -> tuple[Parameter, ...]:
@@ -169,13 +179,13 @@ class CostSettingsService:
         return Overview(
             parameters=await self._parameters(),
             rules=tuple(await self.repository.rules()),
-            changes=tuple(await self.repository.changes()),
+            changes=tuple(await self.repository.changes(entities=OWN_ENTITIES)),
             can_manage=await self.can_manage(principal),
         )
 
     async def changes(self, principal: Principal, limit: int = 50) -> list[Change]:
         await self._require(principal)
-        return await self.repository.changes(min(max(limit, 1), 200))
+        return await self.repository.changes(min(max(limit, 1), 200), entities=OWN_ENTITIES)
 
     async def set_parameters(
         self, principal: Principal, values: Mapping[str, Any], note: str | None = None

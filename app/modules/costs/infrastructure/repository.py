@@ -28,9 +28,11 @@ from app.modules.costs.domain.novelties import (
     EVENT_CREDIT_NOTE_REMOVED,
     EVENT_DETECTED,
     EVENT_REASON,
+    NO_LONGER,
     NOVELTY_STATUSES,
     WITHOUT_QUOTATION,
     CreditNote,
+    KeptDifference,
     Novelty,
     NoveltyEvent,
     NoveltyFilters,
@@ -654,6 +656,16 @@ class SqlAlchemyNoveltyRepository:
                 await session.execute(self._states().where(N.entry_date.between(since, until)))
             ).all()
         return [NoveltyState(*row) for row in rows]
+
+    async def kept_differences(self) -> list[KeptDifference]:
+        """Every kept novelty that is or was a difference, not voided, with its stored
+        difference: what a change of the threshold reclassifies."""
+
+        statement = self._states().add_columns(N.difference_pct)
+        statement = statement.where(N.kind.in_((DIFFERENCE, NO_LONGER)), N.voided.is_(False))
+        async with self.database.session_factory() as session:
+            rows = (await session.execute(statement)).all()
+        return [KeptDifference(NoveltyState(*row[:-1]), row[-1]) for row in rows]
 
     async def states_with_reason(self, reason_id: UUID) -> list[NoveltyState]:
         """What decides the status of the novelties that carry a reason."""

@@ -1,4 +1,4 @@
-"""Ajuste de costos: the parameters, the supplier branch rules, their history and access."""
+"""Ajuste de criterios: the parameters, the supplier branch rules, their history and access."""
 
 from __future__ import annotations
 

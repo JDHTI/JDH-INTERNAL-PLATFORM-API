@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from datetime import datetime
 from decimal import Decimal
 from typing import Protocol
@@ -35,7 +35,9 @@ class CostSettingsRepository(Protocol):
 
     async def delete_rule(self, rule_id: UUID, change: Change) -> None: ...
 
-    async def changes(self, limit: int = 50) -> list[Change]: ...
+    async def changes(self, limit: int = 50, entities: Sequence[str] | None = None) -> list[Change]:
+        """The latest changes; only those of ``entities`` when given."""
+        ...
 
 
 class ManagerPolicy(Protocol):

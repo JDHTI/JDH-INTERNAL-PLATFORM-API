@@ -195,6 +195,8 @@ class SqlAlchemyPriceIncreaseRepository:
         conditions = []
         if filters.sku:
             conditions.append(P.sku == filters.sku.strip())
+        if filters.skus:
+            conditions.append(P.sku.in_(list(filters.skus)))
         if filters.status:
             conditions.append(P.status == filters.status)
         if filters.pending is True:

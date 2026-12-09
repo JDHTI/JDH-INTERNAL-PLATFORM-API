@@ -93,7 +93,7 @@ Si alguno de los puertos publicados ya está ocupado, cambia los valores
   la actualización de Clientes y Productos en el DWH (dwh-api), la sigue en segundo plano y avisa
   en la campana a quien la lanzó. Ver
   [`docs/actualizacion-maestros.md`](docs/actualizacion-maestros.md).
-- El ajuste de costos (BI) vive en `/api/v1/cost-settings`: el factor de costo por familia, el
+- El ajuste de criterios (BI) vive en `/api/v1/cost-settings`: el factor de costo por familia, el
   umbral de negociación y la sucursal del proveedor por C.O. (Team Foods en Antioquia, Lactalis
   en Centro), con su historial. Ver [`docs/ajuste-costos.md`](docs/ajuste-costos.md).
 - El nivel de servicio (Abastecimiento) vive en `/api/v1/service-level`: las líneas de los
@@ -121,7 +121,8 @@ Si alguno de los puertos publicados ya está ocupado, cambia los valores
   calles con openrouteservice; ver [`docs/mapa-comercial.md`](docs/mapa-comercial.md).
 - Costos (Abastecimiento) vive en `/api/v1/costs`: las entradas de compra del DWH contra la
   cotización vigente en su fecha, sus novedades con un motivo y la nota crédito del proveedor,
-  y las alzas que envían los proveedores; reemplaza el aplicativo «Control de Precios JDH». Ver
+  y las alzas que envían los proveedores; reemplaza el aplicativo «Control de Precios JDH». Su
+  «Ajuste de criterios» fija el umbral de novedad (±1 %). Ver
   [`docs/costos.md`](docs/costos.md).
 - El directorio de empleados vive en `/api/v1/directory` (lectura para toda persona
   autenticada) y `/api/v1/directory/admin` (administradores): copia nocturna de Entra

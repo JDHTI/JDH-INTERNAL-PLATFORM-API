@@ -1,4 +1,4 @@
-"""The quoter takes its threshold and cost factors from Ajuste de costos, and a price set
+"""The quoter takes its threshold and cost factors from Ajuste de criterios, and a price set
 from a margin never lands under it (2026-11-25)."""
 
 from __future__ import annotations

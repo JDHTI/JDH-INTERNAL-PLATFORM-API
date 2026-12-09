@@ -12,7 +12,9 @@ from decimal import Decimal
 from zoneinfo import ZoneInfo
 
 from app.core.errors import DependencyUnavailableError, InvalidInputError
+from app.modules.costs.application.settings import threshold_source
 from app.modules.costs.domain.entries import (
+    DEFAULT_THRESHOLD,
     ENTRY_SORTS,
     ENTRY_STATUSES,
     NOVELTY_STATUSES,
@@ -29,7 +31,12 @@ from app.modules.costs.domain.entries import (
     same_supplier,
     with_status,
 )
-from app.modules.costs.domain.ports import EntrySource, EntryWindow, NoveltyRepository
+from app.modules.costs.domain.ports import (
+    EntrySource,
+    EntryWindow,
+    NoveltyRepository,
+    ThresholdSource,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -48,6 +55,8 @@ class _Cached:
     fetched_at: datetime
     lines: list[EntryLine]
     previous_from_warehouse: bool
+    # The threshold the lines' statuses were worked out with.
+    threshold: Decimal = DEFAULT_THRESHOLD
 
 
 @dataclass
@@ -152,7 +161,7 @@ class EntryAnalysisService:
         self,
         source: EntrySource,
         novelties: NoveltyRepository,
-        threshold: Decimal,
+        threshold: Decimal | ThresholdSource,
         max_range_days: int,
         cache_seconds: int,
         cache: EntryCache | None = None,
@@ -164,7 +173,8 @@ class EntryAnalysisService:
         Args:
             source (EntrySource): The warehouse's entries and quotations.
             novelties (NoveltyRepository): What the platform keeps of the lines.
-            threshold (Decimal): Largest relative difference that is no novelty (0.001).
+            threshold (Decimal | ThresholdSource): Largest relative difference that is no
+                novelty: «Ajuste de criterios» (±1 % by default), or a fixed number.
             max_range_days (int): Longest period one request reads.
             cache_seconds (int): How long a period's lines are kept before reading again.
             cache (EntryCache | None): The process-wide cache.
@@ -174,7 +184,7 @@ class EntryAnalysisService:
 
         self.source = source
         self.novelties = novelties
-        self.threshold = threshold
+        self.thresholds = threshold_source(threshold)
         self.max_range_days = max_range_days
         self.cache_seconds = cache_seconds
         self.cache = cache or EntryCache()
@@ -197,21 +207,26 @@ class EntryAnalysisService:
         return start, end
 
     async def _lines(self, window: Window) -> _Cached:
+        threshold = await self.thresholds.novelty_threshold()
         cached = self.cache.windows.get(window)
         now = self.monotonic()
         if cached is not None and now - cached.loaded < self.cache_seconds:
-            return cached
+            return self._at(cached, threshold)
         lock = self.cache.locks.setdefault(window, asyncio.Lock())
         async with lock:
             cached = self.cache.windows.get(window)
             if cached is not None and self.monotonic() - cached.loaded < self.cache_seconds:
-                return cached
+                return self._at(cached, threshold)
             read: EntryWindow = await self.source.lines(*window)
-            lines = with_status(read.lines, self.threshold)
+            lines = with_status(read.lines, threshold)
             if not read.previous_from_warehouse:
                 lines = fill_previous_prices(lines)
             cached = _Cached(
-                self.monotonic(), datetime.now(UTC), lines, read.previous_from_warehouse
+                self.monotonic(),
+                datetime.now(UTC),
+                lines,
+                read.previous_from_warehouse,
+                threshold,
             )
             if window not in self.cache.windows and len(self.cache.windows) >= MAX_CACHED_WINDOWS:
                 oldest = next(iter(self.cache.windows))
@@ -219,6 +234,16 @@ class EntryAnalysisService:
                 self.cache.locks.pop(oldest, None)
             self.cache.windows[window] = cached
             return cached
+
+    @staticmethod
+    def _at(cached: _Cached, threshold: Decimal) -> _Cached:
+        """The kept lines with their statuses against ``threshold``: a new one in
+        «Ajuste de criterios» works the statuses out again without reading the warehouse."""
+
+        if cached.threshold != threshold:
+            cached.lines = with_status(cached.lines, threshold)
+            cached.threshold = threshold
+        return cached
 
     async def options(self, since: date | None, until: date | None) -> FilterOptions:
         """The operation centers and warehouses with entries in the period (the analysis'
@@ -298,6 +323,7 @@ class EntryAnalysisService:
             counts=counts,
             fetched_at=cached.fetched_at,
             previous_from_warehouse=cached.previous_from_warehouse,
+            threshold=cached.threshold,
         )
 
 

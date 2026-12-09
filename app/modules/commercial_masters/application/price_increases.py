@@ -16,12 +16,22 @@ import logging
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, replace
 from datetime import UTC, date, datetime
+from decimal import Decimal
+from typing import Protocol
 from uuid import UUID
 from zoneinfo import ZoneInfo
 
 from app.core.errors import DependencyUnavailableError, ForbiddenError, InvalidInputError
+from app.modules.commercial_masters.domain.increase_notice import (
+    MAX_REFERENCES,
+    latest_by_regional,
+    notice_price,
+    row_change,
+    row_label,
+)
 from app.modules.commercial_masters.domain.ports import ManagerPolicy, PlacementSource
 from app.modules.commercial_masters.domain.price_increase_analysis import (
+    DEFAULT_PERIOD,
     MOVEMENTS,
     PERIODS,
     SORTS,
@@ -50,6 +60,13 @@ from app.modules.commercial_masters.domain.price_increases import (
     UploadReport,
     place_options,
     scope_of,
+)
+from app.modules.commercial_masters.infrastructure.increase_notice_file import (
+    LOADED,
+    PENDING,
+    NoticeRow,
+    notice_name,
+    notice_workbook,
 )
 from app.modules.commercial_masters.infrastructure.price_increases_file import (
     PriceIncreaseFileReader,
@@ -127,6 +144,52 @@ def numbered(rows: Sequence[FileRow]) -> dict[str, FileRow]:
 
 
 @dataclass(frozen=True)
+class AnalysisSelection:
+    """References picked in the analysis: these ``skus``, or every one of the analysis'
+    filters (``all``: period, search, supplier, movement, center, installation)."""
+
+    skus: tuple[str, ...] = ()
+    all: bool = False
+    period: str = DEFAULT_PERIOD
+    since: date | None = None
+    until: date | None = None
+    q: str | None = None
+    supplier: str | None = None
+    movement: str | None = None
+    co: str | None = None
+    installation: str | None = None
+
+
+@dataclass(frozen=True)
+class PickedReferences:
+    """What a selection of the analysis resolves to."""
+
+    skus: tuple[str, ...]
+    since: date | None
+    until: date | None
+    scope: Scope | None
+
+
+@dataclass(frozen=True)
+class AnalysisNotice:
+    """The notice workbook of the analysis and what it has."""
+
+    name: str
+    content: bytes
+    rows: int
+    # Increases in it SIESA does not have yet.
+    pending: int
+    # The raise on the cost its prices carry (0.004: 0,4 %); ``None`` when not asked.
+    increment: Decimal | None = None
+
+
+class CostIncrement(Protocol):
+    """The quoter's increment on the cost of the General lists (module ``ajuste-costos``)."""
+
+    async def general_increment(self) -> Decimal: ...
+
+
+@dataclass(frozen=True)
 class SystemDateResult:
     """How many picked increases got SIESA's date, and how many were left as they were
     (already dated, or in an open SIESA load)."""
@@ -147,6 +210,7 @@ class PriceIncreaseService:
         placements: PlacementSource | None = None,
         reader: PriceIncreaseFileReader | None = None,
         max_upload_bytes: int = 20 * 1024 * 1024,
+        increment: CostIncrement | None = None,
     ) -> None:
         """Create the service.
 
@@ -160,9 +224,12 @@ class PriceIncreaseService:
                 warehouse's inventory), for the operation center and installation filters.
             reader (PriceIncreaseFileReader | None): Reads the area's workbook.
             max_upload_bytes (int): Largest workbook accepted.
+            increment (CostIncrement | None): The quoter's increment on the cost of the
+                General lists, which a notice of the analysis may add to its prices (0,4 %).
         """
 
         self.repository = repository
+        self.increment = increment
         self.managers = managers
         self.today = today
         self.cache = cache or AnalysisCache()
@@ -272,17 +339,9 @@ class PriceIncreaseService:
 
         if page < 1 or not 1 <= size <= MAX_PAGE_SIZE:
             raise InvalidInputError(f"Página inválida; el tamaño máximo es {MAX_PAGE_SIZE}")
-        if period not in PERIODS:
-            raise InvalidInputError("Periodo desconocido: 1m, 12m, 24m o all")
-        if since and until and since > until:
-            raise InvalidInputError("La fecha inicial es posterior a la final")
-        if movement is not None and movement not in MOVEMENTS:
-            raise InvalidInputError("Movimiento desconocido: subio, bajo o estable")
         if sort not in SORTS:
             raise InvalidInputError("Orden desconocido")
-        window: Window = (
-            (since, until) if since or until else (period_start(period, self.today()), None)
-        )
+        window = self._window(period, since, until, movement)
         scope = await self.scope(co, installation)
         rows, analyses = await self._analyzed(window, scope, co, installation)
         searched = [item for item in analyses if matches(item, q, None, supplier)]
@@ -302,6 +361,103 @@ class PriceIncreaseService:
             since=window[0],
             until=window[1],
         )
+
+    def _window(
+        self, period: str, since: date | None, until: date | None, movement: str | None
+    ) -> Window:
+        """The days of a period of the analysis.
+
+        Raises:
+            InvalidInputError: Unknown period or movement, or a range that ends before it
+                starts.
+        """
+
+        if period not in PERIODS:
+            raise InvalidInputError("Periodo desconocido: 1m, 12m, 24m o all")
+        if since and until and since > until:
+            raise InvalidInputError("La fecha inicial es posterior a la final")
+        if movement is not None and movement not in MOVEMENTS:
+            raise InvalidInputError("Movimiento desconocido: subio, bajo o estable")
+        return (since, until) if since or until else (period_start(period, self.today()), None)
+
+    async def picked_references(self, selection: AnalysisSelection) -> PickedReferences:
+        """The references a selection of the analysis takes (2026-12-09): the ones picked,
+        or every one its filters show (as :meth:`analysis` lists them), with its period and
+        the rows its center or installation keeps.
+
+        Raises:
+            InvalidInputError: A bad period or movement, nothing picked, or more than
+                :data:`MAX_REFERENCES`.
+            DependencyUnavailableError: A center or installation and the warehouse is down.
+        """
+
+        window = self._window(
+            selection.period, selection.since, selection.until, selection.movement
+        )
+        scope = await self.scope(selection.co, selection.installation)
+        if selection.all:
+            _, analyses = await self._analyzed(window, scope, selection.co, selection.installation)
+            skus = [
+                item.sku
+                for item in analyses
+                if matches(item, selection.q, selection.movement, selection.supplier)
+            ]
+        else:
+            skus = [sku.strip() for sku in selection.skus if sku and sku.strip()]
+        picked = tuple(dict.fromkeys(skus))
+        if not picked:
+            raise InvalidInputError("Elige al menos una referencia")
+        if len(picked) > MAX_REFERENCES:
+            raise InvalidInputError(
+                f"Se toman hasta {MAX_REFERENCES} referencias a la vez; filtra un poco más"
+            )
+        return PickedReferences(picked, window[0], window[1], scope)
+
+    async def analysis_notice(
+        self, selection: AnalysisSelection, *, add_increment: bool = False
+    ) -> AnalysisNotice:
+        """«Comunicado Alza de precios» of the references picked in the analysis
+        (2026-12-09): of each one, its latest increase of the period per regional, wherever
+        it came from (:mod:`..domain.increase_notice`). With ``add_increment`` the prices
+        carry the quoter's increment on the cost of the General lists (0,4 %).
+
+        Raises:
+            InvalidInputError: As :meth:`picked_references`, the increment asked for and not
+                available, or no increase of the picked references in the period.
+            DependencyUnavailableError: A center or installation and the warehouse is down.
+        """
+
+        increment: Decimal | None = None
+        if add_increment:
+            if self.increment is None:
+                raise InvalidInputError("El incremento de costo de las listas no está disponible")
+            increment = await self.increment.general_increment()
+        picked = await self.picked_references(selection)
+        rows = await self.repository.export_rows(
+            PriceIncreaseFilters(skus=picked.skus, scope=picked.scope)
+        )
+        chosen = latest_by_regional(rows, picked.since, picked.until)
+        if not chosen:
+            raise InvalidInputError("Las referencias elegidas no tienen alzas en el periodo")
+        margins = await self.repository.list_margins(sorted({row.values.sku for row in chosen}))
+        lines = [
+            NoticeRow(
+                increased_on=row.values.increased_on,
+                loaded_on=row.values.system_updated_on,
+                state=LOADED if row.values.system_updated_on else PENDING,
+                sku=row.values.sku,
+                supplier=" - ".join(part for part in (row.supplier_code, row.supplier_name) if part)
+                or None,
+                description=row.description,
+                variation_pct=row_change(row.values),
+                analysis=row_label(row.values),
+                price=notice_price(row.values, margins, increment),
+            )
+            for row in chosen
+        ]
+        pending = sum(1 for row in chosen if row.values.system_updated_on is None)
+        content = await asyncio.to_thread(notice_workbook, lines)
+        return AnalysisNotice(notice_name(self.today()), content, len(lines), pending, increment)
 
     async def _analyzed(
         self,
@@ -477,4 +633,12 @@ class PriceIncreaseService:
         return await self.repository.get(increase_id)
 
 
-__all__ = ["MAX_DATED_AT_ONCE", "MAX_PAGE_SIZE", "PriceIncreaseService", "SystemDateResult"]
+__all__ = [
+    "MAX_DATED_AT_ONCE",
+    "MAX_PAGE_SIZE",
+    "AnalysisNotice",
+    "AnalysisSelection",
+    "PickedReferences",
+    "PriceIncreaseService",
+    "SystemDateResult",
+]

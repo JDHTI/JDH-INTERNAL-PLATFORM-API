@@ -1,4 +1,4 @@
-"""Endpoints of Ajuste de costos (``/cost-settings``, module ``ajuste-costos``)."""
+"""Endpoints of Ajuste de criterios (``/cost-settings``, module ``ajuste-costos``)."""
 
 from __future__ import annotations
 

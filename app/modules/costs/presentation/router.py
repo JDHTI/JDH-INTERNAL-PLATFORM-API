@@ -24,6 +24,7 @@ from app.modules.costs.application.novelties import (
     UploadedFile,
 )
 from app.modules.costs.application.novelties import MAX_PAGE_SIZE as NOVELTIES_MAX_PAGE
+from app.modules.costs.application.settings import CostsSettingsService, SettingsOverview
 from app.modules.costs.domain.entries import (
     ENTRY_STATUS_LABELS,
     EntryFilters,
@@ -31,7 +32,7 @@ from app.modules.costs.domain.entries import (
     EntryRow,
     FilterOptions,
 )
-from app.modules.costs.domain.modules import ENTRIES, MODULE_KEYS, NOVELTIES
+from app.modules.costs.domain.modules import ENTRIES, MODULE_KEYS, NOVELTIES, SETTINGS
 from app.modules.costs.domain.novelties import (
     KIND_LABELS,
     NOVELTY_STATUS_LABELS,
@@ -46,7 +47,9 @@ router = APIRouter()
 _ENTRIES_GATE = Depends(require_permission(ENTRIES))
 _NOVELTIES_GATE = Depends(require_permission(NOVELTIES))
 _EITHER_GATE = Depends(require_permission(ENTRIES, NOVELTIES))
+_SETTINGS_GATE = Depends(require_permission(SETTINGS))
 _access = Depends(Provide[ApplicationContainer.v1_container.cost_access])
+_settings_service = Depends(Provide[ApplicationContainer.v1_container.costs_settings_service])
 _entries = Depends(Provide[ApplicationContainer.v1_container.cost_entry_service])
 _novelties = Depends(Provide[ApplicationContainer.v1_container.cost_novelty_service])
 _principal = Depends(get_current_principal)
@@ -356,6 +359,128 @@ def _detail(novelty: Novelty) -> NoveltyDetailResponse:
     )
 
 
+class SettingsParameterResponse(BaseModel):
+    key: str
+    label: str
+    description: str
+    # ``porcentaje``: a fraction (0.01 is ±1 %).
+    unit: str
+    minimum: Decimal
+    maximum: Decimal
+    value: Decimal
+    default: Decimal
+    # True while nobody set it: the value is the default.
+    is_default: bool
+    updated_by: str | None
+    updated_at: datetime | None
+
+
+class SettingsChangeResponse(BaseModel):
+    id: UUID
+    ref: str
+    before: dict[str, Any] | None
+    after: dict[str, Any] | None
+    note: str | None
+    actor: str
+    at: datetime
+
+
+class SettingsResponse(BaseModel):
+    """«Ajuste de criterios»: the parameters, their latest changes and, read only, BI's
+    increment on the cost of the General lists (0.004 is 0,4 %; module ``ajuste-costos``)."""
+
+    parameters: list[SettingsParameterResponse]
+    changes: list[SettingsChangeResponse]
+    can_manage: bool
+    general_increment: Decimal | None
+    # Kept novelties a new threshold moved in or out of it (only after a change).
+    reclassified: int | None = None
+
+
+class SettingsRequest(BaseModel):
+    """New values by key (only those that change); ``note`` says why."""
+
+    values: dict[str, Decimal] = Field(min_length=1, max_length=20)
+    note: str | None = Field(default=None, max_length=500)
+
+
+def _settings(overview: SettingsOverview, reclassified: int | None = None) -> SettingsResponse:
+    return SettingsResponse(
+        parameters=[
+            SettingsParameterResponse(
+                key=item.spec.key,
+                label=item.spec.label,
+                description=item.spec.description,
+                unit=item.spec.unit,
+                minimum=item.spec.minimum,
+                maximum=item.spec.maximum,
+                value=item.value,
+                default=item.default,
+                is_default=item.is_default,
+                updated_by=item.updated_by,
+                updated_at=item.updated_at,
+            )
+            for item in overview.parameters
+        ],
+        changes=[
+            SettingsChangeResponse(
+                id=change.id,
+                ref=change.ref,
+                before=change.before,
+                after=change.after,
+                note=change.note,
+                actor=change.actor,
+                at=change.at,
+            )
+            for change in overview.changes
+        ],
+        can_manage=overview.can_manage,
+        general_increment=overview.general_increment,
+        reclassified=reclassified,
+    )
+
+
+# --- Ajuste de criterios (2026-12-09) ---
+
+
+@router.get(
+    "/settings",
+    dependencies=[_SETTINGS_GATE],
+    response_model=SettingsResponse,
+    summary="The parameters of Costos",
+)
+@inject
+async def settings(
+    principal: Principal = _principal,
+    service: CostsSettingsService = _settings_service,
+) -> SettingsResponse:
+    """The novelty threshold of the entries in force (±1 % by default), its latest changes and
+    BI's increment on the cost of the General lists, read only."""
+
+    return _settings(await service.overview(principal))
+
+
+@router.put(
+    "/settings",
+    dependencies=[_SETTINGS_GATE],
+    response_model=SettingsResponse,
+    summary="Change the parameters of Costos",
+)
+@inject
+async def update_settings(
+    body: SettingsRequest,
+    principal: Principal = _principal,
+    service: CostsSettingsService = _settings_service,
+) -> SettingsResponse:
+    """``configuracion-costos: manage``. Each value within its range; a new novelty threshold
+    reclassifies the kept novelties at once (``reclassified``): within it a line is correct and
+    resolves itself when it has no reason, beyond it a line is pending again. 422 if a key is
+    unknown, a value is out of range or nothing changes."""
+
+    result = await service.set_parameters(principal, body.values, body.note)
+    return _settings(result.overview, result.reclassified)
+
+
 # --- Permissions and reasons ---
 
 
@@ -375,6 +500,7 @@ async def permissions(
                 can_read=modules[key].can_read, can_manage=modules[key].can_manage
             )
             for key in MODULE_KEYS
+            if key in modules
         },
         can_set_reasons=modules[ENTRIES].can_manage or modules[NOVELTIES].can_manage,
     )
@@ -489,7 +615,7 @@ async def entries(
         counts=result.counts,
         fetched_at=result.fetched_at,
         previous_from_warehouse=result.previous_from_warehouse,
-        threshold=service.threshold,
+        threshold=result.threshold,
     )
 
 
