@@ -611,9 +611,66 @@ def _add_checks(
         check.add(target)
 
 
+ERRORS_HEADER = "Errores"
+
+
+def errors_workbook(header: Sequence[Any], failed: Sequence[tuple[Sequence[Any], str]]) -> bytes:
+    """The rows of a load that had errors (2026-12-09), to fix and upload again.
+
+    The file's own header and each row's cells as they came, plus «Errores» with every reason
+    of the row (an unknown column, so the load ignores it). A cell Excel showed as a percentage
+    keeps that format, so a margin reads the same when uploaded again.
+
+    Args:
+        header (Sequence[Any]): The header row of the file.
+        failed (Sequence[tuple[Sequence[Any], str]]): Each row with errors and its reasons.
+
+    Returns:
+        bytes: The ``.xlsx``.
+    """
+
+    workbook = openpyxl.Workbook()
+    sheet = workbook.active
+    sheet.title = "Filas con error"
+    width = max([len(header), *(len(row) for row, _ in failed)])
+    titles = [header[i] if i < len(header) else None for i in range(width)] + [ERRORS_HEADER]
+    sheet.append(["" if title is None else str(title).strip() for title in titles])
+    for cell in sheet[1]:
+        cell.font = Font(bold=True)
+    sheet.cell(row=1, column=width + 1).fill = _fill("F8CBAD")
+    for number, (row, reasons) in enumerate(failed, start=2):
+        for column in range(width):
+            value = row[column] if column < len(row) else None
+            if value is None:
+                continue
+            cell = sheet.cell(row=number, column=column + 1, value=_written(value))
+            if isinstance(value, cells.PercentCell):
+                cell.number_format = _PERCENT_FORMAT
+        sheet.cell(row=number, column=width + 1, value=reasons)
+    sheet.column_dimensions[get_column_letter(width + 1)].width = 80
+    sheet.freeze_panes = "A2"
+    output = io.BytesIO()
+    workbook.save(output)
+    return output.getvalue()
+
+
+def _written(value: Any) -> Any:
+    """A value openpyxl can write (a percentage marker as its plain number)."""
+
+    if isinstance(value, cells.PercentCell):
+        return float(value)
+    if isinstance(value, int | float | Decimal | str | bool) or value is None:
+        return value
+    if hasattr(value, "isoformat"):
+        return value
+    return str(value)
+
+
 __all__ = [
+    "ERRORS_HEADER",
     "SpreadsheetSupportReader",
     "column_requirements",
+    "errors_workbook",
     "template_headers",
     "template_workbook",
 ]

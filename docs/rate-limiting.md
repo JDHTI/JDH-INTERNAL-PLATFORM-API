@@ -570,6 +570,7 @@ Agregar una `Rule` en `app/core/rate_policy.py` y regenerar la tabla de abajo co
 | `POST` | `/v1/supplier-supports/bulk/groups` | `relaxed` |  |
 | `POST` | `/v1/supplier-supports/bulk/jobs` | `relaxed` |  |
 | `GET` | `/v1/supplier-supports/bulk/jobs/{job_id}` | `read` |  |
+| `GET` | `/v1/supplier-supports/bulk/jobs/{job_id}/errors` | `read` |  |
 | `GET` | `/v1/supplier-supports/bulk/template` | `read` |  |
 | `GET` | `/v1/supplier-supports/business-groups` | `read` |  |
 | `POST` | `/v1/supplier-supports/by-group` | `relaxed` |  |

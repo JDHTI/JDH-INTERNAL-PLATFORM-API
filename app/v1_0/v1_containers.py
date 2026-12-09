@@ -277,7 +277,10 @@ from app.modules.supplier_supports.application.service import SupplierSupportSer
 from app.modules.supplier_supports.infrastructure.attachments_repository import (
     SqlAlchemyAttachmentRepository,
 )
-from app.modules.supplier_supports.infrastructure.bulk_file import SpreadsheetSupportReader
+from app.modules.supplier_supports.infrastructure.bulk_file import (
+    SpreadsheetSupportReader,
+    errors_workbook,
+)
 from app.modules.supplier_supports.infrastructure.bulk_job_store import RedisBulkJobStore
 from app.modules.supplier_supports.infrastructure.costs import (
     SqlAlchemyCostRepository,
@@ -1488,6 +1491,7 @@ class V1Container(containers.DeclarativeContainer):
         max_rows=config.supplier_supports.max_bulk_rows,
         quiet_hours=supplier_support_quiet_hours,
         costs=supplier_support_cost_service,
+        errors_writer=providers.Object(errors_workbook),
     )
     # The same load in the background (2026-12-04): a 20,000-row file outlasts the 30 s the
     # infrastructure proxy waits for a request. Its jobs live in Redis for a day.

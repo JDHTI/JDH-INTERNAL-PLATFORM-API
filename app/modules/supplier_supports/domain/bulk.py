@@ -127,7 +127,8 @@ class BulkReport:
     """What a file would do (simulation) or did (``applied``).
 
     The load is all or nothing: with any ``errors`` nothing is saved, even when asked to apply
-    (``blocked``). Each valid row creates a support, updates the one with its key or leaves it
+    (``blocked``), unless ``skip_invalid``: then the rows without errors load and the others
+    are left out. Each valid row creates a support, updates the one with its key or leaves it
     as it is.
     """
 
@@ -170,3 +171,13 @@ class BulkReport:
     # cost the load saved, and those the DWH has no cost for.
     costs_assigned: int = 0
     costs_missing: int = 0
+    # Partial load (2026-12-09): with ``skip_invalid`` the rows with errors are left out and the
+    # rest load. ``rows_to_apply``: file rows that load (or loaded, once ``applied``);
+    # ``excluded_rows``: rows left out for their errors. With rows left out ``expire_missing``
+    # closes nothing (``expire_missing_skipped``).
+    skip_invalid: bool = False
+    rows_to_apply: int = 0
+    excluded_rows: int = 0
+    expire_missing_skipped: bool = False
+    # Whether the rows with errors can be downloaded as a workbook (there are errors).
+    has_errors_file: bool = False
