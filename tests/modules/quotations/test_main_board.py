@@ -37,9 +37,9 @@ def _floor(line) -> Decimal | None:
 
 
 def _trend(line, trend: str) -> bool:
-    """As the board's SQL: under the floor goes up, else down; a falling cost that has not
-    settled is «transicion», not «baja» (2026-12-04); without a current price or a minimum
-    price, no trend."""
+    """As the board's SQL: under the floor goes up; at or over it, an old dearer lot is
+    «transicion» (2026-12-04), a margin more than half a point over the target «baja» and the
+    rest «estable» (2026-12-09); without a current price or a minimum price, no trend."""
 
     floor = _floor(line)
     if line.last_price is None or floor is None:
@@ -48,7 +48,13 @@ def _trend(line, trend: str) -> bool:
         return line.last_price < floor
     if line.last_price < floor:
         return False
-    return line.cost_transition if trend == "transicion" else not line.cost_transition
+    if trend == "transicion":
+        return line.cost_transition
+    if line.cost_transition:
+        return False
+    margin, target = line.current_margin_with_support_pct, line.target_margin_pct
+    over = margin is not None and target is not None and margin > target + TOLERANCE
+    return over if trend == "baja" else not over
 
 
 def _chip(line, chip: str) -> bool:
@@ -429,21 +435,24 @@ async def test_the_board_breaks_the_stock_down_by_warehouse_and_filters_by_it(
 
 async def test_the_trend_filter_is_checked_and_reaches_the_keys(board, collaborator) -> None:
     """``trend`` and ``without_list_price`` filter the rows and the keys; the SQL is checked
-    on PostgreSQL in ``test_board_postgres``. «estable» is gone since 2026-11-26."""
+    on PostgreSQL in ``test_board_postgres``. «estable» is back since 2026-12-09: on or under
+    the target, not «baja»."""
 
     await board.build(collaborator, "002")
-    for unknown in ("arriba", "estable"):
+    for unknown in ("arriba", "bajando"):
         with pytest.raises(InvalidInputError, match="Tendencia desconocida"):
             await board.rows(collaborator, BoardFilter(trend=unknown), 1, 50)
     every = await board.keys(collaborator, BoardFilter())
-    rising = await board.keys(collaborator, BoardFilter(trend="sube"))
-    falling = await board.keys(collaborator, BoardFilter(trend="baja"))
-    waiting = await board.keys(collaborator, BoardFilter(trend="transicion"))
-    # Up, down and in transition never overlap, and all are rows of the board.
-    assert not set(rising) & set(falling) and set(rising) | set(falling) <= set(every)
-    assert not set(waiting) & (set(rising) | set(falling)) and set(waiting) <= set(every)
+    groups = [
+        set(await board.keys(collaborator, BoardFilter(trend=trend)))
+        for trend in ("sube", "baja", "estable", "transicion")
+    ]
+    # The four trends never overlap, and all are rows of the board.
+    for index, group in enumerate(groups):
+        assert group <= set(every)
+        assert not any(group & other for other in groups[index + 1 :])
     unpriced = await board.keys(collaborator, BoardFilter(without_list_price=True))
-    assert not set(unpriced) & (set(rising) | set(falling))
+    assert not set(unpriced) & set().union(*groups)
 
 
 async def test_the_board_hides_what_is_out_of_stock_and_small_rises(
@@ -466,12 +475,20 @@ async def test_the_board_hides_what_is_out_of_stock_and_small_rises(
         min_margin_pct=Decimal("0.18"),
         min_price=Decimal("1000"),
         new_price=None,
+        target_margin_pct=Decimal("0.20"),
+        current_margin_with_support_pct=Decimal("0.30"),
     )
     # 820 / 0.82 = 1000: the minimum price, the floor.
     assert _chip(replace(line, last_price=Decimal("999")), "alza")
     assert _trend(replace(line, last_price=Decimal("999")), "sube")
     assert _trend(replace(line, last_price=Decimal("1000")), "baja")
     assert not _chip(replace(line, last_price=Decimal("1000")), "alza")
+    # 2026-12-09: on the target (or half a point over it) it is «estable», not «baja».
+    on_target = replace(
+        line, last_price=Decimal("1030"), current_margin_with_support_pct=Decimal("0.205")
+    )
+    assert _trend(on_target, "estable") and not _trend(on_target, "baja")
+    assert _chip(on_target, "objetivo")
     # The new price no longer decides: only the current one against the floor.
     assert _trend(replace(line, last_price=Decimal("999"), new_price=Decimal("2000")), "sube")
     # Without a minimum price (no cost) there is no trend.

@@ -392,7 +392,7 @@ class MainBoardService:
         if filters.chip is not None and filters.chip not in board.CHIPS:
             raise InvalidInputError("Filtro desconocido")
         if filters.trend is not None and filters.trend not in board.TRENDS:
-            raise InvalidInputError("Tendencia desconocida: sube, baja o transicion")
+            raise InvalidInputError("Tendencia desconocida: sube, baja, estable o transicion")
         if filters.sort not in board.SORTS:
             raise InvalidInputError("Orden desconocido")
         unknown = [code for code in filters.lists if code not in self.codes]

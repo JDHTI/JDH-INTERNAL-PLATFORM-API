@@ -19,12 +19,15 @@ from app.modules.quotations.domain.entities import QuotationLine
 REVIEW_CHIPS = ("sin_marcar", "por_validar", "validada", "cargada")
 MARGIN_CHIPS = ("alza", "objetivo", "encima", "alerta")
 CHIPS = REVIEW_CHIPS + MARGIN_CHIPS
-# What goes up and what down (BI, 2026-11-26): the current price under the highest cost at the
-# minimum margin goes up, otherwise down. A row without a current price is in none: it is
-# «sin precio»; one without a cost or a minimum margin, in none either. «transicion»
-# (2026-12-04) takes out of «baja» the rows whose costs do not agree yet: the suggestion
-# keeps their current price (``QuotationLine.cost_transition``).
-TRENDS = ("sube", "baja", "transicion")
+# What goes up and what down (BI, 2026-11-26): the current price under the minimum price goes
+# up. A row without a current price is in none: it is «sin precio»; one without a cost or a
+# minimum margin, in none either. «transicion» (2026-12-04) is a price that would go down but
+# waits for an old dearer lot: the suggestion keeps the current price
+# (``QuotationLine.cost_transition``). Daniel, 2026-12-09: «baja» is only a current price whose
+# margin with support is more than half a point over the target (the «encima» chip) and not in
+# transition; the rest at or over the minimum is «estable». Until then every price at or over
+# the minimum was «baja», even one on target.
+TRENDS = ("sube", "baja", "estable", "transicion")
 NO_LIST_PRICE = "sin_precio"
 # A SKU the list should carry and does not (BI, 2026-12-02): active, in stock in one of the
 # list's warehouses and without a price on the list. It is an added line until SIESA has it.

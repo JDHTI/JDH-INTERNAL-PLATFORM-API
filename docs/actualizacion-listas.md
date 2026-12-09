@@ -79,8 +79,8 @@ que el permiso de un módulo no abre las del otro.
 4. **Costo, impuesto y regla:** los mismos del cotizador (`pricing.py`): el mayor entre la
    cotización del proveedor, el inventario de la bodega de la lista y el alza pendiente, con el
    factor de la familia. Desde el 2026-12-04 el precio sugerido no queda por debajo del precio
-   de la lista mientras inventario, cotización y último alza no coincidan (±2 %): baja una sola
-   vez («Costo en transición» en [cotizador.md](cotizador.md)).
+   de la lista mientras el costo de inventario esté más de 2 % por encima de la cotización (un
+   lote viejo más caro): baja una sola vez («Costo en transición» en [cotizador.md](cotizador.md)).
 5. **Última venta:** sale de `consumo.ventas` en los últimos 12 meses (solo ventas, con cantidad
    y subtotal mayores que cero).
    - Precio = `subtotal / cantidad`. Costo = `costo / cantidad`, porque `ventas.costo` es el
