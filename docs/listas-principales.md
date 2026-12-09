@@ -48,25 +48,31 @@ salen su costo, sus apoyos, su staging y sus archivos. Cada lista se arma o refr
       filas con apoyo cuyo margen ya cubría el mínimo salían en «sube» (1.402 contra 1.001). Con
       el precio mínimo, «sube» es exactamente «margen actual con apoyo bajo el mínimo».
   - `sube`: el precio actual de la lista está **por debajo** del piso.
-  - `baja`: está en el piso o por encima, y sus costos ya coinciden.
-  - `transicion` (2026-12-04): está en el piso o por encima, pero el inventario, la cotización y
-    el último alza todavía no coinciden (±2 %). La sugerencia (`optimal_price`) mantiene el
-    precio actual y la fila trae `cost_transition: true`. Baja una sola vez, cuando coincidan
-    (regla «Costo en transición» en [cotizador.md](cotizador.md)). Antes contaba en `baja`.
+  - `transicion` (2026-12-04): está en el piso o por encima, pero el costo de inventario sigue
+    más de 2 % por encima de la cotización (un lote viejo más caro, regla del 2026-12-09). La
+    sugerencia (`optimal_price`) mantiene el precio actual y la fila trae
+    `cost_transition: true`. Baja una sola vez, cuando se venda el lote (regla «Costo en
+    transición» en [cotizador.md](cotizador.md)).
+  - `baja` (Daniel, 2026-12-09): está en el piso o por encima, no está en transición y su margen
+    con apoyo pasa de 0,5 puntos sobre el objetivo (la misma regla del chip `encima`).
+  - `estable` (2026-12-09): está en el piso o por encima, no está en transición y su margen no
+    pasa de 0,5 puntos sobre el objetivo. Antes toda fila en el piso o por encima contaba en
+    `baja`, aunque estuviera en el objetivo.
   - El chip `alza` es la misma regla que `sube`.
   - Los tres chips de margen reparten las filas que se pueden juzgar:
     - `alza`: bajo el piso;
     - `objetivo`: cubre el piso y su margen no pasa de 0,5 puntos sobre el objetivo; incluye las
       que están bajo el objetivo pero sobre el piso;
     - `encima`: cubre el piso y su margen pasa de 0,5 puntos sobre el objetivo.
-  - **Antes:** la tendencia comparaba el precio nuevo con el actual (`sube`, `baja`, `estable`).
-    Como casi ninguna fila tiene precio nuevo, en producción 26.484 de 26.518 filas salían
-    `estable`. `estable` ya no existe y responde 400.
+  - **Antes del 2026-11-26:** la tendencia comparaba el precio nuevo con el actual (`sube`,
+    `baja`, `estable`). Como casi ninguna fila tiene precio nuevo, en producción 26.484 de
+    26.518 filas salían `estable`. Ese `estable` se quitó, y desde el 2026-12-09 volvió con la
+    regla del margen.
   - Una fila sin precio actual no entra en ninguna tendencia: está en `without_list_price=true`
     (sin precio de lista, o con el precio marcador de $1). Una sin precio mínimo (sin costo o
     sin margen mínimo) tampoco entra.
   - Con «Con existencia» encendido (por defecto), es «con existencia y sin precio».
-  - Conteos `sube`, `baja`, `transicion` y `sin_precio`:
+  - Conteos `sube`, `baja`, `estable`, `transicion` y `sin_precio`:
     - son un solo grupo de opciones, así que se cuentan con todos los filtros menos la
       tendencia y «sin precio»;
     - los chips se cuentan con la tendencia y «sin precio» puestos.
@@ -278,7 +284,7 @@ La revisión por ítem, el staging y las cargas son los de
 | --- | --- |
 | `GET /main` | las 14 listas, armadas o no, con sus conteos y sus bodegas (`warehouses`), los proveedores, categorías y bodegas para filtrar, la última sincronización (`sync`) y si las tareas están encendidas (`sync_enabled`) |
 | `POST /main/sync` | pone en cola la sincronización de las 14 listas (202); 409 si ya hay una o las tareas están apagadas |
-| `GET /main/rows?lists=&q=&suppliers=&categories=&chip=&trend=&without_list_price=&not_listed=&in_stock=&warehouses=&sort=&desc=&page=&size=` | una página del tablero (hasta 200 filas) con los conteos de cada chip, de `sube`, `baja`, `sin_precio` y `por_asignar`, y el desglose por bodega de cada fila (`stock_by_warehouse`) |
+| `GET /main/rows?lists=&q=&suppliers=&categories=&chip=&trend=&without_list_price=&not_listed=&in_stock=&warehouses=&sort=&desc=&page=&size=` | una página del tablero (hasta 200 filas) con los conteos de cada chip, de `sube`, `baja`, `estable`, `transicion`, `sin_precio` y `por_asignar`, y el desglose por bodega de cada fila (`stock_by_warehouse`) |
 | `GET /main/keys?…` | todas las filas del filtro (máximo 10.000), para actuar sobre todas |
 | `PUT /main/prices` `{changes: [{quotation_id, sku, new_price}]}` | precios nuevos (pasan a `por_validar`); `null` lo borra. Trae las filas como quedaron (`rows`) |
 | `POST /main/apply` `{keys, mode}` | `optimo`, `minimo` o `limpiar` sobre las filas (sin `rows`: pueden ser 10.000) |

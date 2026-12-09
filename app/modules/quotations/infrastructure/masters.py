@@ -119,9 +119,9 @@ class SqlAlchemyQuotationMasterSource:
 
     async def latest_increase_costs(self, skus: Sequence[str]) -> dict[str, Decimal]:
         """The new cost of each SKU's latest price increase, loaded in SIESA or not
-        (2026-12-04): what the inventory cost must agree with before a falling cost lowers
-        the price (:func:`pricing.costs_converge`). Its direction is not read: the workbook
-        may mark a cut as «subio»."""
+        (2026-12-04), shown beside the inventory and the quotation; since 2026-12-09 it no
+        longer holds a price (:func:`pricing.dearer_old_lot`). Its direction is not read: the
+        workbook may mark a cut as «subio»."""
 
         result: dict[str, Decimal] = {}
         for values in await self._latest_increase_values(skus):

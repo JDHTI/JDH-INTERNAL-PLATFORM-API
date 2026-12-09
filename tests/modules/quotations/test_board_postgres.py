@@ -61,8 +61,8 @@ async def test_the_trend_and_the_rows_without_a_list_price(
     warehouse.prices["90003"] = ListPrice("90003", Decimal(1))
     warehouse.list_item_rows["001"] = [
         _item("2537", "4568"),  # new price above: sube
-        _item("90001", "4568"),  # below: baja
-        _item("90002", "4568"),  # no new price: estable
+        _item("90001", "4568"),  # on the minimum: estable
+        _item("90002", "4568"),  # over the target: baja
         _item("90003", None),  # placeholder: sin precio
     ]
     # In stock in 001's warehouse and not on the list: pending to assign (2026-12-02).
@@ -93,20 +93,26 @@ async def test_the_trend_and_the_rows_without_a_list_price(
             {sku: (Decimal(5), Decimal(5)) for sku in ("2537", "90001", "90002", "90003", "90004")},
         )
         # The rule of 2026-11-26: cost 820 at an 18 % minimum margin is a minimum price of 1000;
-        # a current price under it goes up, otherwise down (the new price does not decide).
+        # a current price under it goes up (the new price does not decide). 2026-12-09: at or
+        # over it, «baja» only over the target (20 % + half a point), else «estable».
         async with database.session_factory() as session, session.begin():
             await session.execute(
                 text(
                     "update quotation_lines set cost = 820, min_margin_pct = 0.18,"
-                    " min_price = 1000, last_price = case sku when '2537' then 999"
-                    " when '90001' then 1000 when '90002' then 1500 else last_price end"
+                    " target_margin_pct = 0.20, min_price = 1000,"
+                    " last_price = case sku when '2537' then 999"
+                    " when '90001' then 1000 when '90002' then 1500 else last_price end,"
+                    " current_margin_with_support_pct = case sku when '2537' then 0.179"
+                    " when '90001' then 0.18 when '90002' then 0.4533"
+                    " else current_margin_with_support_pct end"
                     " where quotation_id = :id"
                 ),
                 {"id": quotation_id},
             )
         assert (await skus())[0] == ["2537", "90001", "90002", "90003", "90004"]
         assert (await skus(trend="sube"))[0] == ["2537"]
-        assert (await skus(trend="baja"))[0] == ["90001", "90002"]
+        assert (await skus(trend="baja"))[0] == ["90002"]
+        assert (await skus(trend="estable"))[0] == ["90001"]
         assert (await skus(chip="alza"))[0] == ["2537"]
 
         # 2026-12-02: the floor is the minimum price, net of the supplier's support. With a
@@ -123,14 +129,16 @@ async def test_the_trend_and_the_rows_without_a_list_price(
 
         await minimum(950)
         assert (await skus(trend="sube"))[0] == []
-        assert (await skus(trend="baja"))[0] == ["2537", "90001", "90002"]
+        assert (await skus(trend="baja"))[0] == ["90002"]
+        assert (await skus(trend="estable"))[0] == ["2537", "90001"]
         await minimum(1000)
         found, counts = await skus(without_list_price=True)
         assert found == ["90003"]
         # The trends and «sin precio» are one group: counted without any of them.
-        assert {name: counts[name] for name in ("sube", "baja", "sin_precio")} == {
+        assert {name: counts[name] for name in ("sube", "baja", "estable", "sin_precio")} == {
             "sube": 1,
-            "baja": 2,
+            "baja": 1,
+            "estable": 1,
             "sin_precio": 1,
         }
         assert counts["todos"] == 1  # «sin precio» is on: only that row
@@ -145,11 +153,16 @@ async def test_the_trend_and_the_rows_without_a_list_price(
         # Combined with a chip: under «validada» (none) every trend counts 0; under
         # «sin_marcar» (all four) each counts its rows.
         _, counts = await skus(chip="validada")
-        assert (counts["sube"], counts["baja"], counts["sin_precio"]) == (0, 0, 0)
+        assert (counts["sube"], counts["baja"], counts["estable"], counts["sin_precio"]) == (
+            0,
+            0,
+            0,
+            0,
+        )
         _, counts = await skus(chip="sin_marcar", trend="sube")
-        assert (counts["sube"], counts["baja"]) == (1, 2)
+        assert (counts["sube"], counts["baja"], counts["estable"]) == (1, 1, 1)
         assert counts["sin_marcar"] == 1  # the chip's count follows the trend
-        assert (await skus(chip="sin_marcar", trend="baja"))[0] == ["90001", "90002"]
+        assert (await skus(chip="sin_marcar", trend="baja"))[0] == ["90002"]
         keys = await board.keys([quotation_id], BoardFilter(trend="sube"))
         assert [key.sku for key in keys] == ["2537"]
         # «Con existencia» (on by default) leaves out what the sync read at 0; off, it shows.

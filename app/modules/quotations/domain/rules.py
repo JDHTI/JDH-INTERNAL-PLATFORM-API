@@ -829,11 +829,12 @@ def build_line(
     sale goes to ``last_sale_price`` / ``last_sale_cost`` (:func:`list_sale_fields`), and every
     support of the list is listed with its prices (see :func:`pick_list_support`).
 
-    A price goes down once, not step by step (2026-12-04): while the inventory cost, the
-    quotation and ``latest_increase`` (the new cost of the SKU's latest price increase,
-    loaded in SIESA or not) do not agree (:func:`pricing.costs_converge`), the optimal price
-    never goes under the current one (``cost_transition``). A rise is not held. The minimum
-    price stays the floor of the cost in force.
+    A price goes down once, not step by step (2026-12-04): while the inventory cost is more
+    than the tolerance over the quotation, an old dearer lot (:func:`pricing.dearer_old_lot`,
+    2026-12-09), the optimal price never goes under the current one (``cost_transition``). A
+    rise is not held. The minimum price stays the floor of the cost in force.
+    ``latest_increase`` (the new cost of the SKU's latest price increase, loaded in SIESA or
+    not) is only shown.
     """
 
     problems: list[str] = []
@@ -939,15 +940,16 @@ def build_line(
     )
     if optimal is not None and min_price is not None:
         optimal = max(optimal, min_price)
+    # Kept for the popover (inventory · quotation · latest increase); it no longer holds a
+    # price (2026-12-09).
     latest = latest_increase if latest_increase is not None else increase
     transition = (
         optimal is not None
         and last_price is not None
         and optimal < last_price
-        and not pricing.costs_converge(
+        and pricing.dearer_old_lot(
             cost.inventory_cost if cost else None,
             cost.quote_cost if cost else None,
-            latest,
             policy.cost_convergence,
         )
     )

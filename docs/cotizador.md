@@ -165,16 +165,20 @@ las centraliza en `app/modules/quotations/domain/pricing.py`; si la skill cambia
      de la caja cargado como unidad). No se usa, se muestra (`discarded_quote_cost`) y la línea
      avisa `cotizacion_descartada`.
    - Un costo de **$1 o menos** (bodegas de obsoletos) no cuenta.
-   - **Costo en transición** (2026-12-04, BI): el precio **baja una sola vez**, cuando el costo
-     promedio de inventario coincide con la cotización y con el costo nuevo del **último alza**
-     (aplicado en SIESA o no; se leen sus costos, no si dice «subió» o «bajó»). «Coincide» es
-     que el mayor de los tres no pase del menor en más de `QUOTATIONS_COST_CONVERGENCE_PCT`
-     (**2 %**). Mientras no coincidan (queda un lote comprado a otro costo), el precio óptimo
-     nunca queda por debajo del precio actual: se mantiene, y la línea trae
-     `cost_transition: true` y `latest_increase_cost`. Una subida no se frena, y el precio
-     mínimo sigue siendo el del costo vigente. Sin costo de inventario, o sin cotización ni alza
-     con qué compararlo, no hay lote que esperar. Aplica en el Cotizador, Actualización de
-     listas y Listas principales.
+   - **Costo en transición** (2026-12-04, BI; regla de Daniel del 2026-12-09): el precio **baja
+     una sola vez**, cuando se vende el lote viejo más caro.
+     - Se retiene solo si el costo promedio de inventario está más de
+       `QUOTATIONS_COST_CONVERGENCE_PCT` (**2 %**) por encima de la cotización. Se comparan los
+       costos crudos, sin el factor de la lista.
+     - Mientras tanto, el precio óptimo nunca queda por debajo del precio actual: se mantiene, y
+       la línea trae `cost_transition: true`.
+     - Una subida no se frena, y el precio mínimo sigue siendo el del costo vigente.
+     - Sin costo de inventario o sin cotización no hay lote que esperar.
+     - Aplica en el Cotizador, Actualización de listas y Listas principales.
+     - **Antes del 2026-12-09** también se comparaba con el costo nuevo del último alza
+       (`latest_increase_cost`, que se sigue mostrando). Así quedaban retenidas referencias con
+       cotización igual al inventario, por un alza vieja ya cargada en SIESA o por un alza con
+       ICUI/IBUA frente a costos sin ese impuesto.
 
      Ejemplo, la 1642: se compró a 5.088 hasta agosto de 2026 y a 2.700 desde entonces. El
      inventario de Bogotá bajó poco a poco (5.087 → 3.985 → 3.067 → 2.768) y la lista 003 se

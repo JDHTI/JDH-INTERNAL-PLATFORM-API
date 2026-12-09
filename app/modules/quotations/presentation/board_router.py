@@ -44,7 +44,7 @@ _principal = Depends(get_current_principal)
 Chip = Literal[
     "sin_marcar", "por_validar", "validada", "cargada", "alza", "objetivo", "encima", "alerta"
 ]
-Trend = Literal["sube", "baja", "transicion"]
+Trend = Literal["sube", "baja", "estable", "transicion"]
 Sort = Literal[
     "lista", "sku", "precio_actual", "margen_actual", "precio_nuevo", "variacion", "existencia"
 ]
@@ -385,20 +385,21 @@ async def rows(
 ) -> BoardPageResponse:
     """Rows of every main list (or the chosen ``lists``), filtered and sorted.
 
-    ``trend`` (2026-11-26): ``sube`` when the current price is under the floor, else ``baja``;
-    the floor is the row's minimum price (2026-12-02): the highest cost at the minimum margin,
-    net of the supplier's support. A row without a current price or a minimum price is in none.
-    The «alza» chip is ``sube``. ``transicion`` (2026-12-04) is the part of ``baja`` whose
-    costs do not agree yet (``cost_transition``: inventory, quotation and latest increase more
-    than ``QUOTATIONS_COST_CONVERGENCE_PCT`` apart): its suggestion keeps the current price,
-    and ``baja`` no longer counts it. Each row brings ``increase``, the SKU's latest supplier
-    price increase (date, costs, variation and reason).
+    ``trend`` (2026-11-26): ``sube`` when the current price is under the floor; the floor is
+    the row's minimum price (2026-12-02): the highest cost at the minimum margin, net of the
+    supplier's support. A row without a current price or a minimum price is in none. The
+    «alza» chip is ``sube``. At or over the floor (2026-12-09): ``transicion`` when the price
+    would go down but waits for an old dearer lot (``cost_transition``: the inventory cost
+    more than ``QUOTATIONS_COST_CONVERGENCE_PCT`` over the quotation), its suggestion keeps
+    the current price; else ``baja`` when the margin with support is more than half a point
+    over the target (the «encima» chip); else ``estable``. Each row brings ``increase``, the
+    SKU's latest supplier price increase (date, costs, variation and reason).
     ``without_list_price`` keeps only the rows on the list without a price. ``not_listed``
     (2026-12-02) keeps only the rows pending to be assigned to their list: active SKUs in
     stock in one of the list's warehouses that the list does not carry (added lines, priced
     and loaded like any other). ``in_stock`` (default ``true``) leaves out what the sync read
     without stock; ``false`` shows it too. ``counts`` has the rows of each chip (under every
-    filter but the chip), of ``sube``, ``baja``, ``transicion``, ``sin_precio`` and
+    filter but the chip), of ``sube``, ``baja``, ``estable``, ``transicion``, ``sin_precio`` and
     ``por_asignar`` (one group, under every filter but the trend, ``without_list_price`` and
     ``not_listed``), and
     ``todos``; every count follows ``in_stock``.

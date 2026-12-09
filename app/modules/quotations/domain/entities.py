@@ -26,8 +26,9 @@ class QuotationPolicy:
 
     max_points_below_target: Decimal = Decimal("0.01")
     cost_factors: Mapping[str, Decimal] = field(default_factory=dict)
-    # How close inventory cost, quotation and latest price increase must be to agree
-    # (2026-12-04, :func:`pricing.costs_converge`); ``QUOTATIONS_COST_CONVERGENCE_PCT`` / 100.
+    # How far the inventory cost may be over the quotation before it holds a price going down
+    # (an old dearer lot, :func:`pricing.dearer_old_lot`); ``QUOTATIONS_COST_CONVERGENCE_PCT``
+    # / 100.
     cost_convergence: Decimal = Decimal("0.02")
     # Seller codes that are the company's own accounts, not salespeople (SERVICIOS JDH, JDH
     # MARKET…, 2026-12-04): they never decide a customer's context while a commercial branch
@@ -586,12 +587,12 @@ class QuotationLine:
     stock_available: Decimal | None = None
     # The date of the SKU's latest supplier price increase, when it has one (2026-11-23).
     increase_on: date | None = None
-    # New cost of the SKU's latest price increase, whether SIESA has it or not (2026-12-04):
-    # the third value :func:`pricing.costs_converge` compares.
+    # New cost of the SKU's latest price increase, whether SIESA has it or not (2026-12-04);
+    # only shown since 2026-12-09 (it no longer holds a price).
     latest_increase_cost: Decimal | None = None
-    # Inventory, quotation and latest increase do not agree yet (a lot bought at another cost
-    # is still in stock) and the optimal price would be lower than the current one: it keeps
-    # the current price instead (2026-12-04). It goes down once, when the three agree.
+    # The inventory cost is more than the tolerance over the quotation (an old dearer lot is
+    # still in stock, 2026-12-09) and the optimal price would be lower than the current one:
+    # it keeps the current price instead. It goes down once, when the lot is sold.
     cost_transition: bool = False
 
     @property

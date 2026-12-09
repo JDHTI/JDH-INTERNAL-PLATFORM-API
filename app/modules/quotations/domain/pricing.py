@@ -635,30 +635,30 @@ def effective_cost(
     return cost.quantize(Decimal("0.0001")), source
 
 
-def costs_converge(
+def dearer_old_lot(
     inventory: Decimal | None,
     quote: Decimal | None,
-    increase: Decimal | None,
     tolerance: Decimal,
 ) -> bool:
-    """Whether the inventory cost agrees with the quotation and the latest price increase
-    (2026-12-04): the highest is at most ``tolerance`` over the lowest.
+    """Whether the inventory still carries an old, dearer lot: its average cost is more than
+    ``tolerance`` over the supplier's quotation (Daniel, 2026-12-09).
 
     When a supplier lowers its price, the average cost of the inventory comes down only as
     the old, dearer lot is sold (1642: bought at 5,088 until August, at 2,700 since; the
     inventory went 5,087 → 3,985 → 3,067 → 2,768). Pricing at each step cut the price six
-    times in two months. BI: lower it only when the average cost has settled on what the
-    quotation and the increases say. Without an inventory cost, or with nothing to compare
-    it to, there is no lot to wait for: they agree. Costs of one peso or less never count.
+    times in two months, so a price going down waits while this holds.
+
+    Until 2026-12-09 the inventory was also compared with the latest price increase (2026-12-04,
+    ``costs_converge``): an old increase already loaded in SIESA, or one carrying the liquor
+    tax the quotation and the inventory do not, held rows whose quotation equals the
+    inventory. Only the inventory over the quotation holds now. The raw costs are compared
+    (no list factor). Without an inventory cost or a quotation there is no lot to wait for;
+    costs of one peso or less never count.
     """
 
-    if inventory is None or inventory <= MIN_COST:
-        return True
-    others = [value for value in (quote, increase) if value is not None and value > MIN_COST]
-    if not others:
-        return True
-    values = [inventory, *others]
-    return max(values) <= min(values) * (1 + tolerance)
+    if inventory is None or quote is None or inventory <= MIN_COST or quote <= MIN_COST:
+        return False
+    return inventory > quote * (1 + tolerance)
 
 
 def round_price(value: Decimal, family_name: str) -> Decimal:
@@ -693,7 +693,7 @@ __all__ = [
     "centers_set_cost",
     "chosen_warehouses",
     "costliest_center",
-    "costs_converge",
+    "dearer_old_lot",
     "effective_cost",
     "family",
     "customer_family",
