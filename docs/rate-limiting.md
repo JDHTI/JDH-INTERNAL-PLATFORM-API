@@ -190,6 +190,8 @@ Agregar una `Rule` en `app/core/rate_policy.py` y regenerar la tabla de abajo co
 | `GET` | `/v1/commercial/permissions` | `read` |  |
 | `GET` | `/v1/commercial/price-increases` | `read` |  |
 | `GET` | `/v1/commercial/price-increases/analysis` | `read` |  |
+| `POST` | `/v1/commercial/price-increases/analysis/notice` | `relaxed` |  |
+| `POST` | `/v1/commercial/price-increases/analysis/siesa-loads` | `relaxed` |  |
 | `GET` | `/v1/commercial/price-increases/export` | `read` |  |
 | `GET` | `/v1/commercial/price-increases/options` | `read` |  |
 | `GET` | `/v1/commercial/price-increases/siesa-loads` | `read` |  |
@@ -247,6 +249,8 @@ Agregar una `Rule` en `app/core/rate_policy.py` y regenerar la tabla de abajo co
 | `GET` | `/v1/costs/permissions` | `read` |  |
 | `GET` | `/v1/costs/reasons` | `read` |  |
 | `PATCH` | `/v1/costs/reasons/{reason_id}` | `relaxed` |  |
+| `GET` | `/v1/costs/settings` | `read` |  |
+| `PUT` | `/v1/costs/settings` | `relaxed` |  |
 | `GET` | `/v1/costs/supplier-novelties` | `read` |  |
 | `POST` | `/v1/costs/supplier-novelties/notice` | `relaxed` |  |
 | `GET` | `/v1/directory/admin/employees` | `read` |  |

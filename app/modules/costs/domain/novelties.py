@@ -17,6 +17,7 @@ The status is never set by hand; it follows from what the novelty has (:func:`de
 
 from __future__ import annotations
 
+from collections.abc import Iterable
 from dataclasses import dataclass, field
 from datetime import date, datetime
 from decimal import Decimal
@@ -45,7 +46,8 @@ KINDS = (DIFFERENCE, WITHOUT_QUOTATION, NO_LONGER)
 KIND_LABELS = {
     DIFFERENCE: "Diferencia con la cotización",
     WITHOUT_QUOTATION: "Sin cotización",
-    NO_LONGER: "Ya no es novedad",
+    # Within the threshold of its quotation (±1 % since 2026-12-09): a correct line.
+    NO_LONGER: "Correcta (dentro del umbral)",
 }
 
 # History of a novelty.
@@ -56,6 +58,8 @@ EVENT_CREDIT_NOTE_REMOVED = "nota_credito_quitada"
 EVENT_VOIDED = "anulada"
 EVENT_RESTORED = "reactivada"
 EVENT_REREAD = "releida"
+# The threshold changed and the kept line moved in or out of it.
+EVENT_RECLASSIFIED = "reclasificada"
 
 NOVELTY_SORTS = ("date", "difference", "difference_pct", "sku", "supplier")
 MAX_CREDIT_NOTE_NUMBER = 60
@@ -229,6 +233,38 @@ class SyncChange:
 
 
 @dataclass(frozen=True)
+class KeptDifference:
+    """A kept novelty with a quotation: its state and how far its price was from it."""
+
+    state: NoveltyState
+    # Price against quotation minus one, as the copy of the line stored it.
+    difference_pct: Decimal | None
+
+
+def reclassified(kept: Iterable[KeptDifference], threshold: Decimal) -> list[SyncChange]:
+    """The kept novelties that move in or out of ``threshold`` (2026-12-09).
+
+    A line within it is correct (``sin_novedad``): without a reason it resolves itself; one
+    farther away is a difference again (pending without a reason). A reason someone gave stays
+    and keeps deciding the status. Voided lines and lines without a quotation are left as they
+    are; so are the lines that do not move.
+    """
+
+    changes: list[SyncChange] = []
+    for item in kept:
+        state = item.state
+        if state.voided or item.difference_pct is None or state.kind not in (DIFFERENCE, NO_LONGER):
+            continue
+        kind = NO_LONGER if abs(item.difference_pct) <= threshold else DIFFERENCE
+        if kind == state.kind:
+            continue
+        changes.append(
+            SyncChange(state.id, None, kind, False, state.derived(kind=kind), EVENT_RECLASSIFIED)
+        )
+    return changes
+
+
+@dataclass(frozen=True)
 class SyncReport:
     """What a run of the novelties job did."""
 
@@ -240,6 +276,8 @@ class SyncReport:
     refreshed: int
     voided: int
     restored: int
+    # Kept novelties beyond the window that moved in or out of the threshold.
+    reclassified: int = 0
 
     def as_dict(self) -> dict[str, Any]:
         return {
@@ -251,6 +289,7 @@ class SyncReport:
             "refreshed": self.refreshed,
             "voided": self.voided,
             "restored": self.restored,
+            "reclassified": self.reclassified,
         }
 
 
@@ -262,6 +301,7 @@ __all__ = [
     "EVENT_CREDIT_NOTE_REMOVED",
     "EVENT_DETECTED",
     "EVENT_REASON",
+    "EVENT_RECLASSIFIED",
     "EVENT_REREAD",
     "EVENT_RESTORED",
     "EVENT_VOIDED",
@@ -287,6 +327,8 @@ __all__ = [
     "StoredCreditNote",
     "SyncChange",
     "SyncReport",
+    "KeptDifference",
     "derive_status",
     "kind_of",
+    "reclassified",
 ]

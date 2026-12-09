@@ -23,7 +23,7 @@ import re
 from collections.abc import Iterable
 from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta
-from decimal import Decimal, InvalidOperation
+from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
 from typing import Any
 from uuid import UUID
 
@@ -166,6 +166,25 @@ def regional_key(regional: str | None) -> str | None:
 
     text = " ".join((regional or "").split()).upper()
     return None if text in ("", "NACIONAL") else text
+
+
+_CENT = Decimal("0.01")
+
+
+def suggested_price(
+    cost: Decimal | None, margin: Decimal | None, increment: Decimal = Decimal(0)
+) -> Decimal | None:
+    """The «Lista 1» price of a new cost at a margin, as the increase notice shows it:
+    ``cost × (1 + increment) / (1 − margin)``, to the cent (half up, as the approval stores
+    it). ``increment`` is the quoter's raise on the cost of the General lists (0.004 is 0,4 %
+    more; module ``ajuste-costos``), added when the notice asks for it (2026-12-09); 0 is the
+    price the history keeps. ``None`` without a cost, or with a margin outside [0, 1).
+    """
+
+    if cost is None or margin is None or not 0 <= margin < 1:
+        return None
+    raised = cost * (1 + increment)
+    return (raised / (1 - margin)).quantize(_CENT, rounding=ROUND_HALF_UP)
 
 
 def status_of(old: Decimal | None, new: Decimal | None) -> str | None:
@@ -330,6 +349,8 @@ class PriceIncreaseFilters:
     supplier: str | None = None
     # Where the references are handled (see :class:`Scope`); the service resolves it.
     scope: Scope | None = None
+    # Exactly these references (the ones picked in the analysis, 2026-12-09).
+    skus: tuple[str, ...] = ()
 
 
 # The regionals a supplier's MAESTRA names (Costos) and the operation center each stands for.
@@ -528,4 +549,5 @@ __all__ = [
     "parse_status",
     "pending_cost",
     "status_of",
+    "suggested_price",
 ]

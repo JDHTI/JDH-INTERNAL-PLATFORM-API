@@ -6,7 +6,7 @@ proveedores. Esos datos ya están en el DWH (esquema `consumo`), así que la pla
 directamente. Solo queda interno lo que el DWH no tiene: el maestro de márgenes, los motivos,
 las notas crédito y las alzas que envían los proveedores.
 
-Es un grupo del área **Abastecimiento** con cuatro vistas independientes, cada una con su
+Es un grupo del área **Abastecimiento** con cinco vistas independientes, cada una con su
 clave de permiso:
 
 | Vista | Clave | `read` | `manage` |
@@ -14,11 +14,13 @@ clave de permiso:
 | Análisis de entradas | `analisis-entradas` | ver las entradas y su estado | asignar el motivo de una línea |
 | Novedades y notas crédito | `novedades-compras` | bandeja, historial, soporte | motivo, nota crédito, catálogo de motivos |
 | Alzas de proveedor | `alzas-proveedor` | solicitudes y plantilla | cargar, crear, editar, aprobar, rechazar |
-| Acumulado de alzas | `acumulado-alzas` | histórico y análisis (`/commercial/price-increases`) | fecha de SIESA y carga del libro |
+| Acumulado de alzas | `acumulado-alzas` | histórico y análisis (`/commercial/price-increases`), comunicado desde el análisis | fecha de SIESA, carga del libro, lotes de cargue (también desde el análisis) |
+| Ajuste de criterios | `configuracion-costos` | el umbral de novedad y su historial | cambiar el umbral |
 
 La migración `0081` crea el área con tres roles:
 - «Líder de área»: `*`.
-- «Analista de costos»: las cuatro claves.
+- «Analista de costos»: las cuatro primeras claves. `configuracion-costos` (2026-12-09) se le
+  concede rol por rol desde el panel; el líder la tiene sin hacer nada.
 - «Comprador»: `novedades-compras`. Equivale al rol COMPRADOR del aplicativo anterior, que
   solo veía y editaba las novedades.
 
@@ -61,19 +63,61 @@ mayor que 0). Se compara con la **cotización del proveedor vigente el día de l
   distingue C.O. (`centro_operacion_id` vacío), así que esas líneas salen como novedad de +25 %
   o +5,26 %. El motivo que les corresponde es «DESCUENTO NO APLICADO».
 
-**Estado de la línea**, con umbral `COSTS_NOVELTY_THRESHOLD` (0,001 = 0,1 %):
+**Estado de la línea**, con el umbral de novedad de «Ajuste de criterios» (±1 % desde el
+2026-12-09; antes era el 0,1 % de `COSTS_NOVELTY_THRESHOLD`, que ya no se lee):
 
 | Estado | Etiqueta | Cuándo |
 | --- | --- | --- |
-| `ok` | Sin cambio | \|precio / cotización − 1\| ≤ umbral (el borde cuenta como sin cambio) |
+| `ok` | Correcta | \|precio / cotización − 1\| ≤ umbral (el borde cuenta como correcta) |
 | `novedad` | Con novedad | por encima del umbral, suba o baje |
 | `sin_cotizacion` | Sin cotización | el proveedor no tenía cotización para esa referencia y unidad ese día |
 
-«Solo novedades» (`novelty=true`) muestra `novedad` y `sin_cotizacion`.
+«Solo novedades» (`novelty=true`) muestra `novedad` y `sin_cotizacion`. La respuesta trae en
+`threshold` el umbral con que se calcularon los estados.
 
-Con las entradas del 2026-05-04 al 2026-11-20 (89.622 líneas), con la Tasa 1 restada:
-74.647 `ok`, 12.762 `novedad` y 2.213 `sin_cotizacion`. La consulta tarda 9,4 s para el
-semestre y unos 3 s para un mes.
+Con las entradas del 2026-05-04 al 2026-11-20 (89.622 líneas), con la Tasa 1 restada y el
+umbral de 0,1 %: 74.647 `ok`, 12.762 `novedad` y 2.213 `sin_cotizacion`. La consulta tarda
+9,4 s para el semestre y unos 3 s para un mes.
+
+## Ajuste de criterios (2026-12-09)
+
+Como BI ajusta las reglas del cotizador en su «Ajuste de criterios» (clave `ajuste-costos`,
+[ajuste-costos.md](ajuste-costos.md)), Abastecimiento ajusta aquí los criterios de Costos sin
+desplegar. Clave `configuracion-costos`: `read` lo ve y `manage` lo cambia. Las dos vistas se
+llaman «Ajuste de criterios» en el menú de su área porque irán sumando más reglas.
+
+**Umbral de novedad de las entradas** (`umbral_novedad_entradas`, fracción: 0,01 = ±1 %; de 0 a
+0,1). Una entrada cuyo precio queda dentro del umbral de su cotización, hacia arriba o hacia
+abajo, es **correcta** y no novedad. Por defecto ±1 %, pedido del área para que las diferencias
+menores no se traten como alzas.
+
+- **Reclasificación de las novedades guardadas.** Al cambiar el umbral, todas las novedades que
+  la plataforma guarda (no anuladas, con cotización) se ponen del lado que les toca:
+  - una que queda dentro del umbral pasa a «Correcta (dentro del umbral)» (`sin_novedad`) y,
+    si no tenía motivo, a `resuelta`;
+  - una que queda por fuera vuelve a ser diferencia y, sin motivo, a `pendiente`;
+  - **un motivo que alguien dio se respeta**: si pide nota crédito, la novedad sigue en
+    `espera_nota_credito`.
+  - Cada cambio deja el evento `reclasificada` en el historial de la novedad. La respuesta
+    dice cuántas se movieron (`reclassified`).
+- **El job también reclasifica.** `costs-novelties-sync` relee 45 días y, al terminar, pone del
+  lado del umbral vigente las novedades guardadas fuera de esa ventana (`reclassified` en el
+  log). Así, la primera corrida después del despliegue resuelve las novedades viejas que
+  quedaron dentro del ±1 % sin que nadie toque el umbral.
+- **El análisis de entradas** recalcula los estados del periodo en memoria con el umbral nuevo,
+  sin volver a leer el DWH. Los valores vigentes se guardan 30 s por proceso.
+- **Dónde se guarda:** en las tablas del «Ajuste de criterios» de BI (`cost_parameters` y
+  `cost_settings_changes`), con su propia entidad de historial (`parametro_costos`): la pantalla
+  de BI no las muestra y esta no muestra las de BI. No hace falta migración: sin valor guardado
+  rige el ±1 %.
+- **Incremento de costo de BI:** la pantalla muestra, solo lectura, el incremento sobre el costo
+  de las listas Generales (`incremento_costo_generales`, 0,4 % hoy). Es el que un comunicado de
+  alzas puede sumar a sus precios (ver «Comunicado del alza»).
+
+| Método y ruta | Permiso | Uso |
+| --- | --- | --- |
+| `GET /settings` | `configuracion-costos` | `{parameters: [{key, label, description, unit, minimum, maximum, value, default, is_default, updated_by, updated_at}], changes, can_manage, general_increment}` |
+| `PUT /settings` | `configuracion-costos: manage` | `{values: {clave: valor}, note?}`. Responde lo mismo más `reclassified`. 422 si una clave no existe, un valor está fuera de rango o nada cambia |
 
 **Precios de compra: actual, anterior y antepenúltimo.** La UI los muestra juntos.
 - **Actual** (`unit_price`): el de esta entrada.
@@ -108,7 +152,7 @@ motivo lo pide, la **nota crédito** del proveedor. Se copia la línea del DWH e
 | Estado | Cuándo |
 | --- | --- |
 | `anulada` | el DWH ya no tiene la línea (el documento se anuló en SIESA). No se borra; vuelve si la línea reaparece |
-| `resuelta` | tiene nota crédito, o un motivo que no la pide, o dejó de ser novedad antes de tener motivo (se fechó hacia atrás una cotización) |
+| `resuelta` | tiene nota crédito, o un motivo que no la pide, o dejó de ser novedad antes de tener motivo (se fechó hacia atrás una cotización, o quedó dentro del umbral de «Ajuste de criterios») |
 | `espera_nota_credito` | su motivo pide nota crédito y no la tiene |
 | `pendiente` | sin motivo |
 
@@ -389,6 +433,14 @@ Una vez SIESA tiene los costos nuevos (el lote de cargue confirmado en el acumul
   con el mismo formato.
 - **Dos cambios frente al archivo del área:** la fecha va `dd/mm/aaaa` (la del área era
   `mm-dd-yy`) y la variación lleva dos decimales (2,34 % y no 2 %).
+- **Sumar el 0,4 % del cotizador (2026-12-09).** Con `add_cost_increment: true`, «Precio Nuevo»
+  se calcula de nuevo con el incremento de costo de las listas Generales que BI fija en «Ajuste
+  de costos» (0,4 % hoy): costo nuevo (con impuesto saludable) × 1,004 / (1 − margen Lista 1).
+  Sin la opción sale el precio que guardó la aprobación. El encabezado `X-Notice-Increment` dice
+  el incremento aplicado.
+- **Alzas que no vinieron de un proveedor:** el mismo comunicado sale desde el Análisis de alzas
+  del acumulado, para las referencias que se elijan allí (ver
+  [`alzas-precios.md`](alzas-precios.md#comunicado-y-lote-de-cargue-desde-el-análisis)).
 - Lo genera quien lee `alzas-proveedor`.
 
 ### Soporte del alza (2026-11-24)
@@ -422,7 +474,7 @@ La solicitud guarda el soporte del proveedor: la carta o el correo del alza.
 | `GET /?status=&supplier=&page=&size=` | Solicitudes, la más reciente primero, con `counts` por estado |
 | `GET /{id}` | Solicitud con `lines` |
 | `GET /{id}/file` | El libro que devolvió el proveedor |
-| `POST /notice` | `{request_ids: [...]}` o `{all: true, supplier?}`: el comunicado (`.xlsx`) con las líneas aprobadas (cargadas o pendientes de SIESA) y las novedades del proveedor de esas solicitudes. Encabezados `X-Notice-Rows`, `X-Notice-Pending`, `X-Notice-Novelties` (y `X-Notice-Skipped` en 0). 422 si no hay nada que comunicar |
+| `POST /notice` | `{request_ids: [...]}` o `{all: true, supplier?}`, y `add_cost_increment?` (suma el 0,4 % a los precios): el comunicado (`.xlsx`) con las líneas aprobadas (cargadas o pendientes de SIESA) y las novedades del proveedor de esas solicitudes. Encabezados `X-Notice-Rows`, `X-Notice-Pending`, `X-Notice-Novelties`, `X-Notice-Increment` (con la opción; y `X-Notice-Skipped` en 0). 422 si no hay nada que comunicar |
 | `GET /{id}/support?inline=` | El soporte (`inline=true` lo abre en el navegador). 404 sin soporte |
 | `PUT /{id}/support` | Multipart `file`: adjunta o reemplaza el soporte (`manage`, en revisión). 409 si ya se decidió; 422 si el archivo no sirve |
 | `DELETE /{id}/support` | Quita el soporte (`manage`, en revisión) |

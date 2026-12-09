@@ -18,6 +18,7 @@ from app.modules.areas.presentation.dependencies import has_permission, require_
 from app.modules.commercial_masters.application.employee_prices import EmployeePriceService
 from app.modules.commercial_masters.application.price_increases import (
     MAX_DATED_AT_ONCE,
+    AnalysisSelection,
     PriceIncreaseService,
 )
 from app.modules.commercial_masters.application.price_increases import (
@@ -33,6 +34,9 @@ from app.modules.commercial_masters.application.siesa_loads import (
 )
 from app.modules.commercial_masters.application.siesa_loads import Selection, SiesaLoadService
 from app.modules.commercial_masters.domain.entities import Product
+from app.modules.commercial_masters.domain.increase_notice import (
+    MAX_REFERENCES as MAX_ANALYSIS_REFERENCES,
+)
 from app.modules.commercial_masters.domain.margins import MARGIN_FIELDS, MarginReport
 from app.modules.commercial_masters.domain.price_increases import (
     STATUS_LABELS as PRICE_STATUS_LABELS,
@@ -1416,6 +1420,111 @@ async def generate_siesa_load(
         excluded=[ExcludedResponse(**asdict(item)) for item in result.plan.excluded],
         load=_load(result.load) if result.load else None,
     )
+
+
+class AnalysisFiltersBody(BaseModel):
+    """The filters of the analysis, as ``GET /price-increases/analysis`` takes them."""
+
+    period: Literal["1m", "12m", "24m", "all"] = "12m"
+    since: date | None = None
+    until: date | None = None
+    q: str | None = Field(default=None, max_length=100)
+    supplier: str | None = Field(default=None, max_length=40)
+    movement: Movement | None = None
+    co: str | None = Field(default=None, max_length=10)
+    installation: str | None = Field(default=None, max_length=10)
+
+
+class AnalysisPickBody(BaseModel):
+    """References picked in the analysis (``skus``), or every one of ``filters`` (``all``).
+    The period and the center or installation of ``filters`` count either way."""
+
+    skus: list[Annotated[str, Field(max_length=50)]] = Field(
+        default_factory=list, max_length=MAX_ANALYSIS_REFERENCES
+    )
+    all: bool = False
+    filters: AnalysisFiltersBody = Field(default_factory=AnalysisFiltersBody)
+
+
+class AnalysisNoticeBody(AnalysisPickBody):
+    # «Precio Nuevo» with the quoter's 0,4 % on the cost of the General lists.
+    add_cost_increment: bool = False
+
+
+def _analysis_selection(body: AnalysisPickBody) -> AnalysisSelection:
+    filters = body.filters
+    return AnalysisSelection(
+        skus=tuple(body.skus),
+        all=body.all,
+        period=filters.period,
+        since=filters.since,
+        until=filters.until,
+        q=filters.q,
+        supplier=filters.supplier,
+        movement=filters.movement,
+        co=filters.co,
+        installation=filters.installation,
+    )
+
+
+@router.post(
+    "/price-increases/analysis/siesa-loads",
+    response_model=LoadResultResponse,
+    summary="Generate a SIESA load from the references of the analysis",
+    dependencies=[_ANALYSIS_GATE],
+)
+@inject
+async def generate_analysis_siesa_load(
+    body: AnalysisPickBody,
+    apply: bool = Query(default=False, description="Store the load; a preview otherwise"),
+    principal: Principal = _principal,
+    service: SiesaLoadService = _loads,
+) -> LoadResultResponse:
+    """The same SIESA load (plano ``0212`` and its workbook) as from the history, for the
+    references picked in the analysis or every one of its filters (2026-12-09): their pending
+    increases (of the center or installation, when the analysis has one), the latest of each
+    reference. Managers of the history only."""
+
+    result = await service.from_analysis(principal, _analysis_selection(body), apply=apply)
+    return LoadResultResponse(
+        applied=result.load is not None,
+        rows=[_load_row(row) for row in result.plan.rows],
+        excluded=[ExcludedResponse(**asdict(item)) for item in result.plan.excluded],
+        load=_load(result.load) if result.load else None,
+    )
+
+
+@router.post(
+    "/price-increases/analysis/notice",
+    summary="The increase notice of the references of the analysis",
+    dependencies=[_ANALYSIS_GATE],
+)
+@inject
+async def analysis_notice(
+    body: AnalysisNoticeBody,
+    service: PriceIncreaseService = _increases,
+) -> Response:
+    """«Comunicado Alza de precios» for the references picked in the analysis, whatever their
+    increases came from (2026-12-09): of each one, its latest increase of the period per
+    regional, loaded in SIESA or pending («Estado SIESA»; ``X-Notice-Pending``). «Precio Nuevo»
+    is the «Lista 1» price; with ``add_cost_increment``, with the quoter's increment on the
+    cost of the General lists (``X-Notice-Increment``). 422 when they have no increase in the
+    period."""
+
+    notice = await service.analysis_notice(
+        _analysis_selection(body), add_increment=body.add_cost_increment
+    )
+    headers = {
+        "Content-Disposition": f"attachment; filename*=UTF-8''{quote(notice.name)}",
+        "Cache-Control": "no-store",
+        "X-Notice-Rows": str(notice.rows),
+        "X-Notice-Pending": str(notice.pending),
+        "X-Notice-Novelties": "0",
+        "X-Notice-Skipped": "0",
+    }
+    if notice.increment is not None:
+        headers["X-Notice-Increment"] = str(notice.increment)
+    return Response(content=notice.content, media_type=_XLSX, headers=headers)
 
 
 @router.get(

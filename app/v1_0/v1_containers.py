@@ -84,6 +84,7 @@ from app.modules.costs.application.access import CostAccess
 from app.modules.costs.application.entries import EntryAnalysisService, EntryCache
 from app.modules.costs.application.increases import IncreaseService
 from app.modules.costs.application.novelties import NoveltyService
+from app.modules.costs.application.settings import CostsSettingsService
 from app.modules.costs.infrastructure.dwh_source import WarehouseEntrySource
 from app.modules.costs.infrastructure.increase_file import (
     IncreaseWorkbookReader,
@@ -698,6 +699,20 @@ class V1Container(containers.DeclarativeContainer):
         margin_reader=commercial_margin_reader,
         max_upload_bytes=config.product_margins.max_upload_bytes,
     )
+    # --- Ajuste de criterios: the quoter's cost rules (2026-11-25) ---
+    # ``read`` and ``manage`` on ``ajuste-costos`` in any area where it is on (BI by default).
+    # Its tables also keep Costos' own parameters («Ajuste de criterios», 2026-12-09).
+    cost_settings_repository = providers.Factory(
+        SqlAlchemyCostSettingsRepository, database=database
+    )
+    cost_settings_service = providers.Factory(
+        CostSettingsService,
+        repository=cost_settings_repository,
+        managers=providers.Factory(
+            PermissionPolicy, areas=area_service, area_slug=None, module="ajuste-costos"
+        ),
+        threshold_default=config.quotations.max_points_below_target,
+    )
     price_increase_repository = providers.Factory(
         SqlAlchemyPriceIncreaseRepository, database=database
     )
@@ -723,6 +738,8 @@ class V1Container(containers.DeclarativeContainer):
             connection=data_provider,
             schema=settings.provided.DWH_SCHEMA,
         ),
+        # The quoter's 0,4 % a notice of the analysis may add to its prices (2026-12-09).
+        increment=cost_settings_service,
     )
     # Pending increases into SIESA's supplier quotations (the 0212 file; 2026-11-25).
     siesa_load_service = providers.Factory(
@@ -949,16 +966,6 @@ class V1Container(containers.DeclarativeContainer):
         internal_accounts=config.quotations.internal_accounts,
     )
     quotation_offer_writer = providers.Singleton(CustomerOfferWorkbook)
-    # --- Ajuste de costos: the quoter's cost rules (2026-11-25) ---
-    # ``read`` and ``manage`` on ``ajuste-costos`` in any area where it is on (BI by default).
-    cost_settings_service = providers.Factory(
-        CostSettingsService,
-        repository=providers.Factory(SqlAlchemyCostSettingsRepository, database=database),
-        managers=providers.Factory(
-            PermissionPolicy, areas=area_service, area_slug=None, module="ajuste-costos"
-        ),
-        threshold_default=config.quotations.max_points_below_target,
-    )
     quotation_lines_writer = providers.Singleton(QuotationLinesWorkbook)
     quotation_template_reader = providers.Singleton(ListTemplateFile)
     quotation_repository = providers.Factory(SqlAlchemyQuotationRepository, database=database)
@@ -1171,6 +1178,9 @@ class V1Container(containers.DeclarativeContainer):
         ledger=providers.Factory(
             PermissionPolicy, areas=area_service, area_slug=None, module="acumulado-alzas"
         ),
+        settings=providers.Factory(
+            PermissionPolicy, areas=area_service, area_slug=None, module="configuracion-costos"
+        ),
     )
     cost_entry_source = providers.Factory(
         WarehouseEntrySource,
@@ -1179,13 +1189,22 @@ class V1Container(containers.DeclarativeContainer):
         timeout=config.costs.dwh_timeout,
     )
     cost_novelty_repository = providers.Factory(SqlAlchemyNoveltyRepository, database=database)
+    # «Ajuste de criterios» (2026-12-09): the novelty threshold in force (±1 % by default)
+    # and the reclassification of the kept novelties when it changes.
+    costs_settings_service = providers.Factory(
+        CostsSettingsService,
+        store=cost_settings_repository,
+        access=cost_access,
+        novelties=cost_novelty_repository,
+        increment=cost_settings_service,
+    )
     # Kept across requests: a period's entries are read from the DWH once every few minutes.
     cost_entry_cache = providers.Singleton(EntryCache)
     cost_entry_service = providers.Factory(
         EntryAnalysisService,
         source=cost_entry_source,
         novelties=cost_novelty_repository,
-        threshold=config.costs.threshold,
+        threshold=costs_settings_service,
         max_range_days=config.costs.max_range_days,
         cache_seconds=config.costs.cache_seconds,
         cache=cost_entry_cache,
@@ -1215,7 +1234,7 @@ class V1Container(containers.DeclarativeContainer):
         access=cost_access,
         storage=storage,
         guard=cost_credit_note_guard,
-        threshold=config.costs.threshold,
+        threshold=costs_settings_service,
         sync_days=config.costs.sync_days,
         start_date=config.costs.start_date,
     )
@@ -1257,6 +1276,8 @@ class V1Container(containers.DeclarativeContainer):
             max_total_attachment_bytes=config.costs.support_max_bytes,
         ),
         area_slug=config.costs.area_slug,
+        # The quoter's 0,4 % a notice may add to its prices (2026-12-09).
+        increment=cost_settings_service,
     )
     # --- Nivel de servicio (Abastecimiento): fulfilled orders, pending lines and their reasons ---
     service_level_repository = providers.Factory(

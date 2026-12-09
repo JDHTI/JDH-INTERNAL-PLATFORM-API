@@ -233,6 +233,7 @@ def create_app(app_settings: Settings | None = None) -> FastAPI:
             "X-Notice-Skipped",
             "X-Notice-Pending",
             "X-Notice-Novelties",
+            "X-Notice-Increment",
         ],
     )
     app.add_middleware(RequestContextMiddleware)

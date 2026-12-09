@@ -128,7 +128,7 @@ las centraliza en `app/modules/quotations/domain/pricing.py`; si la skill cambia
      referencia.
      - **Sucursal del proveedor por C.O.** (2026-11-25, [ajuste-costos.md](ajuste-costos.md)):
        algunos proveedores tienen una lista por sucursal. SIESA no llena el C.O. de la
-       cotización, así que BI define en Ajuste de costos qué sucursal cotiza para cada C.O.
+       cotización, así que BI define en Ajuste de criterios qué sucursal cotiza para cada C.O.
      - Un proveedor con regla toma, por referencia, la cotización de la sucursal del C.O. del
        plan; si no la tiene, la de su sucursal general; si tampoco, las demás.
      - Hoy son dos:
@@ -155,7 +155,7 @@ las centraliza en `app/modules/quotations/domain/pricing.py`; si la skill cambia
 
    El mayor se redondea hacia arriba y se multiplica por el factor de la familia de la lista:
    **1,004** (0,4 % más) en Generales y Market; **1** en Mayoristas. Desde el
-   2026-11-25 BI lo ajusta en [Ajuste de costos](ajuste-costos.md); esos son los valores por
+   2026-11-25 BI lo ajusta en [Ajuste de criterios](ajuste-costos.md); esos son los valores por
    defecto. Ese día dejó de existir la familia Salsamentarias: sus listas de SIESA (10X, 10R y
    10S) son Mayoristas, sin factor, como el margen de su canal. La cotización indica de
    dónde salió (`cost_source`: `cotizacion`, `inventario` o `alza`) y trae los valores
@@ -365,7 +365,7 @@ familias, desde el 2026-11-25.
 Un precio nuevo puede dejar el margen (con apoyo) **como máximo 1 punto por debajo del margen
 objetivo**: objetivo 20 % → mínimo 19 %. Exactamente 1 punto todavía cumple.
 Es el **umbral de negociación**. Desde el 2026-11-25 lo ajusta BI en
-[Ajuste de costos](ajuste-costos.md); `QUOTATIONS_MAX_POINTS_BELOW_TARGET` (en puntos, por
+[Ajuste de criterios](ajuste-costos.md); `QUOTATIONS_MAX_POINTS_BELOW_TARGET` (en puntos, por
 defecto `1`) es su valor mientras BI no lo cambie. Cada cotización guarda el umbral con el que se
 armó (`max_points_below_target`) y lo cambia al refrescarse.
 
@@ -720,7 +720,7 @@ Avisos de la cotización (`warnings`): `sin_canal`, `cliente_inactivo`, `listas_
 | --- | --- | --- |
 | `QUOTATIONS_MANAGER_AREA_SLUG` | `comercial` | quién cotiza (además de BI) |
 | `QUOTATIONS_APPROVER_AREA_SLUG` | `bi` | quién valida; también cotiza |
-| `QUOTATIONS_MAX_POINTS_BELOW_TARGET` | `1` | puntos bajo el objetivo que se toleran, mientras BI no fije el umbral en [Ajuste de costos](ajuste-costos.md) |
+| `QUOTATIONS_MAX_POINTS_BELOW_TARGET` | `1` | puntos bajo el objetivo que se toleran, mientras BI no fije el umbral en [Ajuste de criterios](ajuste-costos.md) |
 | `QUOTATIONS_MAX_LINES` | `3000` | referencias máximas por cotización |
 | `QUOTATIONS_SIESA_COMPANY` | `001` | compañía del plano |
 | `QUOTATIONS_DWH_TIMEOUT_SECONDS` | `30` | segundos por consulta al DWH del cotizador |

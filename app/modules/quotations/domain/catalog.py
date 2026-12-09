@@ -50,7 +50,7 @@ def catalog(policy: QuotationPolicy) -> tuple[Section, ...]:
                     "gana si es mayor. Se redondea hacia arriba y se multiplica por "
                     f"{factor} (las listas mayoristas no llevan ese factor). Un proveedor con "
                     "una lista por sucursal (Team Foods en Antioquia, Lactalis en Centro) cotiza "
-                    "con la sucursal de ese C.O.; lo define BI en Ajuste de costos.",
+                    "con la sucursal de ese C.O.; lo define BI en Ajuste de criterios.",
                     INFORMS,
                     {"factor_costo": factor},
                 ),

@@ -42,7 +42,14 @@ from app.modules.costs.infrastructure.increase_file import (
 )
 from app.modules.costs.infrastructure.ledger import ledger_values
 from app.modules.identity.domain.principal import Principal
-from tests.modules.costs.fakes import NOW, TODAY, FakeGuard, FakePolicy, FakeStorage
+from tests.modules.costs.fakes import (
+    NOW,
+    TODAY,
+    FakeGuard,
+    FakeIncrement,
+    FakePolicy,
+    FakeStorage,
+)
 from tests.modules.costs.increase_fakes import (
     FakeIncreaseRepository,
     FakeItems,
@@ -61,7 +68,13 @@ class Reasons:
 
 
 def service(
-    items=None, *, manage: bool = True, ledger=None, repository=None, storage=None
+    items=None,
+    *,
+    manage: bool = True,
+    ledger=None,
+    repository=None,
+    storage=None,
+    increment=None,
 ) -> IncreaseService:
     return IncreaseService(
         repository or FakeIncreaseRepository(),
@@ -77,6 +90,7 @@ def service(
         today=lambda: TODAY,
         clock=lambda: NOW,
         support_guard=FakeGuard(),
+        increment=increment,
     )
 
 
@@ -478,6 +492,36 @@ async def test_the_notice_takes_the_approved_lines_siesa_has() -> None:
     assert (everything.rows, everything.pending) == (2, 1)
     with pytest.raises(InvalidInputError, match="al menos"):
         await increases.notice([])
+    # The quoter's 0,4 % is asked for and this service has none to read.
+    with pytest.raises(InvalidInputError, match="incremento"):
+        await increases.notice([request.id], add_increment=True)
+
+
+async def test_the_notice_may_add_the_quoters_increment_to_its_prices() -> None:
+    ledger = FakeLedger({"10042": D("0.18"), "9894": D("0.2")})
+    increases = service(ledger=ledger, increment=FakeIncrement("0.004"))
+    request = await increases.create(
+        PERSON,
+        "50",
+        [
+            LineInput("10042", D("23000"), increased_on=date(2026, 12, 1)),
+            LineInput("9894", D("60000"), increased_on=date(2026, 12, 1)),
+        ],
+    )
+    await increases.approve(PERSON, request.id)
+
+    plain = await increases.notice([request.id])
+    raised = await increases.notice([request.id], add_increment=True)
+
+    def prices(notice) -> dict[str, float]:
+        sheet = openpyxl.load_workbook(io.BytesIO(notice.content))["Comunicado"]
+        return {row[3].value: row[8].value for row in sheet.iter_rows(min_row=2)}
+
+    assert plain.increment is None and raised.increment == D("0.004")
+    # 23000 × 1,004 / 0,82 and 60000 × 1,2 (ICUI) × 1,004 / 0,8.
+    assert prices(raised)["10042"] == pytest.approx(28160.98, abs=0.01)
+    assert prices(raised)["9894"] == pytest.approx(90360, abs=0.01)
+    assert prices(plain)["9894"] == pytest.approx(90000, abs=0.01)
 
 
 async def test_bad_rows_are_left_out_and_the_good_ones_load() -> None:

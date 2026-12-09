@@ -10,6 +10,10 @@ Since 2026-11-30 it goes out before SIESA has the new costs, to warn in time: «
 incremento» (the supplier's) and «Estado SIESA» (``Cargada en SIESA`` or ``Pendiente de
 cargue``) come first, and the supplier novelties of the requests (``DESCONTINUADO`` …) follow as
 rows whose «Analisis» is the supplier's observation.
+
+It lives with the history of increases (2026-12-09): Costos writes it from the approved
+requests, and the analysis of the history writes it from the increases of the references
+picked there, whatever they came from (the area's workbook, a request).
 """
 
 from __future__ import annotations

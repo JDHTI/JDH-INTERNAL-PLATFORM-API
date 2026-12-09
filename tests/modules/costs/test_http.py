@@ -16,12 +16,15 @@ from app.modules.areas.application.service import AreaService
 from app.modules.costs.application.access import CostAccess
 from app.modules.costs.application.entries import EntryAnalysisService, EntryCache
 from app.modules.costs.application.novelties import NoveltyService
+from app.modules.costs.application.settings import CostsSettingsService
 from app.modules.identity.presentation.principal import get_current_principal
 from tests.modules.costs.fakes import (
     NOW,
     TODAY,
     FakeGuard,
     FakeNoveltyRepository,
+    FakePolicy,
+    FakeSettingsStore,
     FakeSource,
     FakeStorage,
     line,
@@ -47,6 +50,7 @@ class World:
             line("up", price="52500", quotation="50000", sku="2548"),
         )
         self.storage = FakeStorage()
+        self.settings = FakeSettingsStore()
         self.run(
             self.areas.create_area(
                 CreateAreaCommand(slug="abastecimiento", name="Abastecimiento"), self.admin
@@ -80,6 +84,7 @@ def client(world):
         v1.cost_entry_source.override(world.source),
         v1.cost_novelty_repository.override(world.repository),
         v1.cost_entry_cache.override(EntryCache()),
+        v1.cost_settings_repository.override(world.settings),
     ):
         # The real access (the area roles above); the bucket and the antivirus are doubles.
         novelties = NoveltyService(
@@ -159,7 +164,8 @@ def test_an_analyst_gives_a_reason_and_registers_the_credit_note(client, world) 
     assert given.status_code == 200 and given.json()["status"] == "espera_nota_credito"
     assert Decimal(given.json()["line"]["difference_pct"]) == Decimal("0.05")
     assert entries["items"][0]["novelty"]["reason_name"] == "INCREMENTO NO ANUNCIADO"
-    assert entries["threshold"] == "0.001"
+    # Nobody set it in «Ajuste de criterios»: ±1 %.
+    assert entries["threshold"] == "0.01"
     assert noted.status_code == 201, noted.text
     assert (
         noted.json()["status"] == "resuelta" and noted.json()["credit_note"]["amount"] == "12500.00"
@@ -233,6 +239,65 @@ def test_services_build_from_the_container(client) -> None:
     v1 = client.app.state.container.v1_container
     assert isinstance(v1.cost_access(), CostAccess)
     service = v1.cost_entry_service()
-    assert isinstance(service, EntryAnalysisService) and service.threshold == Decimal("0.001")
+    assert isinstance(service, EntryAnalysisService)
+    assert isinstance(service.thresholds, CostsSettingsService)
+    assert asyncio.run(service.thresholds.novelty_threshold()) == Decimal("0.01")
     novelties = v1.cost_novelty_service()
     assert isinstance(novelties, NoveltyService) and novelties.start_date == date(2026, 11, 1)
+
+
+def test_the_settings_open_with_their_own_key_and_a_new_threshold_reclassifies(
+    client, world
+) -> None:
+    """``configuracion-costos``: ``read`` sees it, ``manage`` changes it; a new threshold
+    moves the kept novelties at once."""
+
+    analyst = world.member("analista@jdh.com.co", [("analisis-entradas", "manage")])
+    world.caller = analyst
+    # A 5 % difference kept without a reason, through the job.
+    world.run(
+        NoveltyService(
+            world.repository,
+            world.source,
+            CostAccess(*(FakePolicy() for _ in range(4))),
+            world.storage,
+            FakeGuard(),
+            threshold=Decimal("0.01"),
+            sync_days=45,
+            start_date=date(2026, 11, 1),
+            today=lambda: TODAY,
+            clock=lambda: NOW,
+        ).sync()
+    )
+    assert client.get(f"{BASE}/settings").status_code == 403
+
+    world.caller = world.member("lector.costos@jdh.com.co", [("configuracion-costos", "read")])
+    seen = client.get(f"{BASE}/settings")
+    refused = client.put(f"{BASE}/settings", json={"values": {"umbral_novedad_entradas": "0.06"}})
+    permissions = client.get(f"{BASE}/permissions").json()["modules"]
+
+    assert seen.status_code == 200, seen.text
+    parameter = seen.json()["parameters"][0]
+    assert parameter["key"] == "umbral_novedad_entradas" and parameter["is_default"] is True
+    assert Decimal(parameter["value"]) == Decimal("0.01")
+    assert seen.json()["can_manage"] is False and refused.status_code == 403
+    assert permissions["configuracion-costos"] == {"can_read": True, "can_manage": False}
+
+    world.caller = world.member("lider.costos@jdh.com.co", [("configuracion-costos", "manage")])
+    changed = client.put(
+        f"{BASE}/settings",
+        json={"values": {"umbral_novedad_entradas": "0.06"}, "note": "Pedido del área"},
+    )
+    same = client.put(f"{BASE}/settings", json={"values": {"umbral_novedad_entradas": "0.06"}})
+    unknown = client.put(f"{BASE}/settings", json={"values": {"otro": "1"}})
+    too_big = client.put(f"{BASE}/settings", json={"values": {"umbral_novedad_entradas": "0.5"}})
+
+    assert changed.status_code == 200, changed.text
+    assert changed.json()["reclassified"] == 1
+    assert changed.json()["changes"][0]["note"] == "Pedido del área"
+    assert [item["status"] for item in world.repository.rows.values()] == ["resuelta"]
+    assert {same.status_code, unknown.status_code, too_big.status_code} == {422}
+    world.caller = analyst
+    entries = client.get(f"{BASE}/entries", params={"since": "2026-11-01", "until": "2026-11-23"})
+    assert Decimal(entries.json()["threshold"]) == Decimal("0.06")
+    assert entries.json()["counts"]["novedad"] == 0

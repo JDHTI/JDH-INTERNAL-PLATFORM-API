@@ -219,8 +219,9 @@ class Settings(BaseSettings):
     # Largest margin file a manager can upload to update the product margins.
     PRODUCT_MARGINS_MAX_UPLOAD_MB: int = 20
 
-    # Costos (Abastecimiento). An entry within this fraction of its quotation is no novelty.
-    COSTS_NOVELTY_THRESHOLD: Decimal = Decimal("0.001")
+    # Costos (Abastecimiento). The novelty threshold is no setting since 2026-12-09: it lives in
+    # Abastecimiento's «Ajuste de criterios» (±1 % by default); a COSTS_NOVELTY_THRESHOLD left in
+    # an .env is ignored.
     # Longest period the entries analysis reads at once, and how long a period is kept.
     COSTS_ENTRIES_MAX_RANGE_DAYS: int = 200
     COSTS_ENTRIES_CACHE_SECONDS: int = 600
@@ -837,7 +838,6 @@ class Settings(BaseSettings):
                 "max_upload_bytes": self.PRODUCT_MARGINS_MAX_UPLOAD_MB * 1024 * 1024,
             },
             "costs": {
-                "threshold": self.COSTS_NOVELTY_THRESHOLD,
                 "max_range_days": self.COSTS_ENTRIES_MAX_RANGE_DAYS,
                 "cache_seconds": self.COSTS_ENTRIES_CACHE_SECONDS,
                 "dwh_timeout": self.COSTS_DWH_TIMEOUT_SECONDS,

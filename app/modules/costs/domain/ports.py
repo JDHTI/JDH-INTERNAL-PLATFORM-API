@@ -7,7 +7,7 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from datetime import date, datetime
 from decimal import Decimal
-from typing import Protocol
+from typing import Any, Protocol
 from uuid import UUID
 
 from app.modules.costs.domain.entries import EntryLine, NoveltyBrief, Placement
@@ -20,6 +20,7 @@ from app.modules.costs.domain.increases import (
     WorkbookRows,
 )
 from app.modules.costs.domain.novelties import (
+    KeptDifference,
     Novelty,
     NoveltyFilters,
     NoveltyPage,
@@ -176,6 +177,37 @@ class NoveltyRepository(Protocol):
 
     async def set_statuses(self, statuses: Mapping[UUID, str], now: datetime) -> None: ...
 
+    async def kept_differences(self) -> list[KeptDifference]:
+        """Every kept novelty that is or was a difference, with its stored difference."""
+        ...
+
+
+class ThresholdSource(Protocol):
+    """The novelty threshold in force («Ajuste de criterios»)."""
+
+    async def novelty_threshold(self) -> Decimal: ...
+
+
+class CostIncrement(Protocol):
+    """The quoter's increment on the cost of the General lists (module ``ajuste-costos``:
+    0.004 is 0,4 % more), for the suggested prices of a notice."""
+
+    async def general_increment(self) -> Decimal: ...
+
+
+class SettingsStore(Protocol):
+    """Stored parameter values and their history (the tables of ``cost_settings``)."""
+
+    async def parameters(self) -> dict[str, tuple[Decimal, str | None, datetime | None]]: ...
+
+    async def set_parameters(
+        self, values: Mapping[str, Decimal], actor: str, at: datetime, changes: list[Any]
+    ) -> None: ...
+
+    async def changes(
+        self, limit: int = 50, entities: Sequence[str] | None = None
+    ) -> list[Any]: ...
+
 
 class WorkbookReader(Protocol):
     """Reads a supplier's returned «MAESTRA» workbook."""
@@ -223,7 +255,8 @@ class LedgerEntry:
 
 @dataclass(frozen=True)
 class LedgerRow:
-    """What the history keeps of an approved line: when SIESA got it, its list price."""
+    """What the history keeps of an approved line: when SIESA got it, its list price and what
+    that price came from (the new cost and the «Lista 1» margin)."""
 
     id: UUID
     sku: str
@@ -231,6 +264,9 @@ class LedgerRow:
     price: Decimal | None
     variation_pct: Decimal | None
     status: str | None
+    new_cost: Decimal | None = None
+    new_cost_with_tax: Decimal | None = None
+    margin_pct: Decimal | None = None
 
 
 class IncreaseLedger(Protocol):
@@ -307,6 +343,9 @@ class IncreaseRepository(Protocol):
 
 
 __all__ = [
+    "CostIncrement",
+    "SettingsStore",
+    "ThresholdSource",
     "EntrySource",
     "IncreaseLedger",
     "IncreaseRepository",

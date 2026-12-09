@@ -1,4 +1,9 @@
-# Ajuste de costos
+# Ajuste de criterios (BI)
+
+Antes «Ajuste de costos»; desde el 2026-12-09 se llama «Ajuste de criterios» porque irá sumando
+más reglas. La clave sigue siendo `ajuste-costos`, así que los permisos dados no cambian.
+Abastecimiento tiene su propio «Ajuste de criterios» (clave `configuracion-costos`, ver
+[costos.md](costos.md#ajuste-de-criterios-2026-12-09)).
 
 Las reglas de costo del cotizador, en un solo lugar y editables por BI sin desplegar
 (2026-11-25). El módulo nace con dos tipos de regla y se puede ampliar con otras reglas de
@@ -16,7 +21,13 @@ negocio.
 - **Quién lo usa:**
   - el cotizador, Actualización de listas y Listas principales (costo, umbral y rangos);
   - el costo de los apoyos (factor y sucursal);
-  - la página de Reglas del cotizador (muestra el factor vigente).
+  - la página de Reglas del cotizador (muestra el factor vigente);
+  - los comunicados de alzas (Costos y el análisis del acumulado), que pueden sumar el
+    incremento de Generales a sus precios (2026-12-09).
+- **Tablas compartidas (2026-12-09):** «Ajuste de criterios» (Abastecimiento) guarda su
+  umbral de novedad en las mismas tablas, con su propia entidad de historial
+  (`parametro_costos`). Esta pantalla no lo muestra: su historial solo trae `parametro` y
+  `regla_sucursal`. Ver [costos.md](costos.md#ajuste-de-criterios-2026-12-09).
 - **Fuera de alcance por ahora:**
   - la liquidación de apoyos;
   - el validador de pedidos, que tiene su propio umbral (`ORDER_VALIDATION_MAX_POINTS_BELOW_TARGET`);

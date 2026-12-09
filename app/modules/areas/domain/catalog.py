@@ -246,6 +246,15 @@ MODULES: tuple[Module, ...] = (
         ("abastecimiento",),
         "Histórico y análisis de las alzas de costo de los productos",
     ),
+    # The criteria of Abastecimiento the area adjusts without a deploy (2026-12-09): today the
+    # difference an entry may have against its quotation and still be correct (±1 %). Shown as
+    # «Ajuste de criterios», like BI's (``ajuste-costos``): both will hold more rules.
+    Module(
+        "configuracion-costos",
+        "Ajuste de criterios",
+        ("abastecimiento",),
+        "Criterios de Abastecimiento: umbral de novedad de las entradas de compra (±1 %)",
+    ),
     # Permissions without a screen of their own (2026-12-04): what the products master of
     # Maestros shows beyond the catalog. Having the master (``maestros`` with ``productos``)
     # gives only the catalog; each of these opens one view or the margins, granted role by
@@ -355,12 +364,14 @@ MODULES: tuple[Module, ...] = (
     ),
     # The cost rules of the quoter in one place (2026-11-25): the cost factor of each list
     # family, the negotiation threshold and the supplier branch per operation center. BI by
-    # default; ``read`` sees them, ``manage`` changes them.
+    # default; ``read`` sees them, ``manage`` changes them. Named «Ajuste de criterios» since
+    # 2026-12-09 (it will hold more rules); the key stays, so no permission is lost.
     Module(
         "ajuste-costos",
-        "Ajuste de costos",
+        "Ajuste de criterios",
         ("bi",),
-        "Factor de costo por familia, umbral de negociación y sucursal del proveedor por C.O.",
+        "Criterios de BI: factor de costo por familia, umbral de negociación y sucursal del "
+        "proveedor por C.O.",
     ),
     Module(
         MASTERS_MODULE,

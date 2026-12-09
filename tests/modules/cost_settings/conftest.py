@@ -48,8 +48,13 @@ class FakeCostSettingsRepository:
         self.stored.pop(rule_id, None)
         self.history.append(change)
 
-    async def changes(self, limit=50):
-        return list(reversed(self.history))[:limit]
+    async def changes(self, limit=50, entities=None):
+        found = [
+            change
+            for change in reversed(self.history)
+            if entities is None or change.entity in entities
+        ]
+        return found[:limit]
 
 
 class ReadersAndManagers(FakeManagers):

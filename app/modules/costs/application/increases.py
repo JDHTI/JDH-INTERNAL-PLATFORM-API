@@ -14,6 +14,17 @@ from uuid import UUID, uuid4
 from zoneinfo import ZoneInfo
 
 from app.core.errors import ConflictError, InvalidInputError, NotFoundError
+from app.modules.commercial_masters.domain.price_increases import suggested_price
+from app.modules.commercial_masters.infrastructure.increase_notice_file import (
+    INACTIVE_REFERENCE,
+    LOADED,
+    PENDING,
+    SUPPLIER_NOVELTY,
+    NoticeRow,
+    notice_name,
+    notice_workbook,
+    novelties_notice_name,
+)
 from app.modules.costs.application.access import CostAccess
 from app.modules.costs.application.novelties import UploadedFile
 from app.modules.costs.domain.entries import supplier_name
@@ -45,10 +56,12 @@ from app.modules.costs.domain.increases import (
 )
 from app.modules.costs.domain.modules import INCREASES
 from app.modules.costs.domain.ports import (
+    CostIncrement,
     FileGuard,
     IncreaseLedger,
     IncreaseRepository,
     LedgerEntry,
+    LedgerRow,
     ObjectStorage,
     SupplierItemSource,
     WorkbookReader,
@@ -66,16 +79,6 @@ from app.modules.costs.domain.supplier_novelties import (
 )
 from app.modules.costs.domain.supplier_novelties import KINDS as NOVELTY_KINDS
 from app.modules.costs.domain.supplier_novelties import MAX_PAGE_SIZE as NOVELTIES_MAX_PAGE
-from app.modules.costs.infrastructure.notice_file import (
-    INACTIVE_REFERENCE,
-    LOADED,
-    PENDING,
-    SUPPLIER_NOVELTY,
-    NoticeRow,
-    notice_name,
-    notice_workbook,
-    novelties_notice_name,
-)
 from app.modules.identity.domain.principal import Principal
 
 logger = logging.getLogger(__name__)
@@ -109,12 +112,40 @@ class Notice:
     rows: int
     pending: int
     novelties: int
+    # The raise on the cost its prices carry (0.004: 0,4 %); ``None`` when not asked.
+    increment: Decimal | None = None
+
+
+async def notice_increment(increment: CostIncrement | None, wanted: bool) -> Decimal | None:
+    """The quoter's increment on the cost of the General lists when the notice asks for it
+    (2026-12-09), else ``None`` (the prices the history keeps).
+
+    Raises:
+        InvalidInputError: Asked for and there is no increment to read.
+    """
+
+    if not wanted:
+        return None
+    if increment is None:
+        raise InvalidInputError("El incremento de costo de las listas no está disponible")
+    return await increment.general_increment()
 
 
 def _label(code: str | None, name: str | None) -> str | None:
     """``50 - ASCENDER S.A.``."""
 
     return " - ".join(part for part in (code, name) if part) or None
+
+
+def _notice_price(row: LedgerRow | None, increment: Decimal | None) -> Decimal | None:
+    """The kept «Lista 1» price, or, with an increment, the new cost (with the healthy-food
+    tax when it has it) raised by it at the kept margin."""
+
+    if row is None:
+        return None
+    if increment is None:
+        return row.price
+    return suggested_price(row.new_cost_with_tax or row.new_cost, row.margin_pct, increment)
 
 
 def _novelty_row(novelty: SupplierNovelty) -> NoticeRow:
@@ -178,6 +209,7 @@ class IncreaseService:
         clock: Callable[[], datetime] = lambda: datetime.now(UTC),
         support_guard: FileGuard | None = None,
         area_slug: str = "abastecimiento",
+        increment: CostIncrement | None = None,
     ) -> None:
         """Create the service.
 
@@ -196,6 +228,8 @@ class IncreaseService:
             clock (Callable[[], datetime]): Now, in UTC.
             support_guard (FileGuard | None): Type, size and antivirus of the supports.
             area_slug (str): The area whose folder of the bucket keeps the supports.
+            increment (CostIncrement | None): The quoter's increment on the cost of the
+                General lists, which a notice may add to its prices (0,4 %).
         """
 
         self.repository = repository
@@ -212,6 +246,7 @@ class IncreaseService:
         self.clock = clock
         self.support_guard = support_guard
         self.area_slug = area_slug
+        self.increment = increment
 
     async def _require_manager(self, principal: Principal) -> None:
         await self.access.require_manage(
@@ -567,6 +602,7 @@ class IncreaseService:
         *,
         all_approved: bool = False,
         supplier: str | None = None,
+        add_increment: bool = False,
     ) -> Notice:
         """The notice of the picked requests (or every approved one, of a supplier when
         given), to warn Comercial in time (2026-11-30):
@@ -576,11 +612,15 @@ class IncreaseService:
         - one row per supplier novelty the requests reported («DESCONTINUADO» …), with the
           observation as «Analisis».
 
+        «Precio Nuevo» is the «Lista 1» price the history keeps; with ``add_increment`` it is
+        worked out again with the quoter's 0,4 % on the cost of the General lists (2026-12-09).
+
         Raises:
             InvalidInputError: Nothing picked, too many, or neither an approved line nor a
                 novelty in them.
         """
 
+        increment = await notice_increment(self.increment, add_increment)
         if all_approved:
             page = await self.repository.page(
                 APPROVED, (supplier or "").strip() or None, 1, MAX_NOTICE_REQUESTS + 1
@@ -625,7 +665,7 @@ class IncreaseService:
                         else line.variation_pct
                     ),
                     analysis=CHANGE_LABELS.get(change or ""),
-                    price=loaded.price if loaded else None,
+                    price=_notice_price(loaded, increment),
                 )
             )
         novelties = await self.repository.novelties_for(
@@ -640,7 +680,9 @@ class IncreaseService:
         rows.sort(key=lambda row: (row.supplier or "", row.sku))
         rows += [_novelty_row(novelty) for novelty in novelties]
         content = await asyncio.to_thread(notice_workbook, rows)
-        return Notice(notice_name(self.today()), content, len(rows), pending, len(novelties))
+        return Notice(
+            notice_name(self.today()), content, len(rows), pending, len(novelties), increment
+        )
 
     # --- Supplier novelties ---
 
