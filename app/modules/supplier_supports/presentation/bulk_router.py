@@ -121,6 +121,25 @@ class BulkReportResponse(BaseModel):
     # of the file (with a JDH SKU) that got a cost, and those the DWH has no cost for.
     costs_assigned: int = 0
     costs_missing: int = 0
+    # Partial load (`skip_invalid`, 2026-12-09): file rows that load (or loaded, once
+    # `applied`) and rows left out for their errors; with rows left out `expire_missing`
+    # closes nothing (`expire_missing_skipped`).
+    skip_invalid: bool = False
+    rows_to_apply: int = 0
+    excluded_rows: int = 0
+    expire_missing_skipped: bool = False
+    # A background load (`/bulk/jobs`) with errors: `GET /bulk/jobs/{id}/errors` downloads the
+    # rows with errors (always false in the direct `/bulk`).
+    has_errors_file: bool = False
+
+
+_SkipInvalidQuery = Annotated[
+    bool,
+    Query(
+        description="Load the rows without errors and leave out the others (with their "
+        "reasons); without it one error blocks the whole load"
+    ),
+]
 
 
 def _json_object(text: str | None, name: str) -> dict[str, Any]:
@@ -218,7 +237,10 @@ async def bulk_export(
     summary="Bulk load of supports from a file",
     description=(
         "multipart/form-data with `file` (.xlsx or .csv). Every row goes through the checks of "
-        "a manual create and the load is all or nothing: one error blocks it. A simulation "
+        "a manual create and the load is all or nothing: one error blocks it, unless "
+        "`skip_invalid=true` (the rows without errors load, the others are left out: "
+        "`rows_to_apply`, `excluded_rows`; with rows left out `expire_missing` closes "
+        "nothing). A simulation "
         "unless `apply=true`. Each row creates the support with its key (supplier, NIT, SKU, "
         "agreement, start date), updates it (only the columns the file brings) or leaves it "
         "as it is; stored supports of the same suppliers and classes the file no longer "
@@ -242,13 +264,15 @@ async def bulk_load(
     sheet: str | None = Query(default=None, max_length=100),
     expire_missing: bool = Query(default=False),
     on_overlap: _OverlapQuery = None,
+    skip_invalid: _SkipInvalidQuery = False,
     defaults: str | None = Form(default=None),
     column_map: str | None = Form(default=None),
     principal: Principal = _principal,
     service: SupportBulkService = _service,
 ) -> BulkReportResponse:
-    """Simulate the load of a file and, with ``apply`` and no errors, write every row with
-    the DWH cost of each support (same transaction; without the DWH nothing is saved, 503)."""
+    """Simulate the load of a file and, with ``apply`` and no errors (or ``skip_invalid``),
+    write the rows with the DWH cost of each support (same transaction; without the DWH
+    nothing is saved, 503)."""
 
     return await _load(
         file,
@@ -262,6 +286,7 @@ async def bulk_load(
         defaults,
         column_map,
         groups=False,
+        skip_invalid=skip_invalid,
     )
 
 
@@ -281,6 +306,7 @@ async def bulk_load_groups(
     supplier_code: str | None = Query(default=None, max_length=20),
     sheet: str | None = Query(default=None, max_length=100),
     on_overlap: _OverlapQuery = None,
+    skip_invalid: _SkipInvalidQuery = False,
     defaults: str | None = Form(default=None),
     column_map: str | None = Form(default=None),
     principal: Principal = _principal,
@@ -300,6 +326,7 @@ async def bulk_load_groups(
         defaults,
         column_map,
         groups=True,
+        skip_invalid=skip_invalid,
     )
 
 
@@ -360,6 +387,7 @@ async def bulk_job(
     sheet: str | None = Query(default=None, max_length=100),
     expire_missing: bool = Query(default=False),
     on_overlap: _OverlapQuery = None,
+    skip_invalid: _SkipInvalidQuery = False,
     defaults: str | None = Form(default=None),
     column_map: str | None = Form(default=None),
     principal: Principal = _principal,
@@ -382,6 +410,7 @@ async def bulk_job(
             expire_missing=expire_missing and not groups,
             on_overlap=on_overlap,
             groups=groups,
+            skip_invalid=skip_invalid,
         ),
     )
     return _job(job)
@@ -405,6 +434,32 @@ async def bulk_job_status(
     return _job(await jobs.get(principal, job_id))
 
 
+@router.get(
+    "/bulk/jobs/{job_id}/errors",
+    summary="The rows with errors of a background bulk load",
+    response_class=Response,
+    responses={200: {"content": {_XLSX: {}}}},
+)
+@inject
+async def bulk_job_errors(
+    job_id: UUID,
+    principal: Principal = _principal,
+    jobs: SupportBulkJobs = _jobs,
+) -> Response:
+    """An ``.xlsx`` with only the rows that had errors (2026-12-09): the file's own header and
+    each row's cells as they came, plus «Errores» with all of the row's reasons. Fix them and
+    upload the file again through the same load. For a ``terminada`` load whose report has
+    ``has_errors_file``; only for whoever sent it (or an administrator), for a day; 404
+    otherwise."""
+
+    content = await jobs.errors(principal, job_id)
+    return Response(
+        content=content,
+        media_type=_XLSX,
+        headers={"Content-Disposition": 'attachment; filename="apoyos-filas-con-error.xlsx"'},
+    )
+
+
 async def _load(
     file: UploadFile,
     service: SupportBulkService,
@@ -418,6 +473,7 @@ async def _load(
     column_map: str | None,
     *,
     groups: bool,
+    skip_invalid: bool = False,
 ) -> BulkReportResponse:
     # One byte over the limit is enough for the service to reject the file.
     content = await file.read(service.max_upload_bytes + 1)
@@ -433,6 +489,7 @@ async def _load(
         expire_missing=expire_missing,
         on_overlap=on_overlap,
         groups=groups,
+        skip_invalid=skip_invalid,
     )
     return _report(report)
 

@@ -676,6 +676,40 @@ una carga de 20.000 filas tarda más: el colaborador recibía 504 (proveedor 109
   nada.
 - **Lectura del archivo:** el Excel se lee en un hilo aparte (también en `/bulk`), así que la API
   sigue respondiendo a los demás mientras tanto.
+
+**Carga parcial (2026-12-09).** Daniel pidió subir lo que está bien y dejar por fuera lo malo, con
+un informe y un archivo con las filas que fallaron.
+
+- **Opción `skip_invalid=true`** en `/bulk`, `/bulk/groups` y `/bulk/jobs`. Se guardan las filas
+  sin error y quedan por fuera las demás, cada una con su motivo en `errors`. Sin la opción, la
+  carga sigue siendo todo o nada.
+- **Qué queda por fuera:** todo lo que hoy bloquea la carga. Por ejemplo:
+  - una fila que no se lee;
+  - un maestro que no existe;
+  - una fila que se cruza con un apoyo guardado o con otra fila;
+  - una fila repetida;
+  - una Validación No sin apoyo guardado.
+
+  Una fila de Grupo Empresarial con un cliente que falla queda por fuera entera. Una fila
+  excluida no vence ni anula nada, aunque tenga `on_overlap` o Validación No.
+- **Informe:**
+  - `rows_to_apply`: filas del archivo que se cargan, o que se cargaron si `applied`;
+  - `excluded_rows`: filas que quedan por fuera.
+
+  En la simulación, `blocked` es falso si al menos una fila se carga. Si ninguna se carga, sigue
+  bloqueada.
+- **Vencer ausentes:** con filas excluidas, `expire_missing` no cierra nada
+  (`expire_missing_skipped`). Una fila que no se pudo leer parecería ausente y se cerraría por
+  error. Un apoyo guardado que coincide con una fila excluida tampoco cuenta como ausente.
+- **Archivo de errores:** en una carga en segundo plano con errores (`has_errors_file`),
+  `GET /supplier-supports/bulk/jobs/{id}/errors` descarga un `.xlsx` solo con las filas que
+  fallaron.
+  - Trae el encabezado y las celdas tal como vinieron. Una celda en formato porcentaje lo
+    conserva, para que el margen se lea igual.
+  - Al final agrega la columna «Errores» con todos los motivos de la fila. La carga ignora esa
+    columna, así que el archivo corregido se sube por la misma carga.
+  - Queda en Redis un día, como la carga.
+  - El `/bulk` directo no lo guarda: ahí `has_errors_file` siempre es falso.
 - `/bulk` y `/bulk/groups` se quedan para clientes que esperan la respuesta directa.
 
 Cada carga aplicada queda en `supplier_support_loads` (archivo, SHA-256, hoja, proveedor, usuario,

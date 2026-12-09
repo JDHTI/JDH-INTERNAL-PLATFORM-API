@@ -99,6 +99,10 @@ class BulkJobStore(Protocol):
 
     async def get(self, job_id: UUID) -> BulkJob | None: ...
 
+    async def save_errors(self, job_id: UUID, content: bytes) -> None: ...
+
+    async def get_errors(self, job_id: UUID) -> bytes | None: ...
+
 
 @dataclass(frozen=True)
 class BulkOptions:
@@ -112,6 +116,8 @@ class BulkOptions:
     expire_missing: bool
     on_overlap: str | None
     groups: bool
+    # Load the rows without errors and leave the others out (2026-12-09).
+    skip_invalid: bool = False
 
 
 class SupportBulkJobs:
@@ -180,7 +186,7 @@ class SupportBulkJobs:
         """Run the load and keep its report, or why it failed. Never raises."""
 
         try:
-            report = await self.bulk.load(
+            report, errors = await self.bulk.load_with_errors(
                 principal,
                 job.filename,
                 content,
@@ -192,7 +198,16 @@ class SupportBulkJobs:
                 expire_missing=options.expire_missing,
                 on_overlap=options.on_overlap,
                 groups=options.groups,
+                skip_invalid=options.skip_invalid,
             )
+            if errors is not None:
+                try:
+                    await self.store.save_errors(job.id, errors)
+                except Exception:
+                    logger.exception("supplier-supports: could not keep job %s errors", job.id)
+                    report = replace(report, has_errors_file=False)
+            elif report.has_errors_file:
+                report = replace(report, has_errors_file=False)
             done = replace(
                 job,
                 status=DONE,
@@ -234,6 +249,21 @@ class SupportBulkJobs:
         if job.status == PROCESSING and self.clock() - job.created_at > STALE_AFTER:
             return replace(job, status=FAILED, error="La carga se interrumpió; súbela de nuevo")
         return job
+
+    async def errors(self, principal: Principal, job_id: UUID) -> bytes:
+        """The rows with errors of a finished load as an ``.xlsx`` (2026-12-09): the file's
+        header and cells as they came plus «Errores», to fix and upload again.
+
+        Raises:
+            NotFoundError: No such load (or someone else's), or it had no errors, or it
+                expired (a day).
+        """
+
+        job = await self.get(principal, job_id)
+        content = await self.store.get_errors(job.id) if job.status == DONE else None
+        if content is None:
+            raise NotFoundError("Esa carga no tiene filas con error para descargar")
+        return content
 
 
 __all__ = [

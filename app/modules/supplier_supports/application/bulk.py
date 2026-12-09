@@ -3,7 +3,9 @@
 Any supplier's layout can be read: headers are matched to fields by the general template's
 names and aliases, plus the mapping saved in the supplier's profile and an optional one sent
 with the request. Defaults come from the profile. Every row goes through the same checks as a
-support created by hand, and the load is all or nothing.
+support created by hand, and the load is all or nothing unless ``skip_invalid`` (2026-12-09):
+then the rows without errors load, the others are left out with their reasons and can be
+downloaded to fix and upload again.
 """
 
 from __future__ import annotations
@@ -92,6 +94,10 @@ _SCOPE = (
     "valid_to",
     "is_enabled",
 )
+
+
+# (header row as it came, [(row cells as they came, «Errores» text)]) -> .xlsx bytes.
+ErrorsWriter = Callable[[Sequence[Any], Sequence[tuple[Sequence[Any], str]]], bytes]
 
 
 class _BadCell(ValueError):
@@ -279,6 +285,7 @@ class SupportBulkService:
         quiet_hours: QuietHours | None = None,
         clock: Callable[[], datetime] | None = None,
         costs: SupportCostService | None = None,
+        errors_writer: ErrorsWriter | None = None,
     ) -> None:
         """Create the service.
 
@@ -292,6 +299,8 @@ class SupportBulkService:
             clock (Callable[[], datetime] | None): Current instant, for tests.
             costs (SupportCostService | None): The DWH cost of each support the load writes,
                 saved with the load; ``None`` leaves the cost to the daily job (tests).
+            errors_writer (ErrorsWriter | None): Builds the workbook of the rows with errors
+                (their header and cells as they came, plus «Errores»).
         """
 
         self.supports = supports
@@ -302,6 +311,7 @@ class SupportBulkService:
         self.quiet_hours = quiet_hours
         self._clock = clock or (lambda: datetime.now(UTC))
         self.costs = costs
+        self.errors_writer = errors_writer
 
     async def template_profile(self, supplier_code: str | None) -> Profile | None:
         """The profile whose layout the template should follow, if the supplier has one."""
@@ -379,8 +389,47 @@ class SupportBulkService:
         expire_missing: bool = False,
         on_overlap: str | None = None,
         groups: bool = False,
+        skip_invalid: bool = False,
     ) -> BulkReport:
-        """Check every row of the file and, with ``apply`` and no errors, write them all.
+        """The load's report (see :meth:`load_with_errors`), without the errors workbook: only
+        a background load keeps it for download (``has_errors_file`` is false here)."""
+
+        report, _ = await self.load_with_errors(
+            principal,
+            filename,
+            content,
+            apply=apply,
+            supplier_code=supplier_code,
+            sheet=sheet,
+            defaults=defaults,
+            column_map=column_map,
+            expire_missing=expire_missing,
+            on_overlap=on_overlap,
+            groups=groups,
+            skip_invalid=skip_invalid,
+            errors_file=False,
+        )
+        return replace(report, has_errors_file=False)
+
+    async def load_with_errors(
+        self,
+        principal: Principal,
+        filename: str,
+        content: bytes,
+        *,
+        apply: bool = False,
+        supplier_code: str | None = None,
+        sheet: str | None = None,
+        defaults: Mapping[str, Any] | None = None,
+        column_map: Mapping[str, Any] | None = None,
+        expire_missing: bool = False,
+        on_overlap: str | None = None,
+        groups: bool = False,
+        skip_invalid: bool = False,
+        errors_file: bool = True,
+    ) -> tuple[BulkReport, bytes | None]:
+        """Check every row of the file and, with ``apply``, write them: all of them when none
+        has an error, or (``skip_invalid``, 2026-12-09) only the rows without errors.
 
         Each row is matched to the stored support with its key
         (:func:`~app.modules.supplier_supports.domain.bulk.support_key`): a new key creates a
@@ -404,12 +453,19 @@ class SupportBulkService:
                 (``vencer_anterior`` / ``anular_anterior``); without it, a crossing is an error.
             groups (bool): The business-group upload: every row names a group (no NIT) and
                 becomes one support per active customer of the group.
+            skip_invalid (bool): Leave out the rows with errors and write the rest (a group
+                row with one failing customer goes out whole). Without it the load is all or
+                nothing. With rows left out, ``expire_missing`` closes nothing: a row that
+                could not be read would look missing.
+            errors_file (bool): Also build the workbook of the rows with errors.
 
         A «Validación» column (the download with data) decides each row: Sí loads it, No
         expires the stored support yesterday with the row's observation, blank skips it.
 
         Returns:
-            BulkReport: The simulation or the result.
+            tuple[BulkReport, bytes | None]: The simulation or the result, and the rows with
+            errors as an ``.xlsx`` (their header and cells as they came plus «Errores», to fix
+            and upload again); ``None`` without errors.
 
         Raises:
             ForbiddenError: If the caller is not a manager.
@@ -516,9 +572,16 @@ class SupportBulkService:
             by_key[support_key(support.data)] = support
         actions: dict[int, tuple[str, Support | None, SupportData]] = {}
         retirements: dict[UUID, Supersede] = {}
+        # The file row behind each retirement, so a row left out takes its retirement along.
+        retiring_rows: dict[UUID, int] = {}
+        # The stored support each row matches, valid or not: a row left out still holds it
+        # (it is not missing from the file).
+        held: dict[int, UUID] = {}
         for index, row in accepted.items():
             item, number = row.data, row.number
             match = by_key.get(support_key(item))
+            if match is not None:
+                held.setdefault(number, match.id)
             if row.verdict == "no":
                 # The supplier did not validate it: the stored support expires yesterday.
                 if match is None:
@@ -528,6 +591,7 @@ class SupportBulkService:
                 else:
                     note = item.notes or "No validado por el proveedor"
                     retirements[match.id] = Supersede(match.id, match.version, last_day, note)
+                    retiring_rows[match.id] = number
                 continue
             if match is None:
                 # A row that creates a support must say its value unit (2026-11-20, as it
@@ -560,8 +624,10 @@ class SupportBulkService:
             on_overlap,
         )
         issues.extend(crossing_issues)
-        for item in crossed:
-            retirements.setdefault(item.support_id, item)
+        for number, item in crossed:
+            if item.support_id not in retirements:
+                retirements[item.support_id] = item
+                retiring_rows[item.support_id] = number
 
         bad_rows = {issue.row_number for issue in issues}
         valid = {
@@ -569,10 +635,18 @@ class SupportBulkService:
             for index, action in actions.items()
             if accepted[index].number not in bad_rows
         }
+        # A row left out (``skip_invalid``) expires or voids nothing.
+        retirements = {
+            support_id: item
+            for support_id, item in retirements.items()
+            if retiring_rows.get(support_id) not in bad_rows
+        }
         issues.sort(key=lambda issue: issue.row_number)
+        excluding = skip_invalid and bool(bad_rows)
 
         matched = {support.id for _, support, _ in valid.values() if support is not None}
         matched |= set(retirements)
+        matched |= set(held.values())
         classes = {(row.data.commercial_supplier_id, row.data.kind) for row in accepted.values()}
         missing = [
             support
@@ -589,7 +663,8 @@ class SupportBulkService:
                 for support in missing
                 if (support.data.valid_from is None or support.data.valid_from <= last_day)
             ]
-            if expire_missing
+            # With rows left out, one that could not be read would look missing: nothing closes.
+            if expire_missing and not excluding
             else []
         )
         expiring = {support.id for support in expirations}
@@ -603,7 +678,12 @@ class SupportBulkService:
         unchanged = sum(1 for action, _, _ in valid.values() if action == UNCHANGED)
         writes = len(creates) + len(updates) + len(expirations) + len(retirements)
 
-        blocked = bool(issues)
+        # The file rows that load (create, update, leave as is or retire what they say).
+        loading_rows = {accepted[index].number for index in valid} | {
+            retiring_rows[support_id] for support_id in retirements if support_id in retiring_rows
+        }
+        # All or nothing, unless ``skip_invalid`` and at least one row loads.
+        blocked = bool(issues) and not (skip_invalid and bool(loading_rows))
         created: list[UUID] = []
         updated: list[UUID] = []
         expired: list[UUID] = []
@@ -660,7 +740,7 @@ class SupportBulkService:
             if (await self.supports.get(support_id)).has_conflicts:
                 with_conflicts += 1
 
-        return BulkReport(
+        report = BulkReport(
             applied=load_id is not None,
             blocked=blocked,
             sheet=title,
@@ -714,7 +794,50 @@ class SupportBulkService:
             group_supports=sum(1 for row in accepted.values() if row.from_group),
             costs_assigned=len(costs) - costs_missing if load_id is not None else 0,
             costs_missing=costs_missing if load_id is not None else 0,
+            skip_invalid=skip_invalid,
+            rows_to_apply=0 if blocked else len(loading_rows),
+            excluded_rows=len(bad_rows) if skip_invalid and not blocked else 0,
+            expire_missing_skipped=expire_missing and excluding,
+            has_errors_file=bool(issues),
         )
+        workbook = None
+        if errors_file and issues and self.errors_writer is not None:
+            workbook = await asyncio.to_thread(
+                self._errors_workbook, rows, header_row, issues, positions
+            )
+        return report, workbook
+
+    def _errors_workbook(
+        self,
+        rows: Sequence[Sequence[Any]],
+        header_row: int,
+        issues: Sequence[RowIssue],
+        positions: Mapping[str, list[int]],
+    ) -> bytes:
+        """The rows with errors as they came (their sheet's header, every cell) plus
+        «Errores» with all of each row's reasons, to fix and upload again."""
+
+        labels = {spec.name: spec.label for spec in fields.FIELD_SPECS}
+        labels[VALIDATION] = "Validación"
+        header = rows[header_row]
+        reasons: dict[int, list[str]] = {}
+        for issue in issues:
+            column = positions.get(issue.field or "")
+            label = (
+                str(header[column[0]]).strip()
+                if column and column[0] < len(header) and not _blank(header[column[0]])
+                else labels.get(issue.field or "")
+            )
+            text = f"{label}: {issue.message}" if label else issue.message
+            found = reasons.setdefault(issue.row_number, [])
+            if text not in found:
+                found.append(text)
+        failed = [
+            (rows[number - 1] if 0 < number <= len(rows) else [], " | ".join(texts))
+            for number, texts in sorted(reasons.items())
+        ]
+        assert self.errors_writer is not None
+        return self.errors_writer(header, failed)
 
     async def _costs(
         self, supports: Sequence[tuple[UUID, SupportData]]
@@ -794,12 +917,13 @@ class SupportBulkService:
         stored: Sequence[Support],
         retiring: set[UUID],
         on_overlap: str | None,
-    ) -> tuple[list[RowIssue], list[Supersede]]:
+    ) -> tuple[list[RowIssue], list[tuple[int, Supersede]]]:
         """Rules v2 in a load: a created support, or an updated one whose scope or dates
         change, cannot cross a live support of the same class and scope.
 
         Against a stored support: an error, or with ``on_overlap`` the plan that expires or
-        voids it. Against another row of the file: always an error.
+        voids it (with the file row that asks it). Against another row of the file: always an
+        error.
         """
 
         updated = {support.id for _, support, _ in actions.values() if support is not None}
@@ -812,7 +936,7 @@ class SupportBulkService:
             if support.id not in updated and support.id not in retiring:
                 index.setdefault(bucket(support.data), []).append(("stored", support, support.data))
         issues: list[RowIssue] = []
-        plan: list[Supersede] = []
+        plan: list[tuple[int, Supersede]] = []
         for position, (action, match, data) in actions.items():
             if action == UNCHANGED:
                 continue
@@ -853,7 +977,10 @@ class SupportBulkService:
                         )
                     )
                 elif found:
-                    plan.extend(overlap.supersede(data, found, on_overlap or "", row.data.notes))
+                    plan.extend(
+                        (row.number, item)
+                        for item in overlap.supersede(data, found, on_overlap or "", row.data.notes)
+                    )
             candidates.append(("row", row.number, data))
         return issues, plan
 
