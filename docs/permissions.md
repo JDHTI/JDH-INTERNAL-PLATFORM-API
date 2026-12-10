@@ -75,7 +75,7 @@ desactiva en cualquier área desde el panel (ver "Módulos por área").
 | --- | --- | --- |
 | Líder de área | `*` manage, `comercial-director` manage (explícito) | todo en Comercial |
 | Director | `comercial-director` manage; `read` en `cotizador`, `apoyos`, `solicitudes-apoyos`, `validador-pedidos`, `mapa-comercial`, `maestros`, `documentos` | ve todas las cotizaciones de cliente, clientes y apoyos; no edita |
-| Coordinador | `read` en los mismos módulos, salvo `manage` en `cotizador` (`0115`, 2026-12-10) | ve el trabajo de su equipo (el del maestro `consumo.supervisores`). En el cotizador cotiza y tiene permiso completo sobre lo que crean sus vendedores, también las cotizaciones de clientes temporales y las vacías; no valida. En los demás módulos no edita |
+| Coordinador | `read` en los mismos módulos, salvo `manage` en `cotizador` (`0116`, 2026-12-10) | ve el trabajo de su equipo (el del maestro `consumo.supervisores`). En el cotizador cotiza y tiene permiso completo sobre lo que crean sus vendedores, también las cotizaciones de clientes temporales y las vacías; no valida. En los demás módulos no edita |
 
 `maestros` solo se ve en Comercial si un administrador lo enciende allí. A mano queda asignar las
 personas a cada rol.

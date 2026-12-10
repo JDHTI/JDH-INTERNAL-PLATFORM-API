@@ -527,7 +527,7 @@ siguen con su comportamiento anterior (cantidades y oferta editables, devolver a
     cotización que creó uno de sus vendedores. Eso incluye las de clientes temporales y las
     vacías, que no tienen vendedor del cliente.
     - Puede editar, enviar, corregir, finalizar, pedir la lista y borrar.
-    - Necesita `manage` en el cotizador: la `0115` se lo dio al rol «Coordinador», que antes
+    - Necesita `manage` en el cotizador: la `0116` se lo dio al rol «Coordinador», que antes
       solo tenía `read`. Con eso también cotiza. Un administrador lo puede cambiar en
       `/ti/administracion/permisos`.
     - Cada cotización guarda `creator_seller_codes`: los códigos de vendedor propios de quien
