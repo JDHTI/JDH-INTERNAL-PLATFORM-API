@@ -44,6 +44,7 @@ from app.modules.quotations.domain.vocabulary import (
     LIST_ACTION_LABELS,
     MAX_VALIDITY_DAYS,
     ORIGIN_LABELS,
+    OUTCOME_LABELS,
     PROBLEM_LABELS,
     REGIONAL_LABELS,
     REVIEW_LABELS,
@@ -62,7 +63,19 @@ _principal = Depends(get_current_principal)
 _KIND = Query(default="cotizacion")
 _LIST_KIND = Query(default="lista")
 
-Status = Literal["borrador", "pendiente_validacion", "pendiente_carga", "cargada"]
+Status = Literal[
+    "borrador",
+    "enviada",
+    "aceptada",
+    "rechazada",
+    "en_correccion",
+    "finalizada",
+    "pendiente_validacion",
+    "pendiente_carga",
+    "cargada",
+]
+CustomerAnswer = Literal["aceptada", "rechazada"]
+Outcome = Literal["aceptada", "rechazada", "sin_respuesta"]
 Kind = Literal["cotizacion", "lista", "principal"]
 ListKind = Literal["lista", "principal"]
 ReviewStatus = Literal["sin_marcar", "por_validar", "validada"]
@@ -399,6 +412,21 @@ class ReturnRequest(BaseModel):
     note: str | None = Field(default=None, max_length=1000)
 
 
+class AnswerRequest(BaseModel):
+    """The customer's answer to the sent offer."""
+
+    version: int = Field(ge=1)
+    answer: CustomerAnswer
+    note: str | None = Field(default=None, max_length=1000)
+
+
+class FinishRequest(BaseModel):
+    """Close for good; ``note`` only when it closes unanswered (from ``enviada``)."""
+
+    version: int = Field(ge=1)
+    note: str | None = Field(default=None, max_length=1000)
+
+
 class WarningResponse(BaseModel):
     code: str
     label: str
@@ -679,6 +707,18 @@ class SummaryResponse(BaseModel):
     # A customer draft never sent to validation is deleted for good on this day (30 days
     # after it was created, 2026-11-23); ``null`` for any other.
     deleted_on: date | None = None
+    # The last send to the customer (2026-12-10): the follow-up counts from ``sent_at``.
+    sent_at: datetime | None = None
+    sent_by: str | None = None
+    send_count: int = 0
+    # The customer's answer to the last send; ``sin_respuesta`` when finished unanswered.
+    customer_response: Outcome | None = None
+    customer_response_label: str | None = None
+    responded_at: datetime | None = None
+    responded_by: str | None = None
+    response_note: str | None = None
+    finished_at: datetime | None = None
+    finished_by: str | None = None
 
 
 class QuotationResponse(SummaryResponse):
@@ -956,6 +996,16 @@ def _summary_values(quotation: Quotation) -> dict[str, object]:
         "price_list_name": quotation.price_list_name,
         "activation_date": quotation.activation_date,
         "deleted_on": _deleted_on(quotation),
+        "sent_at": quotation.sent_at,
+        "sent_by": quotation.sent_by,
+        "send_count": quotation.send_count,
+        "customer_response": quotation.customer_response,
+        "customer_response_label": OUTCOME_LABELS.get(quotation.customer_response or ""),
+        "responded_at": quotation.responded_at,
+        "responded_by": quotation.responded_by,
+        "response_note": quotation.response_note,
+        "finished_at": quotation.finished_at,
+        "finished_by": quotation.finished_by,
     }
 
 
@@ -967,6 +1017,7 @@ def _deleted_on(quotation: Quotation) -> date | None:
         quotation.kind != vocabulary.QUOTATION
         or quotation.status != vocabulary.DRAFT
         or quotation.confirmed_at is not None
+        or quotation.sent_at is not None
     ):
         return None
     return quotation.created_at.date() + timedelta(days=vocabulary.STALE_DRAFT_DAYS)
@@ -1887,6 +1938,96 @@ async def refresh_quotation(
 
 
 @router.post(
+    "/{quotation_id}/send",
+    dependencies=[_READ_GATE],
+    response_model=QuotationResponse,
+    summary="Mark sent to the customer",
+)
+@inject
+async def send_quotation(
+    quotation_id: UUID,
+    body: VersionRequest,
+    principal: Principal = _principal,
+    service: QuotationService = _service,
+) -> QuotationResponse:
+    """Customer quotations, from ``borrador`` or ``en_correccion``: the advisor sent the PDF
+    or Excel to the customer (nothing is sent from here). It becomes ``enviada`` with
+    ``sent_at`` (where the follow-up counts from) and its prices and offer are frozen until
+    it is corrected. The offer must carry at least one priced line."""
+
+    return await _respond(
+        principal, service, await service.send_to_customer(principal, quotation_id, body.version)
+    )
+
+
+@router.post(
+    "/{quotation_id}/answer",
+    dependencies=[_READ_GATE],
+    response_model=QuotationResponse,
+    summary="Record the customer's answer",
+)
+@inject
+async def answer_quotation(
+    quotation_id: UUID,
+    body: AnswerRequest,
+    principal: Principal = _principal,
+    service: QuotationService = _service,
+) -> QuotationResponse:
+    """From ``enviada`` (or to change a recorded answer, from ``aceptada``/``rechazada``):
+    the quotation becomes ``aceptada`` or ``rechazada``, with an optional note. Only an
+    accepted one goes on to /confirm."""
+
+    return await _respond(
+        principal,
+        service,
+        await service.record_answer(principal, quotation_id, body.version, body.answer, body.note),
+    )
+
+
+@router.post(
+    "/{quotation_id}/correct",
+    dependencies=[_READ_GATE],
+    response_model=QuotationResponse,
+    summary="Correct a quotation sent to the customer",
+)
+@inject
+async def correct_quotation(
+    quotation_id: UUID,
+    body: VersionRequest,
+    principal: Principal = _principal,
+    service: QuotationService = _service,
+) -> QuotationResponse:
+    """From ``enviada``, ``aceptada`` or ``rechazada``: ``en_correccion``, edited like a draft
+    and sent again with /send."""
+
+    return await _respond(
+        principal, service, await service.correct(principal, quotation_id, body.version)
+    )
+
+
+@router.post(
+    "/{quotation_id}/finish",
+    dependencies=[_READ_GATE],
+    response_model=QuotationResponse,
+    summary="Finish for good",
+)
+@inject
+async def finish_quotation(
+    quotation_id: UUID,
+    body: FinishRequest,
+    principal: Principal = _principal,
+    service: QuotationService = _service,
+) -> QuotationResponse:
+    """From ``enviada``, ``aceptada`` or ``rechazada``: ``finalizada``. It stays to be read and
+    downloaded and never changes, reopens or is deleted. From ``enviada`` it closes
+    ``sin_respuesta`` (``note`` says why)."""
+
+    return await _respond(
+        principal, service, await service.finish(principal, quotation_id, body.version, body.note)
+    )
+
+
+@router.post(
     "/{quotation_id}/confirm",
     dependencies=[_READ_GATE],
     response_model=QuotationResponse,
@@ -1899,8 +2040,9 @@ async def confirm_quotation(
     principal: Principal = _principal,
     service: QuotationService = _service,
 ) -> QuotationResponse:
-    """Ask to take the quotation to a price list, from ``borrador`` (sent or not): the only
-    step that goes to validation. It needs one priced active line (the rule does not block;
+    """Ask to take the quotation to a price list: a customer quotation from ``aceptada``, a
+    list update from ``borrador``. The only step that goes to validation. It needs one
+    priced active line (the rule does not block;
     the validator sees what breaks it). ``actualizacion`` writes to the customer's list;
     ``creacion`` creates a list whose code the validator gives (list 1 and temporary
     customers always go by creation). The quotation is ``pendiente_validacion``."""
@@ -1933,7 +2075,7 @@ async def return_quotation(
     service: QuotationService = _service,
 ) -> QuotationResponse:
     """A pending quotation goes back to draft: the approver rejects it (``note`` required) or
-    an advisor withdraws it."""
+    an advisor withdraws it. One the customer accepted goes back to ``aceptada``."""
 
     return await _respond(
         principal,

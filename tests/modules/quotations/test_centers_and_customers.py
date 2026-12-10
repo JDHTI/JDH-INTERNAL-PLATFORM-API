@@ -11,7 +11,7 @@ from app.modules.quotations.application.service import LineChange
 from app.modules.quotations.domain import rules
 from app.modules.quotations.domain.entities import TemporaryCustomer, ValueTaxKey
 from app.modules.salespeople.domain.entities import NOTHING
-from tests.modules.quotations.conftest import NIT, branch, product
+from tests.modules.quotations.conftest import NIT, accepted, branch, product
 from tests.modules.supplier_supports.conftest import person
 
 
@@ -79,20 +79,24 @@ async def test_choosing_a_center_reprices_and_survives_a_refresh(
         [LineChange("2537", Decimal(4100), quantity="3", set_quantity=True)],
     )
     await local(service, advisor, quotation.id, 2)
-    await confirm(service, advisor, quotation.id, 3)
+    await accepted(service, advisor, quotation.id, 3)
+    await confirm(service, advisor, quotation.id, 5)
     with pytest.raises(ConflictError, match="pendiente"):
-        await service.set_billing_center(advisor, quotation.id, 4, ["004"])
-    # A closed one never changes (2026-11-19): back to draft to choose the center.
-    await service.return_to_draft(advisor, quotation.id, 4, None)
+        await service.set_billing_center(advisor, quotation.id, 6, ["004"])
+    # Withdrawn it is accepted again: corrected (to send again) to choose the center.
+    await service.return_to_draft(advisor, quotation.id, 6, None)
+    with pytest.raises(ConflictError, match="corrígela"):
+        await service.set_billing_center(advisor, quotation.id, 7, ["004"])
+    await service.correct(advisor, quotation.id, 7)
     with pytest.raises(InvalidInputError, match="no existe"):
-        await service.set_billing_center(advisor, quotation.id, 5, ["999"])
+        await service.set_billing_center(advisor, quotation.id, 8, ["999"])
     with pytest.raises(ConflictError):
-        await service.set_billing_center(advisor, quotation.id, 4, ["004"])
+        await service.set_billing_center(advisor, quotation.id, 7, ["004"])
 
-    changed = await service.set_billing_center(advisor, quotation.id, 5, [" 004 "])
+    changed = await service.set_billing_center(advisor, quotation.id, 8, [" 004 "])
 
     result = changed.quotation
-    assert result.status == "borrador" and result.version == 6
+    assert result.status == "en_correccion" and result.version == 9
     assert result.cost_centers == ("004",)
     # The customer still bills from its own center; only the cost moves.
     assert result.billing_center_code == "001" and result.billing_center_name == "ANTIOQUIA"
@@ -104,7 +108,7 @@ async def test_choosing_a_center_reprices_and_survives_a_refresh(
     assert line.new_price == Decimal(4100) and line.quantity == 3
     assert kept.sku == "LOC-1" and kept.new_price == Decimal(12000)
 
-    refreshed = await service.refresh(advisor, quotation.id, 6)
+    refreshed = await service.refresh(advisor, quotation.id, 9)
     assert refreshed.quotation.cost_centers == ("004",)
     assert refreshed.quotation.billing_center_source == "manual"
     assert refreshed.lines[0].value_tax_amount == Decimal(1500)
@@ -184,13 +188,14 @@ async def test_a_temporary_customer_starts_empty_and_goes_by_creation(
     await local(service, advisor, quotation.id, 2)
     refreshed = await service.refresh(advisor, quotation.id, 3)
     assert [line.sku for line in refreshed.lines] == ["26278", "LOC-1"]
+    # Only a local product has a price: that is enough to send and confirm.
+    await accepted(service, advisor, quotation.id, 4)
     with pytest.raises(InvalidInputError, match="cliente temporal"):
-        await confirm(service, advisor, quotation.id, 4, list_action="actualizacion")
+        await confirm(service, advisor, quotation.id, 6, list_action="actualizacion")
 
-    # Only a local product has a price: that is enough to confirm.
-    pending = await confirm(service, advisor, quotation.id, 4)
+    pending = await confirm(service, advisor, quotation.id, 6)
     assert pending.quotation.list_action == "creacion"
-    validated = await service.validate(approver, quotation.id, 5, price_list_id="c10")
+    validated = await service.validate(approver, quotation.id, 7, price_list_id="c10")
     assert validated.quotation.export_price_list_id == "C10"
     assert validated.quotation.new_list_name == "COTIZADOR PANADERIA LA ESPIGA"
     lines = (await service.export(advisor, quotation.id, "txt")).content.split(b"\r\n")

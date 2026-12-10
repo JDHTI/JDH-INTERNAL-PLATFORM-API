@@ -51,19 +51,63 @@ LIST_UPDATE_WINDOW = 12
 #
 # The offer is not sent from the platform (BI, 2026-11-19): the advisor downloads its PDF or
 # Excel and sends it by hand. Only updating or creating a price list goes to validation.
+#
+# A customer quotation follows the customer since 2026-12-10: the advisor marks it sent
+# (``enviada``, its prices and offer no longer change), then the customer's answer
+# (``aceptada`` or ``rechazada``). Only an accepted one goes to validation (update or create
+# the list). A sent, accepted or rejected one may be corrected (``en_correccion``: edited
+# like a draft, sent again) or finished (``finalizada``: kept for good and never changed;
+# one never answered closes as ``sin_respuesta``).
 DRAFT = "borrador"
+SENT = "enviada"
+ACCEPTED = "aceptada"
+REJECTED = "rechazada"
+IN_CORRECTION = "en_correccion"
+FINISHED = "finalizada"
 PENDING = "pendiente_validacion"
 UPLOAD_PENDING = "pendiente_carga"
 UPLOADED = "cargada"
-STATUSES = (DRAFT, PENDING, UPLOAD_PENDING, UPLOADED)
+STATUSES = (
+    DRAFT,
+    SENT,
+    ACCEPTED,
+    REJECTED,
+    IN_CORRECTION,
+    FINISHED,
+    PENDING,
+    UPLOAD_PENDING,
+    UPLOADED,
+)
 # The files can be downloaded, and nothing of the quotation changes any more.
 CLOSED = (UPLOAD_PENDING, UPLOADED)
+# Nothing of the quotation changes any more (it is read, downloaded, never deleted).
+LOCKED = (*CLOSED, FINISHED)
+# Where the advisor edits prices, lines and the offer.
+EDITABLE = (DRAFT, IN_CORRECTION)
+# Out with the customer: the offer they got is frozen until it is corrected.
+WITH_CUSTOMER = (SENT, ACCEPTED, REJECTED)
 STATUS_LABELS = {
     DRAFT: "Borrador",
+    SENT: "Enviada al cliente",
+    ACCEPTED: "Aceptada por el cliente",
+    REJECTED: "Rechazada por el cliente",
+    IN_CORRECTION: "En corrección",
+    FINISHED: "Finalizada",
     PENDING: "Pendiente de validación",
     UPLOAD_PENDING: "Pendiente de carga",
     UPLOADED: "Cargada",
 }
+# The customer's answer; ``sin_respuesta`` only when a sent one is finished unanswered.
+NO_ANSWER = "sin_respuesta"
+ANSWERS = (ACCEPTED, REJECTED)
+OUTCOMES = (ACCEPTED, REJECTED, NO_ANSWER)
+OUTCOME_LABELS = {
+    ACCEPTED: "Aceptada",
+    REJECTED: "Rechazada",
+    NO_ANSWER: "Sin respuesta",
+}
+# Longest note on the customer's answer or on finishing.
+OUTCOME_NOTE_LENGTH = 1000
 
 # What the files do in SIESA: update the customer's list or create a new one.
 UPDATE_LIST = "actualizacion"

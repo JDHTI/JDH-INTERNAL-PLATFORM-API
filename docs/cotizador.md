@@ -449,26 +449,55 @@ Daniel, 2026-11-24: un cliente con varias sucursales se cotiza completo o por un
   nunca bloquea.
 - **La oferta no se envía desde la plataforma:** el comercial descarga su PDF o Excel y se la
   manda al cliente a mano.
-  - La migración `0072` quitó el estado `enviada`, `POST /send` y `sent_at`/`sent_by` (los había
-    agregado la `0071`), y pasó a borrador las cotizaciones enviadas.
 - **Actualizar o crear una lista de precios** (`/confirm`) es lo único que pasa por la validación
   de BI. En la UI sale del botón «Continuar proceso».
+
+**La cotización sigue al cliente** (Daniel, 2026-12-10; migración `0115`). Solo aplica a las
+cotizaciones de cliente; las actualizaciones de lista siguen igual.
+- **Enviar:** el asesor sigue mandando el PDF o el Excel a mano y después lo marca
+  (`/send`). Queda `enviada` y guarda `sent_at`, `sent_by` y `send_count`. El seguimiento cuenta
+  desde `sent_at`.
+  - La `0071` había agregado `enviada` y la `0072` lo quitó (2026-11-19). Ahora vuelve con otro
+    sentido: no envía nada, registra cuándo salió.
+- **Congelada con el cliente:** enviada, aceptada o rechazada, no cambian sus precios, sus
+  líneas, su oferta (condiciones, vigencia, cantidades) ni se refresca. Responde 409
+  «corrígela».
+- **Respuesta del cliente** (`/answer`): `aceptada` o `rechazada`, con una nota opcional
+  (`customer_response`, `responded_at`, `responded_by`, `response_note`). Mientras siga con el
+  cliente, una respuesta equivocada se cambia por el mismo camino.
+- **Lista de precios:** solo una `aceptada` va a `/confirm`. Si BI la devuelve, vuelve a
+  `aceptada`, no a borrador: la oferta sigue como la aceptó el cliente.
+- **Corregir** (`/correct`): desde enviada, aceptada o rechazada pasa a `en_correccion`.
+  - Se edita como un borrador y se vuelve a enviar.
+  - La respuesta anterior queda registrada hasta el siguiente envío.
+  - La limpieza de borradores de 30 días nunca la borra.
+- **Finalizar** (`/finish`): desde enviada, aceptada o rechazada pasa a `finalizada`
+  (`finished_at`, `finished_by`).
+  - Se lee y se descarga, pero no cambia, no se reabre ni se borra.
+  - Desde enviada cierra con `customer_response = sin_respuesta` y la nota dice por qué.
 
 | Estado | Etiqueta | Quién | Qué pasa |
 | --- | --- | --- | --- |
 | `borrador` | Borrador | asesor | edita precios, márgenes y referencias; cualquier cambio la deja aquí; descarga la oferta |
+| `enviada` | Enviada al cliente | asesor (`/send`) | precios y oferta congelados; espera la respuesta |
+| `aceptada` | Aceptada por el cliente | asesor (`/answer`) | puede ir a la lista (`/confirm`), corregirse o finalizarse |
+| `rechazada` | Rechazada por el cliente | asesor (`/answer`) | se corrige o se finaliza |
+| `en_correccion` | En corrección | asesor (`/correct`) | se edita como un borrador y se vuelve a enviar |
+| `finalizada` | Finalizada | asesor (`/finish`) | inmutable; no se borra |
 | `pendiente_validacion` | Pendiente de validación | asesor pide la lista (`/confirm`) | queda bloqueada para editar precios; elige actualización o creación y la fecha de activación |
 | `pendiente_carga` | Pendiente de carga | BI valida (`/validate`) | da el código de una lista nueva; se liberan el Excel y el plano |
 | `cargada` | Cargada | BI marca (`/uploaded`) | los archivos se cargaron en SIESA; guarda `uploaded_by` y `uploaded_at` |
 
 `list_action` / `list_action_label` siguen diciendo si es actualización o creación.
+Las cotizaciones que ya estaban pendientes de validación antes de la `0115` nunca se enviaron:
+siguen con su comportamiento anterior (cantidades y oferta editables, devolver a borrador).
 
 **Borradores sin enviar** (2026-11-23):
 - **Qué se borra:** una cotización de cliente que sigue en borrador y nunca se envió a
   validación (sin `/confirm`, `confirmed_at` vacío) se borra por completo a los 30 días de
   creada, con la tarea diaria `quotations-stale-drafts` (00:15).
-- **Qué no se borra:** una que se envió y volvió a borrador. Tampoco las actualizaciones de
-  lista.
+- **Qué no se borra:** una que se envió y volvió a borrador, una que se envió al cliente
+  (`sent_at`) ni las actualizaciones de lista.
 - **Aviso:** el resumen y el detalle traen `deleted_on`, el día en que se borrará, para el
   tooltip de la UI; vale `null` en cualquier otra.
 
@@ -491,7 +520,16 @@ Daniel, 2026-11-24: un cliente con varias sucursales se cotiza completo o por un
     `/ti/administracion/vendedores`. Ver `docs/salespeople.md`.
   - Con `mine=false` ve sus cotizaciones y las de los clientes de sus vendedores
     (`quotations.salesperson_code` dentro del equipo). También abre su detalle.
-  - No las edita: solo cambia las que creó.
+  - **Lo que crea su equipo** (Daniel, 2026-12-10): ve y edita, con permiso completo, toda
+    cotización que creó uno de sus vendedores. Eso incluye las de clientes temporales y las
+    vacías, que no tienen vendedor del cliente.
+    - Puede editar, enviar, corregir, finalizar, pedir la lista y borrar.
+    - Necesita `manage` en el cotizador.
+    - Cada cotización guarda `creator_seller_codes`: los códigos de vendedor propios de quien
+      la creó, sin las cuentas internas.
+    - La `0115` llenó las existentes con los vínculos de `salesperson_links` de su creador.
+  - Las de clientes de su equipo que creó otra persona (por ejemplo, el call center) solo las
+    ve: no las edita.
 - **Director:** quien tenga `manage` **por nombre** sobre `comercial-director` en Comercial, o el
   líder o responsable del área. `*` no lo da (`ExplicitGrantPolicy`).
   - Ve todas las cotizaciones de cliente, y además todos los clientes y apoyos (alcance `all`).
@@ -501,8 +539,8 @@ Daniel, 2026-11-24: un cliente con varias sucursales se cotiza completo o por un
   líder del call center. `null` es para quien solo ve las suyas. `can_see_team` es `true` cuando
   `team_scope` no es nulo.
 - **Detalle:** `can_edit` dice si quien pregunta puede cambiar la cotización, sin importar el
-  estado: el creador, sus validadores y, en las listas principales, quien las gestiona. Vale
-  `false` para quien solo la ve.
+  estado: el creador, sus validadores, el coordinador del vendedor que la creó y, en las listas
+  principales, quien las gestiona. Vale `false` para quien solo la ve.
 
 **Fecha del alza:** cada línea trae `increase_on`, la fecha de la última alza de precio del
 proveedor para ese SKU, si tiene una.
@@ -515,8 +553,8 @@ proveedor para ese SKU, si tiene una.
 - El impuesto licor hace lo mismo con sus archivos mientras está `pendiente_carga`.
 - El staging de listas principales no lo necesita: pide la fecha al descargar y rechaza una pasada.
 
-**Inmutable al cerrar** (2026-11-19): una cotización `pendiente_carga` o `cargada` no cambia
-más. Toda edición responde 409, también para BI:
+**Inmutable al cerrar** (2026-11-19): una cotización `pendiente_carga`, `cargada` o
+`finalizada` (2026-12-10) no cambia más. Toda edición responde 409, también para BI:
 - precios, cantidades, oferta y líneas;
 - centro de operación;
 - refresh;
@@ -633,19 +671,23 @@ Decimales en texto; márgenes y variación como fracción (`0.18` = 18 %).
 | `GET /quotations/customers` | Clientes para cotizar: `scope=mine` (defecto) o `all`, `q`, `page`, `size` (≤ 100) |
 | `POST /quotations` | `{customer_nit, window_months: 6 \| 12, validity_days?: 1..365 (15), billing_center_code?, with_history?: true}` (`with_history: false` empieza vacía) o, para un cliente temporal, `{temporary_customer: {name, legal_name, trade_name?, nit?}, billing_center_code, window_months?, validity_days?}` → 201 con la cotización (borrador). 422 si llegan los dos, ninguno, falta el CO del cliente temporal o el CO no existe |
 | `GET /quotations/billing-centers` | `[{code, name, regional, regional_label, regional_code, regional_name, warehouses: [{code, name, classification: BP \| BSP \| PROMO, classification_label}]}]`: los CO activos del maestro `centros-operacion` (`consumo.centros_operacion`), por código; `regional` es la del impuesto de licores (`costa` para `004`) y `regional_name` la regional del CO en el maestro (`desc_regional`: Antioquia, Oriente…); `warehouses`, las bodegas principales, de solicitudes puntuales y promocionales activas de cada CO (`consumo.bodegas`), vacío si no tiene o si el maestro no responde (sus vistas se recrean hacia las 07:30) |
-| `GET /quotations` | `mine` (defecto `true`; quien valida usa `mine=false`), `status` (`borrador`, `pendiente_validacion`, `pendiente_carga`, `cargada`), `customer_nit`, `q`, `page`, `size` |
+| `GET /quotations` | `mine` (defecto `true`; quien valida usa `mine=false`), `status` (`borrador`, `enviada`, `aceptada`, `rechazada`, `en_correccion`, `finalizada`, `pendiente_validacion`, `pendiente_carga`, `cargada`), `customer_nit`, `q`, `page`, `size`. Cada fila trae `sent_at`, `send_count`, `customer_response`/`customer_response_label`, `responded_at`, `finished_at` |
 | `GET /quotations/{id}` | Cotización completa |
 | `PUT /quotations/{id}/lines` | `{version, lines: [{sku, new_price?, margin_pct?, quantity?}]}`. `quantity` (texto o número; `null` la quita) va sola o con `new_price`, nunca con `margin_pct`. Un lote con **solo** cantidades se acepta en cualquier estado, no cambia el estado y sube la versión; uno que toca precios sigue las reglas de siempre. `new_price: null` quita el precio; `margin_pct` (fracción) le pone a esa referencia el precio de ese margen: así se lleva una **selección** a un margen estándar. Las que no se pueden calcular (sin costo, o un producto solo para cotización) vuelven en `skipped: [{sku, reason}]`; 422 si ninguna. 409 por versión o si está pendiente de validación |
 | `POST /quotations/{id}/lines` | Pegar una lista o enviar una selección múltiple: `{version, text}` y/o `{skus: [...]}`; hasta 500. Devuelve `import_result: {added, revalidated, not_found, inactive, repeated}`. Una referencia `LOC-<n>` no se busca en SIESA: va en `not_found` |
 | `POST /quotations/{id}/local-lines` | Producto solo para cotización: `{version, description, supplier_name?, price, vat_pct}`. `description` de 1 a 120 caracteres (se recortan los espacios), `supplier_name` opcional hasta 120, `price` (texto o número) en pesos enteros mayor que cero antes de IVA, `vat_pct` 19, 5 o 0. Devuelve la cotización con la línea `LOC-<n>` al final. Mismos permisos y estados que agregar referencias: 409 por versión o si está pendiente de validación; 422 con `detail` en español si un campo no sirve |
 | `DELETE /quotations/{id}/lines/{sku}?version=N` | Quita una referencia **agregada**, **inactiva** o **solo para cotización** |
 | `POST /quotations/{id}/lines/remove` | Quitar la **selección múltiple** (2026-12-07): `{version, skus: [...]}`, hasta 10.000. Quita cualquier referencia, también una activa del histórico o de la lista (una que ya no se va a vender, una sin existencias). Las de SIESA quedan en `excluded_skus` y un refresco no las vuelve a traer, ni desde las ventas ni desde la lista; agregarla otra vez lo levanta. Un producto solo para cotización simplemente sale. Se ignoran las referencias que la cotización no tiene. Vuelve a borrador y sube la versión. 422 si no llega ninguna, ninguna está en la cotización o una actualización de listas quedaría vacía; 409 por versión o si está pendiente de validación |
-| `PATCH /quotations/{id}/offer` | `{version, validity_days?, conditions?, include_seller?, quote_quantities?, offer_scope?: changed \| all, include_variation?}`: solo cambian las llaves enviadas (`null` deja el valor). En borrador o pendiente de validación y sin cambiar el estado; 409 si está cerrada. Sube la versión; 409 por versión. Una vigencia nueva empieza hoy |
+| `PATCH /quotations/{id}/offer` | `{version, validity_days?, conditions?, include_seller?, quote_quantities?, offer_scope?: changed \| all, include_variation?}`: solo cambian las llaves enviadas (`null` deja el valor). En borrador o en corrección (y en una pendiente de validación anterior a la `0115`), sin cambiar el estado; 409 si está cerrada o con el cliente (enviada, aceptada, rechazada). Sube la versión; 409 por versión. Una vigencia nueva empieza hoy |
 | `GET /quotations/{id}/offer.xlsx` | La oferta para el cliente, en cualquier estado, para quien puede leer la cotización |
 | `PATCH /quotations/{id}/billing-center` | `{version, national: true}` (Nacional) o `{version, cost_centers: [...], cost_warehouse_groups?: [{center_code, classification: BP \| BSP \| PROMO}]}` (uno o varios CO, y si se quiere grupos de bodegas de esos CO; `cost_warehouses` una por una sigue sirviendo si forman grupos completos, y `billing_center_code` para un CO): fija el CO del costo (`manual`) y recalcula regional, bodegas, costo, impuesto de licores, objetivo, mínimo, óptimo, márgenes, cumplimiento y existencias de cada línea; conserva precios nuevos, cantidades y productos locales. Mismas reglas que `/refresh` (vuelve a borrador; 409 por versión o pendiente de validación). 422 si un CO no existe o está inactivo, si llega Nacional con CO o bodegas, ninguno de los dos, una bodega que no es BP/BSP ni promocional de los CO elegidos, un grupo que el CO no tiene o bodegas que dejan un grupo a medias |
 | `POST /quotations/{id}/refresh` | `{version}`: reconstruye desde el DWH conservando los precios nuevos y el CO del costo elegido; los productos solo para cotización quedan iguales, al final. Un cliente temporal no tiene ventas: se recalculan sus líneas |
-| `POST /quotations/{id}/confirm` | `{version, list_action?, new_list_name?, activation_date?}` → `pendiente_validacion`. La regla no bloquea; 422 si no hay ninguna línea activa con precio nuevo, si la lista 1 o un cliente temporal se quiere actualizar, o la fecha es anterior a hoy. Ya no recibe `price_list_id` |
-| `POST /quotations/{id}/return` | `{version, note}` → `borrador`. Quien valida debe escribir la nota |
+| `POST /quotations/{id}/send` | `{version}`: de `borrador` o `en_correccion` a `enviada` (el asesor ya mandó el PDF o el Excel). Guarda `sent_at`, `sent_by`, suma `send_count` y limpia la respuesta anterior. 422 si la oferta no tiene ninguna línea con precio o es una actualización de lista; 409 por versión o desde otro estado |
+| `POST /quotations/{id}/answer` | `{version, answer: aceptada \| rechazada, note?}` (nota hasta 1000): desde `enviada`, `aceptada` o `rechazada`. 409 desde otro estado |
+| `POST /quotations/{id}/correct` | `{version}`: de `enviada`, `aceptada` o `rechazada` a `en_correccion` |
+| `POST /quotations/{id}/finish` | `{version, note?}`: de `enviada`, `aceptada` o `rechazada` a `finalizada`. Desde `enviada` cierra `sin_respuesta` con la nota; desde las otras la nota da 422 (va con la respuesta). Después no cambia ni se borra (`DELETE` responde 409) |
+| `POST /quotations/{id}/confirm` | `{version, list_action?, new_list_name?, activation_date?}` → `pendiente_validacion`. Una cotización de cliente solo desde `aceptada` (409 desde otro estado); una actualización de lista, desde borrador. La regla no bloquea; 422 si no hay ninguna línea activa con precio nuevo, si la lista 1 o un cliente temporal se quiere actualizar, o la fecha es anterior a hoy. Ya no recibe `price_list_id` |
+| `POST /quotations/{id}/return` | `{version, note}` → `borrador`, o `aceptada` si el cliente la había aceptado. Quien valida debe escribir la nota |
 | `POST /quotations/{id}/validate` | `{version, price_list_id?, new_list_name?}` → `pendiente_carga`. Solo quien valida. Para `creacion`, `price_list_id` es obligatorio (1 a 3 letras o números, que no exista en SIESA); fija `export_price_list_id` |
 | `POST /quotations/{id}/uploaded` | `{version}`: de `pendiente_carga` a `cargada`, con `uploaded_by` y `uploaded_at`. Solo quien valida (403); 409 desde otro estado |
 | `GET /quotations/{id}/export.xlsx` | El Excel (solo `pendiente_carga`/`cargada`; si no, 409) |
