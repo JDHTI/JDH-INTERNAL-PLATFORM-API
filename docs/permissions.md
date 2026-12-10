@@ -62,6 +62,8 @@ desactiva en cualquier área desde el panel (ver "Módulos por área").
 | ti | `datawarehouse` | las pantallas del monitoreo del DWH | pedir una carga |
 | calidad | `pqrsf` | todos los casos en solo lectura, sugerencias, contactos, feedback, certificados, envíos | asignar, catálogos, ajustes, certificados, envíos |
 | calidad | `planes-accion` | toda la matriz P.04, indicadores y exportación a Excel | crear acciones (a mano o desde un caso), correcciones, causas, plan, calificar eficacia, nuevo intento, procedencias. Sin el módulo, un responsable ve sus acciones, marca sus filas y sube evidencias |
+| sst | `formatos` | los formatos del SIG (P.26), sus inspecciones con respuestas y archivos, el Excel original vacío o con una inspección (`/formats`) | registrar inspecciones y adjuntar soportes a las propias. Encendido en otra área, su gente registra (los operadores del montacargas) |
+| sst | `gestion-formatos` | lo mismo que `read` de `formatos` | guardar el Excel original de cada versión en el gestor documental, cargar históricos desde Excel, anular inspecciones y adjuntar o quitar soportes de cualquiera |
 | comercial | `cotizador` | cotizaciones, clientes, reglas, exportar | cotizar |
 | bi | `cotizador` | igual | validar, devolver y marcar como cargada |
 | call-center | `cotizador` | sus cotizaciones (el líder, las de todo el área); cualquier cliente | cotizar a cualquier cliente (rol «Operador call center», 2026-11-23) |

@@ -37,6 +37,7 @@ WIRED_MODULES = (
     "app.modules.pqrsf.presentation.improvement_router",
     "app.modules.pqrsf.presentation.pickup_orders_router",
     "app.modules.action_plans.presentation.router",
+    "app.modules.sig_formats.presentation.router",
     "app.modules.projects.presentation.router",
     "app.modules.training.presentation.router",
     "app.modules.commercial_masters.presentation.router",

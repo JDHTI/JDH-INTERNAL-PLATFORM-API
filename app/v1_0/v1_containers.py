@@ -252,6 +252,13 @@ from app.modules.service_level.infrastructure.dwh_source import WarehouseOrderLi
 from app.modules.service_level.infrastructure.reason_file import read_reason_workbook
 from app.modules.service_level.infrastructure.report_file import report_workbook
 from app.modules.service_level.infrastructure.repository import SqlAlchemyServiceLevelRepository
+from app.modules.sig_formats.application.service import SigFormatService
+from app.modules.sig_formats.infrastructure.adapters import (
+    DocumentManagerFormatFiles,
+    SiteCatalogDirectory,
+)
+from app.modules.sig_formats.infrastructure.repository import SqlAlchemySigFormatRepository
+from app.modules.sig_formats.infrastructure.workbook import OpenpyxlWorkbookCodec
 from app.modules.sites.application.service import SiteService
 from app.modules.sites.infrastructure.repository import SqlAlchemySiteRepository
 from app.modules.supplier_service_level.application.access import SupplierServiceLevelAccess
@@ -830,6 +837,37 @@ class V1Container(containers.DeclarativeContainer):
         documents=supplier_support_document_service,
         area_slug=config.supplier_supports.documents_area_slug,
         folder_name=config.supplier_supports.documents_folder,
+    )
+    # --- Formatos del SIG (SST): inspections filled from the phone, history and the original
+    # Excel. Their files go to SST's document manager through a document service without the
+    # membership check: an operator of another area files the support of their inspection
+    # there, after the module's own permission check.
+    sig_format_service = providers.Factory(
+        SigFormatService,
+        repository=providers.Factory(SqlAlchemySigFormatRepository, database=database),
+        files=providers.Factory(
+            DocumentManagerFormatFiles,
+            documents=providers.Factory(
+                DocumentService,
+                repository=document_repository,
+                storage=storage,
+                areas=unrestricted_area_access,
+                max_upload_bytes=config.documents.max_upload_bytes,
+                allowed_extensions=config.documents.allowed_extensions,
+                download_url_ttl=config.documents.download_url_ttl,
+            ),
+            storage=storage,
+            area_slug=config.sig_formats.area_slug,
+        ),
+        workbooks=providers.Singleton(OpenpyxlWorkbookCodec),
+        sites=providers.Factory(SiteCatalogDirectory, sites=site_service),
+        registrars=providers.Factory(
+            PermissionPolicy, areas=area_service, area_slug=None, module="formatos"
+        ),
+        managers=providers.Factory(
+            PermissionPolicy, areas=area_service, area_slug=None, module="gestion-formatos"
+        ),
+        max_upload_bytes=config.documents.max_upload_bytes,
     )
     supplier_support_attachment_service = providers.Factory(
         SupportAttachmentService,

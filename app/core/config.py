@@ -210,6 +210,11 @@ class Settings(BaseSettings):
     SUPPLIER_SUPPORTS_DOCUMENTS_FOLDER: str = "soporte_apoyos"
     # Most supports one upload may be linked to.
     SUPPLIER_SUPPORTS_MAX_ATTACH_SUPPORTS: int = 1000
+    # SIG formats (2026-12-10): the area whose document manager keeps the original sheets, the
+    # supports and the historical workbooks (one folder per format). The keys ``formatos`` and
+    # ``gestion-formatos`` count in any area where they are on, so an operator of another area
+    # (the forklift check) registers once an administrator turns ``formatos`` on there.
+    SIG_FORMATS_AREA_SLUG: str = "sst"
     # Rows per DWH page and per upsert when syncing the commercial masters.
     MASTERS_SYNC_BATCH_SIZE: int = 2000
     # The master catalog reads the DWH live (/masters): seconds for a count or a page, and
@@ -826,6 +831,9 @@ class Settings(BaseSettings):
                 "documents_area_slug": self.SUPPLIER_SUPPORTS_DOCUMENTS_AREA_SLUG,
                 "documents_folder": self.SUPPLIER_SUPPORTS_DOCUMENTS_FOLDER,
                 "max_attach_supports": self.SUPPLIER_SUPPORTS_MAX_ATTACH_SUPPORTS,
+            },
+            "sig_formats": {
+                "area_slug": self.SIG_FORMATS_AREA_SLUG,
             },
             "masters_sync": {
                 "batch_size": self.MASTERS_SYNC_BATCH_SIZE,

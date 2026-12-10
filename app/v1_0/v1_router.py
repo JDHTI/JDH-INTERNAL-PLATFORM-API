@@ -58,6 +58,7 @@ from app.modules.quotations.presentation.router import router as quotations_rout
 from app.modules.sales.presentation.router import router as sales_router
 from app.modules.salespeople.presentation.router import router as salespeople_router
 from app.modules.service_level.presentation.router import router as service_level_router
+from app.modules.sig_formats.presentation.router import router as sig_formats_router
 from app.modules.sites.presentation.router import router as sites_router
 from app.modules.supplier_service_level.presentation.router import (
     router as supplier_service_level_router,
@@ -179,6 +180,7 @@ v1_router.include_router(pqrsf_supplier_messages_router, tags=["pqrsf-tracking"]
 v1_router.include_router(pqrsf_improvement_router, tags=["pqrsf-tracking"])
 v1_router.include_router(pqrsf_pickup_router, tags=["pqrsf-tracking"])
 v1_router.include_router(action_plans_router, tags=["action-plans"])
+v1_router.include_router(sig_formats_router, tags=["formats"])
 
 # Register every versioned module explicitly here. Example:
 # from app.modules.orders.presentation.router import router as orders_router

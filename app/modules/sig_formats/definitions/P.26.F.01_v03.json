@@ -1,0 +1,50 @@
+{
+  "code": "P.26.F.01",
+  "version": "03",
+  "issued_on": "2026-09-09",
+  "title": "Inspección extintores",
+  "instructions": "Califica cada extintor según la escala: B bueno, M malo, NC no cuenta, NA no aplica.",
+  "notes": [],
+  "scales": {
+    "bm": [
+      {"value": "B", "label": "Bueno", "tone": "ok"},
+      {"value": "M", "label": "Malo", "tone": "bad"},
+      {"value": "NC", "label": "No cuenta", "tone": "bad"},
+      {"value": "NA", "label": "No aplica", "tone": "na"}
+    ]
+  },
+  "header": [
+    {"key": "sede", "label": "Sede", "type": "site", "required": false},
+    {"key": "responsable", "label": "Responsable (SST y COPASST)", "type": "text", "required": true}
+  ],
+  "sections": [
+    {
+      "key": "extintores",
+      "title": "Extintores",
+      "kind": "table",
+      "row_label": "Extintor",
+      "min_rows": 1,
+      "max_rows": 80,
+      "columns": [
+        {"key": "ubicacion", "label": "Ubicación", "type": "text", "required": true},
+        {"key": "tipo", "label": "Tipo", "type": "select", "required": true, "options": ["CO2", "ABC – Polvo químico seco", "Otro"]},
+        {"key": "tipo_otro", "label": "Otro tipo, ¿cuál?", "type": "text", "required": false},
+        {"key": "capacidad", "label": "Capacidad (lb, kg, galones)", "type": "text", "required": false},
+        {"key": "cilindro_pintura", "label": "Pintura adecuada", "group": "Cilindro", "type": "choice", "scale": "bm", "required": true},
+        {"key": "cilindro_golpes", "label": "Golpes", "group": "Cilindro", "type": "choice", "scale": "bm", "required": true},
+        {"key": "manija_transporte", "label": "Manija de transporte", "group": "Revisión estado general", "type": "choice", "scale": "bm", "required": true},
+        {"key": "manija_disparo", "label": "Manija de disparo", "group": "Revisión estado general", "type": "choice", "scale": "bm", "required": true},
+        {"key": "presion", "label": "Presión (ev. aguja)", "group": "Revisión estado general", "type": "choice", "scale": "bm", "required": true},
+        {"key": "manometro", "label": "Manómetro", "group": "Revisión estado general", "type": "choice", "scale": "bm", "required": true},
+        {"key": "boquilla", "label": "Boquilla", "group": "Revisión estado general", "type": "choice", "scale": "bm", "required": true},
+        {"key": "manguera", "label": "Manguera", "group": "Revisión estado general", "type": "choice", "scale": "bm", "required": true},
+        {"key": "aro_seguridad", "label": "Aro de seguridad", "group": "Revisión estado general", "type": "choice", "scale": "bm", "required": true},
+        {"key": "corneta", "label": "Corneta", "group": "Revisión estado general", "type": "choice", "scale": "bm", "required": true},
+        {"key": "senalizacion", "label": "Señalización", "group": "Revisión estado general", "type": "choice", "scale": "bm", "required": true},
+        {"key": "fecha_vencimiento", "label": "Fecha de vencimiento", "type": "date", "required": false},
+        {"key": "observaciones", "label": "Observaciones", "type": "text", "required": false}
+      ]
+    }
+  ],
+  "subject": ["sede"]
+}

@@ -1,0 +1,49 @@
+{
+  "code": "P.26.F.03",
+  "version": "03",
+  "issued_on": "2026-07-21",
+  "title": "Inspección elementos de protección personal (EPP)",
+  "instructions": "Por cada persona, marca si cada elemento cumple: SI, NO o NA (no aplica).",
+  "notes": [],
+  "scales": {
+    "si_no_na": [
+      {"value": "SI", "label": "Sí", "tone": "ok"},
+      {"value": "NO", "label": "No", "tone": "bad"},
+      {"value": "NA", "label": "No aplica", "tone": "na"}
+    ]
+  },
+  "header": [
+    {"key": "sede", "label": "Sede", "type": "site", "required": false},
+    {"key": "area", "label": "Área", "type": "text", "required": true},
+    {"key": "responsable", "label": "Responsable de la inspección", "type": "text", "required": true}
+  ],
+  "sections": [
+    {
+      "key": "personal",
+      "title": "Personal inspeccionado",
+      "kind": "table",
+      "row_label": "Persona",
+      "min_rows": 1,
+      "max_rows": 60,
+      "columns": [
+        {"key": "nombre", "label": "Nombre y apellido", "type": "text", "required": true},
+        {"key": "identificacion", "label": "Número de identidad", "type": "text", "required": true},
+        {"key": "gafas_cortes", "label": "Cortes o roturas", "group": "Gafas de seguridad", "type": "choice", "scale": "si_no_na", "required": true},
+        {"key": "gafas_lentes", "label": "Desgaste, deformación o rayadura de lentes", "group": "Gafas de seguridad", "type": "choice", "scale": "si_no_na", "required": true},
+        {"key": "gafas_montura", "label": "Montura en buen estado", "group": "Gafas de seguridad", "type": "choice", "scale": "si_no_na", "required": true},
+        {"key": "gafas_cordon", "label": "Cuenta con cordón de seguridad", "group": "Gafas de seguridad", "type": "choice", "scale": "si_no_na", "required": true},
+        {"key": "capucha_estado", "label": "En buen estado, sin aberturas", "group": "Capucha térmica", "type": "choice", "scale": "si_no_na", "required": true},
+        {"key": "capucha_proteccion", "label": "La protección térmica está en buen estado", "group": "Capucha térmica", "type": "choice", "scale": "si_no_na", "required": true},
+        {"key": "guantes_adecuados", "label": "Los guantes son adecuados para el personal", "group": "Guantes", "type": "choice", "scale": "si_no_na", "required": true},
+        {"key": "guantes_estado", "label": "En buen estado (no rotos, no descosidos)", "group": "Guantes", "type": "choice", "scale": "si_no_na", "required": true},
+        {"key": "calzado_componentes", "label": "Componentes libres de imperfecciones o daños", "group": "Calzado de seguridad", "type": "choice", "scale": "si_no_na", "required": true},
+        {"key": "calzado_suela", "label": "Suela en buen estado y con buen agarre", "group": "Calzado de seguridad", "type": "choice", "scale": "si_no_na", "required": true},
+        {"key": "calzado_puntera", "label": "Puntera de seguridad en buen estado", "group": "Calzado de seguridad", "type": "choice", "scale": "si_no_na", "required": true},
+        {"key": "traje_estado", "label": "Estado general del traje (pantalón y chaqueta)", "group": "Traje frío", "type": "choice", "scale": "si_no_na", "required": true},
+        {"key": "traje_pasamontana", "label": "Pasamontaña en buen estado", "group": "Traje frío", "type": "choice", "scale": "si_no_na", "required": true},
+        {"key": "traje_gorro", "label": "Gorro para el frío", "group": "Traje frío", "type": "choice", "scale": "si_no_na", "required": true}
+      ]
+    }
+  ],
+  "subject": ["area"]
+}

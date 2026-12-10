@@ -1,0 +1,96 @@
+{
+  "code": "P.26.F.05",
+  "version": "3",
+  "issued_on": "2025-06-06",
+  "title": "Inspección preoperacional elevador / montacargas",
+  "instructions": "Una inspección por equipo, día y turno, antes de operarlo. Compara cada ítem con su estándar: C cumple, NC no cumple, NA no aplica.",
+  "notes": [
+    "La inspección preoperacional la realiza el operador del equipo.",
+    "Si necesitas ayuda, informa a tu supervisor, líder encargado o coordinador: él toma la decisión más segura.",
+    "El supervisor, líder encargado o coordinador verifica que el registro esté completo.",
+    "Ten presente el concepto técnico y mecánico del equipo."
+  ],
+  "scales": {
+    "c_nc_na": [
+      {"value": "C", "label": "Cumple", "tone": "ok"},
+      {"value": "NC", "label": "No cumple", "tone": "bad"},
+      {"value": "NA", "label": "No aplica", "tone": "na"}
+    ]
+  },
+  "header": [
+    {"key": "turno", "label": "Turno", "type": "select", "required": true, "options": ["1er turno", "2do turno"]},
+    {"key": "sede", "label": "Sede", "type": "site", "required": true},
+    {"key": "ubicacion", "label": "Ubicación", "type": "text", "required": false},
+    {"key": "marca", "label": "Marca", "type": "text", "required": false},
+    {"key": "modelo", "label": "Modelo", "type": "text", "required": false},
+    {"key": "serial", "label": "Serial", "type": "text", "required": true},
+    {"key": "supervisor", "label": "Supervisor", "type": "text", "required": true},
+    {"key": "responsable", "label": "Responsable", "type": "text", "required": false}
+  ],
+  "sections": [
+    {
+      "key": "externa",
+      "title": "Parte externa",
+      "kind": "checklist",
+      "scale": "c_nc_na",
+      "answer_label": "Cumple con el estándar",
+      "required": true,
+      "item_fields": [],
+      "items": [
+        {"key": "alarma_reversa", "label": "Alarma de reversa o retroceso", "hint": "Función automática con el cambio de reversa, audible."},
+        {"key": "bateria", "label": "Batería", "hint": "Sin conectores sueltos; carga; bajo nivel."},
+        {"key": "cilindros", "label": "Cilindros de elevación e inclinación", "hint": "Libres de escape o daños."},
+        {"key": "chasis", "label": "Chasis", "hint": "Sin golpes y daños."},
+        {"key": "extintor", "label": "Extintor de incendio", "hint": "Extintor PQS de 20 libras, recargado y revisado."},
+        {"key": "fugas", "label": "Fugas", "hint": "No presenta filtración de aceite, líquido de frenos u otra sustancia."},
+        {"key": "llantas", "label": "Llantas", "hint": "Libres de rajaduras y sin desgaste excesivo."},
+        {"key": "palanca_velocidades", "label": "Palanca de velocidades", "hint": "No rota ni floja."},
+        {"key": "placa", "label": "Placa", "hint": "En buen estado, legible."},
+        {"key": "respaldo_carga", "label": "Respaldo de carga", "hint": "No doblado, roto ni suelto."}
+      ]
+    },
+    {
+      "key": "motor",
+      "title": "Compartimiento del motor",
+      "kind": "checklist",
+      "scale": "c_nc_na",
+      "answer_label": "Cumple con el estándar",
+      "required": true,
+      "item_fields": [],
+      "items": [
+        {"key": "cableado", "label": "Cableado eléctrico", "hint": "Aislado, sin roturas, ajustado."},
+        {"key": "conexiones", "label": "Conexiones eléctricas", "hint": "Firmes y en buen estado."},
+        {"key": "direccion", "label": "Dirección", "hint": "No suelta ni dura."},
+        {"key": "horquillas", "label": "Estado de las horquillas", "hint": "Funcionando correctamente, en buen estado."},
+        {"key": "lineas_hidraulicas", "label": "Estado de las líneas hidráulicas", "hint": "Líneas sin fugas y en buen estado."},
+        {"key": "fuente_energia", "label": "Fuente de energía", "hint": "Sin rajaduras, aislada adecuadamente."},
+        {"key": "inclinacion_mastil", "label": "Inclinación del mástil", "hint": "Sube y baja; no suelto, sin fugas, no atorado."},
+        {"key": "indicadores", "label": "Indicadores / instrumentos", "hint": "Funcionando correctamente."},
+        {"key": "mastil", "label": "Mástil", "hint": "Sube y baja; no suelto, sin fugas, no atorado."},
+        {"key": "motor", "label": "Motor", "hint": "No ruidoso, sin fugas ni lento."},
+        {"key": "pantografo", "label": "Pantógrafo", "hint": "Extiende y retrae, sin fugas."},
+        {"key": "ruidos", "label": "Ruidos y/o vibraciones", "hint": "Habituales, nada anormal."}
+      ]
+    },
+    {
+      "key": "cabina",
+      "title": "Interior de la cabina",
+      "kind": "checklist",
+      "scale": "c_nc_na",
+      "answer_label": "Cumple con el estándar",
+      "required": true,
+      "item_fields": [],
+      "items": [
+        {"key": "asiento", "label": "Asiento", "hint": "Atornillado al piso; apoyo para la cabeza asegurado."},
+        {"key": "claxon", "label": "Claxon", "hint": "Funcionando; se oye mínimo a 50 metros."},
+        {"key": "estado_cabina", "label": "Estado de cabina", "hint": "Protegida y en buen estado general."},
+        {"key": "horometro", "label": "Horómetro", "hint": "Funcionando, legible y dentro del rango de mantenimiento."},
+        {"key": "horometro_inicial", "label": "Horómetro inicial", "hint": "Toma el dato numérico.", "type": "number"},
+        {"key": "horometro_final", "label": "Horómetro final", "hint": "Toma el dato numérico.", "type": "number"},
+        {"key": "presion_aceite", "label": "Indicador presión de aceite motor", "hint": "Se ilumina al encender el motor."},
+        {"key": "timon", "label": "Timón o volante", "hint": "Funcionando en perfectas condiciones."}
+      ]
+    }
+  ],
+  "subject": ["serial", "turno"]
+}
