@@ -8,6 +8,9 @@
 - ``creator_seller_codes``: the creator's own seller codes, so a coordinator reaches what their
   team made (a temporary customer's too). Existing customer quotations take the seller codes
   linked to their creator (``salesperson_links``).
+- The role «Coordinador» of Comercial goes from ``read`` to ``manage`` on ``cotizador``
+  (2026-12-10): it edits what its team creates, and quotes too. An administrator may change it
+  back in ``/ti/administracion/permisos``.
 
 Existing quotations keep their status; none of them has been sent.
 """
@@ -74,9 +77,25 @@ def upgrade() -> None:
         WHERE q.kind = 'cotizacion' AND q.created_by_id = linked.user_id
         """
     )
+    _coordinator_quoter("manage")
+
+
+def _coordinator_quoter(action: str) -> None:
+    """Set the action of Comercial's «Coordinador» on ``cotizador`` (only where the role has
+    the key; a database without the role is left alone)."""
+
+    op.execute(
+        sa.text(
+            "UPDATE area_role_permissions p SET action = :action, updated_at = now() "
+            "FROM area_roles r JOIN areas a ON a.id = r.area_id "
+            "WHERE p.role_id = r.id AND a.slug = 'comercial' "
+            "AND lower(r.name) = 'coordinador' AND p.module = 'cotizador'"
+        ).bindparams(action=action)
+    )
 
 
 def downgrade() -> None:
+    _coordinator_quoter("read")
     op.drop_column("quotations", "creator_seller_codes")
     op.drop_column("quotations", "finished_by")
     op.drop_column("quotations", "finished_at")
