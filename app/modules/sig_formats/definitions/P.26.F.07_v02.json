@@ -1,0 +1,56 @@
+{
+  "code": "P.26.F.07",
+  "version": "02",
+  "issued_on": "2025-08-20",
+  "title": "Inspección techos y estructura",
+  "instructions": "Califica cada ítem: cumple, no cumple o no aplica, con el mantenimiento y la acción de mejora cuando aplique.",
+  "notes": [
+    "FM: fecha en que el proveedor realiza el mantenimiento de la instalación o el equipo.",
+    "DM: número del documento que comprueba el mantenimiento por un tercero.",
+    "Observaciones: novedad encontrada o hallazgo.",
+    "El coordinador a cargo valida y califica el proceso: cada ítem pesa igual sobre el 100 %, teniendo en cuenta las observaciones y acciones de mejora."
+  ],
+  "scales": {
+    "c_nc_na": [
+      {"value": "C", "label": "Cumple", "tone": "ok"},
+      {"value": "NC", "label": "No cumple", "tone": "bad"},
+      {"value": "NA", "label": "No aplica", "tone": "na"}
+    ]
+  },
+  "header": [
+    {"key": "mes", "label": "Mes", "type": "month", "required": false},
+    {"key": "sede", "label": "Sede", "type": "site", "required": true},
+    {"key": "verificado_por", "label": "Verificado por / cargo", "type": "text", "required": true},
+    {"key": "calificado_por", "label": "Calificado por / cargo", "type": "text", "required": false}
+  ],
+  "sections": [
+    {
+      "key": "techos",
+      "title": "1. Techos",
+      "kind": "checklist",
+      "scale": "c_nc_na",
+      "answer_label": "Estado, mantenimiento y limpieza",
+      "required": true,
+      "item_fields": [
+        {"key": "fm", "label": "Fecha de mantenimiento (FM)", "type": "date", "required": false},
+        {"key": "dm", "label": "Documento de mantenimiento (DM)", "type": "text", "required": false},
+        {"key": "observacion", "label": "Observaciones", "type": "text", "required": false},
+        {"key": "accion_mejora", "label": "Acción de mejora", "type": "text", "required": false}
+      ],
+      "items": [
+        {"key": "1_1", "number": "1.1", "label": "Los techos están diseñados y construidos de manera que se evite la acumulación de suciedad"},
+        {"key": "1_2", "number": "1.2", "label": "Los techos están diseñados y construidos de manera que se evite la condensación y la formación de hongos y levaduras"},
+        {"key": "1_3", "number": "1.3", "label": "Los techos están diseñados y construidos de manera que se evite el desprendimiento superficial"},
+        {"key": "1_4", "number": "1.4", "label": "Los techos están diseñados y construidos de manera que facilitan la limpieza y desinfección"},
+        {"key": "1_5", "number": "1.5", "label": "No se cuenta con techo falso o doble techo, a menos que se construya con materiales impermeables, resistentes, lisos y de fácil limpieza, y con acceso a la cámara superior para limpiarla"},
+        {"key": "1_6", "number": "1.6", "label": "En caso de contar con techos falsos, las láminas utilizadas se fijan de tal manera que se evite su fácil remoción por corrientes de aire u otro factor externo ajeno a las labores de limpieza, desinfección y desinfestación"},
+        {"key": "1_7", "number": "1.7", "label": "Los techos se encuentran limpios y libres de materiales innecesarios"},
+        {"key": "1_8", "number": "1.8", "label": "Las superficies al interior se encuentran limpias y libres de obstrucciones y/o desperdicios"},
+        {"key": "1_9", "number": "1.9", "label": "El área está libre de accesos, goteras o derrames de productos no identificados u otros"},
+        {"key": "1_10", "number": "1.10", "label": "Los techos o cerchas se ven a simple vista en buen estado"},
+        {"key": "1_11", "number": "1.11", "label": "El proveedor encargado de la limpieza y desinfección tiene curso de alturas"}
+      ]
+    }
+  ],
+  "subject": ["sede"]
+}

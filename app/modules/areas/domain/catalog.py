@@ -133,6 +133,24 @@ MODULES: tuple[Module, ...] = (
         ("calidad",),
         "Acciones correctivas, preventivas y de mejora del SIG (P.04.F.02)",
     ),
+    # Formatos del SIG (SST, 2026-12-10): the inspection sheets of P.26 filled from the phone.
+    # ``read`` sees the formats, the inspections and their files and downloads the original
+    # sheet; ``manage`` registers inspections. Turn it on in another area so its people register
+    # (the forklift operators).
+    Module(
+        "formatos",
+        "Formatos",
+        ("sst",),
+        "Formatos del SIG (inspecciones P.26): registro desde el celular, histórico y Excel",
+    ),
+    # ``manage`` keeps the original sheet of each version in the document manager, imports the
+    # historical workbooks and voids inspections (SST's coordinators).
+    Module(
+        "gestion-formatos",
+        "Gestión de formatos",
+        ("sst",),
+        "Excel original de cada versión, carga de históricos y anulación de inspecciones",
+    ),
     Module("cotizador", "Cotizador", ("comercial", "bi", "call-center"), "Cotizaciones a clientes"),
     # A permission without a screen of its own (2026-11-23): ``manage`` makes a director of
     # Comercial, who sees every customer, support and customer quotation, and edits only their

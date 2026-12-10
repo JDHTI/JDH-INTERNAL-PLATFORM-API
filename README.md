@@ -54,6 +54,10 @@ Si alguno de los puertos publicados ya está ocupado, cambia los valores
 - Los planes de acción del SIG (P.04.F.02: acciones correctivas, preventivas y de
   mejora, alimentadas desde los casos PQRSF) están en
   [`docs/action-plans.md`](docs/action-plans.md).
+- Los formatos del SIG de SST (P.26: inspecciones de extintores, botiquín, EPP, instalaciones,
+  montacargas, seguridad general y techos) viven en `/api/v1/formats`: se diligencian desde el
+  celular, se exportan sobre su Excel original y cargan su histórico desde Excel. Ver
+  [`docs/formatos.md`](docs/formatos.md).
 - Las rutas de formación viven en `/api/v1/training` (lo que sigue cada persona: la inducción
   general del SIG y la ruta de su área por rol, con asistencia y evaluaciones) y en
   `/api/v1/areas/{slug}/training` (el área dueña arma la ruta y ve el reporte). El encargado

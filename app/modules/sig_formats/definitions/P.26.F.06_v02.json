@@ -1,0 +1,162 @@
+{
+  "code": "P.26.F.06",
+  "version": "02",
+  "issued_on": "2025-06-06",
+  "title": "Inspección seguridad general",
+  "instructions": "Marca cada factor: SI, NO o NA (no aplica). Si no cumple, deja la recomendación, su responsable y la fecha de ejecución.",
+  "notes": [],
+  "scales": {
+    "si_no_na": [
+      {"value": "SI", "label": "Sí", "tone": "ok"},
+      {"value": "NO", "label": "No", "tone": "bad"},
+      {"value": "NA", "label": "No aplica", "tone": "na"}
+    ]
+  },
+  "header": [
+    {"key": "sede", "label": "Sede", "type": "site", "required": false},
+    {"key": "area", "label": "Área o sección", "type": "text", "required": true},
+    {"key": "responsables", "label": "Responsable(s) de la inspección", "type": "text", "required": true}
+  ],
+  "sections": [
+    {
+      "key": "puesto_trabajo",
+      "title": "Puesto de trabajo",
+      "kind": "checklist",
+      "scale": "si_no_na",
+      "answer_label": "Cumple",
+      "required": true,
+      "item_fields": [
+        {"key": "observacion", "label": "Observación", "type": "text", "required": false},
+        {"key": "recomendacion", "label": "Recomendación y responsable", "type": "text", "required": false},
+        {"key": "fecha_ejecucion", "label": "Fecha de ejecución de la recomendación", "type": "date", "required": false}
+      ],
+      "items": [
+        {"key": "portatil_confort", "label": "Si el puesto de trabajo es con portátil, este cuenta con los artículos de confort requeridos (diadema, teclado y mouse auxiliar, elevador de pantalla)"},
+        {"key": "monitor_altura", "label": "Monitor aproximadamente a la altura de la vista y a un brazo de distancia, y es regulable o tiene base"},
+        {"key": "almacenamiento", "label": "Se cuenta con espacio y elementos suficientes para el almacenamiento de documentos en los puestos de trabajo"},
+        {"key": "reposapies", "label": "Pies firmemente apoyados. Cuenta con reposapiés"},
+        {"key": "espacio_inferior", "label": "Existe suficiente espacio en la parte inferior de los puestos de trabajo para una correcta postura"},
+        {"key": "espaldar_silla", "label": "Espaldar de la silla en buen estado, que permite tener apoyo y la espalda recta"},
+        {"key": "ajuste_silla", "label": "Los sistemas de la silla para graduar o ajustar el espaldar y el asiento están en buen estado"},
+        {"key": "iluminacion_suficiente", "label": "La iluminación es suficiente en los puestos de trabajo y evita deslumbramiento"},
+        {"key": "iluminacion_permanente", "label": "Hay iluminación todo el tiempo"}
+      ]
+    },
+    {
+      "key": "electricas",
+      "title": "Instalaciones eléctricas",
+      "kind": "checklist",
+      "scale": "si_no_na",
+      "answer_label": "Cumple",
+      "required": true,
+      "item_fields": [
+        {"key": "observacion", "label": "Observación", "type": "text", "required": false},
+        {"key": "recomendacion", "label": "Recomendación y responsable", "type": "text", "required": false},
+        {"key": "fecha_ejecucion", "label": "Fecha de ejecución de la recomendación", "type": "date", "required": false}
+      ],
+      "items": [
+        {"key": "cableado_canalizado", "label": "El cableado en los puestos de trabajo está canalizado y ordenado"},
+        {"key": "tomas_estado", "label": "Todos los tomas, puestas a tierra, enchufes, conexiones y suiches se evidencian en buen estado"},
+        {"key": "cajas_interruptores", "label": "Las cajas de interruptores, paneles, fusibles y equipos para iluminar están en buen estado"},
+        {"key": "extensiones", "label": "Se cuenta con extensiones encauchetadas para la conexión de equipos"},
+        {"key": "tomas_sobrecarga", "label": "Se evidencian tomas sin sobrecargar"}
+      ]
+    },
+    {
+      "key": "locativo",
+      "title": "Locativo",
+      "kind": "checklist",
+      "scale": "si_no_na",
+      "answer_label": "Cumple",
+      "required": true,
+      "item_fields": [
+        {"key": "observacion", "label": "Observación", "type": "text", "required": false},
+        {"key": "recomendacion", "label": "Recomendación y responsable", "type": "text", "required": false},
+        {"key": "fecha_ejecucion", "label": "Fecha de ejecución de la recomendación", "type": "date", "required": false}
+      ],
+      "items": [
+        {"key": "pisos", "label": "Los pisos se encuentran libres de derrames, obstáculos, defectos, desniveles y objetos mal ubicados"},
+        {"key": "escalas", "label": "Las escalas cuentan con antideslizante y pasamanos"},
+        {"key": "ventilacion", "label": "Existe suficiente ventilación (natural o artificial)"},
+        {"key": "aire_funcionamiento", "label": "El aire acondicionado se encuentra en funcionamiento"},
+        {"key": "aire_ubicacion", "label": "La ubicación del aire acondicionado es adecuada para el puesto de trabajo"},
+        {"key": "paredes", "label": "Las paredes se encuentran pintadas y sin humedad"},
+        {"key": "ventanas_limpias", "label": "Las ventanas se evidencian limpias"},
+        {"key": "ventanas_completas", "label": "Las ventanas están completas (no quebradas, no faltan vidrios)"},
+        {"key": "techos", "label": "Techos limpios y en buen estado"},
+        {"key": "luminarias", "label": "Luminarias limpias y en buen estado"},
+        {"key": "puertas", "label": "Las puertas abren y cierran correctamente"},
+        {"key": "cajones", "label": "Los cajones, cajoneras, muebles y archivadores abren y cierran correctamente y están bien ajustados"},
+        {"key": "senalizacion_evacuacion", "label": "La señalización de rutas de evacuación y salida de emergencia se encuentra ubicada en zonas visibles"}
+      ]
+    },
+    {
+      "key": "herramientas",
+      "title": "Herramientas manuales",
+      "kind": "checklist",
+      "scale": "si_no_na",
+      "answer_label": "Cumple",
+      "required": true,
+      "item_fields": [
+        {"key": "observacion", "label": "Observación", "type": "text", "required": false},
+        {"key": "recomendacion", "label": "Recomendación y responsable", "type": "text", "required": false},
+        {"key": "fecha_ejecucion", "label": "Fecha de ejecución de la recomendación", "type": "date", "required": false}
+      ],
+      "items": [
+        {"key": "carretillas", "label": "Las carretillas de transporte de mercancía se encuentran en buen estado"},
+        {"key": "herramientas_manuales", "label": "Las herramientas manuales utilizadas están en buen estado (uña, cosedora, grapadora, tijeras, perforadora)"}
+      ]
+    },
+    {
+      "key": "orden_aseo",
+      "title": "Condiciones de orden y aseo",
+      "kind": "checklist",
+      "scale": "si_no_na",
+      "answer_label": "Cumple",
+      "required": true,
+      "item_fields": [
+        {"key": "observacion", "label": "Observación", "type": "text", "required": false},
+        {"key": "recomendacion", "label": "Recomendación y responsable", "type": "text", "required": false},
+        {"key": "fecha_ejecucion", "label": "Fecha de ejecución de la recomendación", "type": "date", "required": false}
+      ],
+      "items": [
+        {"key": "areas_ordenadas", "label": "Las áreas y puestos de trabajo se evidencian ordenados y limpios"},
+        {"key": "recipientes_residuos", "label": "Se evidencian recipientes para residuos sólidos adecuados en tamaño y suficientes"},
+        {"key": "clasificacion_desechos", "label": "Se hace clasificación para eliminación de desechos"},
+        {"key": "pasillos_libres", "label": "Las áreas y pasillos se encuentran libres de obstáculos"},
+        {"key": "estaciones_sanitarias", "label": "Las estaciones sanitarias se encuentran limpias, ordenadas y dotadas (adecuadas condiciones de salubridad)"}
+      ]
+    },
+    {
+      "key": "emergencias",
+      "title": "Preparación y atención de emergencias",
+      "kind": "checklist",
+      "scale": "si_no_na",
+      "answer_label": "Cumple",
+      "required": true,
+      "item_fields": [
+        {"key": "observacion", "label": "Observación", "type": "text", "required": false},
+        {"key": "recomendacion", "label": "Recomendación y responsable", "type": "text", "required": false},
+        {"key": "fecha_ejecucion", "label": "Fecha de ejecución de la recomendación", "type": "date", "required": false}
+      ],
+      "items": [
+        {"key": "extintor", "label": "El área cuenta con extintor, es visible, su ubicación es de fácil acceso y tiene señalización"},
+        {"key": "botiquin", "label": "El área cuenta con botiquín de primeros auxilios y camilla, están disponibles, señalizados y son de fácil acceso"},
+        {"key": "alarmas", "label": "El personal conoce los sonidos de las alarmas en caso de emergencia, sabe dónde están y cómo se activan"},
+        {"key": "plan_emergencias", "label": "El personal conoce el plan de emergencias y sabe cómo actuar en caso de presentarse un evento"},
+        {"key": "simulacros", "label": "Se han realizado simulacros de evacuación y el personal ha participado en ellos"}
+      ]
+    },
+    {
+      "key": "cierre",
+      "title": "Cierre",
+      "kind": "fields",
+      "fields": [
+        {"key": "observaciones_generales", "label": "Observaciones generales", "type": "textarea", "required": false},
+        {"key": "aspectos_resaltar", "label": "Aspectos a resaltar", "type": "textarea", "required": false},
+        {"key": "recomendaciones_generales", "label": "Recomendaciones generales", "type": "textarea", "required": false}
+      ]
+    }
+  ],
+  "subject": ["area"]
+}

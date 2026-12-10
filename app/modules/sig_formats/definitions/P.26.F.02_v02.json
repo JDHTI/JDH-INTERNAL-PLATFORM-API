@@ -1,0 +1,79 @@
+{
+  "code": "P.26.F.02",
+  "version": "02",
+  "issued_on": "2025-06-06",
+  "title": "Inspección botiquín y camilla",
+  "instructions": "Verifica cada elemento del botiquín, su vigencia y el estado de la camilla.",
+  "notes": ["Botiquín tipo A, según la Resolución 0705 de 2007."],
+  "scales": {
+    "si_no": [
+      {"value": "SI", "label": "Sí", "tone": "ok"},
+      {"value": "NO", "label": "No", "tone": "bad"}
+    ]
+  },
+  "header": [
+    {"key": "lugar", "label": "Lugar de la inspección", "type": "site", "required": true},
+    {"key": "localizacion", "label": "Localización del botiquín", "type": "text", "required": true},
+    {"key": "responsable", "label": "Nombre del responsable", "type": "text", "required": true},
+    {"key": "estado_botiquin", "label": "Estado del botiquín", "type": "select", "required": false, "options": ["Regular", "Reemplazar"]},
+    {"key": "cargo_inspector", "label": "Cargo de quien inspecciona", "type": "text", "required": false}
+  ],
+  "sections": [
+    {
+      "key": "elementos",
+      "title": "Elementos del botiquín",
+      "kind": "checklist",
+      "scale": "si_no",
+      "answer_label": "Disponible",
+      "required": true,
+      "item_fields": [
+        {"key": "vigencia", "label": "Fecha de vigencia", "type": "date", "required": false},
+        {"key": "observacion", "label": "Observación", "type": "text", "required": false}
+      ],
+      "items": [
+        {"key": "gasas", "number": "1", "label": "Gasas limpias paquete", "hint": "Paquete x 20"},
+        {"key": "esparadrapo", "number": "2", "label": "Esparadrapo de tela rollo de 4\"", "hint": "Unidad"},
+        {"key": "bajalenguas", "number": "3", "label": "Bajalenguas", "hint": "Paquete por 20"},
+        {"key": "guantes_latex", "number": "4", "label": "Guantes de látex para examen", "hint": "Caja por 100"},
+        {"key": "venda_elastica_2x5", "number": "5", "label": "Venda elástica 2 x 5 yardas", "hint": "Unidad"},
+        {"key": "venda_elastica_3x5", "number": "6", "label": "Venda elástica 3 x 5 yardas", "hint": "Unidad"},
+        {"key": "venda_elastica_5x5", "number": "7", "label": "Venda elástica 5 x 5 yardas", "hint": "Unidad"},
+        {"key": "venda_algodon_3x5", "number": "8", "label": "Venda de algodón 3 x 5 yardas", "hint": "Unidad"},
+        {"key": "venda_algodon_5x5", "number": "9", "label": "Venda de algodón 5 x 5 yardas", "hint": "Unidad"},
+        {"key": "yodopovidona", "number": "10", "label": "Yodopovidona (jabón quirúrgico)", "hint": "Frasco x 120 ml"},
+        {"key": "solucion_salina", "number": "11", "label": "Solución salina 250 cc o 500 cc", "hint": "Unidad"},
+        {"key": "termometro", "number": "12", "label": "Termómetro de mercurio o digital", "hint": "Unidad"},
+        {"key": "alcohol", "number": "13", "label": "Alcohol antiséptico frasco por 275 ml", "hint": "Unidad"}
+      ]
+    },
+    {
+      "key": "camilla",
+      "title": "Camilla",
+      "kind": "checklist",
+      "scale": "si_no",
+      "answer_label": "En buen estado",
+      "required": true,
+      "item_fields": [],
+      "items": [
+        {"key": "soporte", "label": "Estado soporte de camilla"},
+        {"key": "correas", "label": "Estado de las correas para inmovilización"},
+        {"key": "inmovilizador_cervical", "label": "Estado inmovilizador cervical"}
+      ]
+    },
+    {
+      "key": "verificacion",
+      "title": "Verifique al interior del botiquín",
+      "kind": "checklist",
+      "scale": "si_no",
+      "answer_label": "Cuenta con ella",
+      "required": true,
+      "item_fields": [
+        {"key": "actualizado", "label": "Actualizada", "type": "select", "required": false, "options": ["Sí", "No"]}
+      ],
+      "items": [
+        {"key": "telefonos_emergencia", "number": "1", "label": "Lista de teléfonos de emergencia"}
+      ]
+    }
+  ],
+  "subject": ["lugar", "localizacion"]
+}
