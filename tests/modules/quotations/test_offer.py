@@ -104,21 +104,31 @@ async def test_offer_settings_are_checked(service, advisor) -> None:
         await service.update_offer(person(advisor.email), quotation.id, 1, include_seller=False)
 
 
-async def test_offer_settings_change_while_pending_but_never_once_closed(
+async def test_offer_settings_are_frozen_once_sent_to_the_customer(
     service, advisor, approver
 ) -> None:
+    # 2026-12-10: the customer keeps the offer they got; it changes only in correction.
     quotation = (await service.create(advisor, NIT, 12)).quotation
     await service.update_lines(advisor, quotation.id, 1, [LineChange("2537", Decimal("4100"))])
-    pending = await confirm(service, advisor, quotation.id, 2)
+    await service.send_to_customer(advisor, quotation.id, 2)
+    with pytest.raises(ConflictError, match="corrígela"):
+        await service.update_offer(advisor, quotation.id, 3, conditions=["Pago contado"])
+    await service.correct(advisor, quotation.id, 3)
 
-    changed = await service.update_offer(advisor, quotation.id, 3, conditions=["Pago contado"])
+    changed = await service.update_offer(advisor, quotation.id, 4, conditions=["Pago contado"])
 
-    assert changed.quotation.status == "pendiente_validacion" and changed.quotation.version == 4
-    assert changed.quotation.confirmed_at == pending.quotation.confirmed_at
-    await service.validate(approver, quotation.id, 4)
+    assert changed.quotation.status == "en_correccion"
+    assert changed.quotation.conditions == ("Pago contado",)
+    await service.send_to_customer(advisor, quotation.id, 5)
+    await service.record_answer(advisor, quotation.id, 6, "aceptada")
+    await confirm(service, advisor, quotation.id, 7)
+    # Accepted and pending validation: still the offer the customer accepted.
+    with pytest.raises(ConflictError, match="devuélvela y corrígela"):
+        await service.update_offer(advisor, quotation.id, 8, include_seller=False)
+    await service.validate(approver, quotation.id, 8)
     # Closed (2026-11-19): its data never change, the offer settings neither.
     with pytest.raises(ConflictError, match="ya está cerrada"):
-        await service.update_offer(advisor, quotation.id, 5, quote_quantities=True)
+        await service.update_offer(advisor, quotation.id, 9, quote_quantities=True)
 
 
 # ------------------------------------------------------------------ 3. seller contact
@@ -145,10 +155,14 @@ async def test_the_customer_salesperson_is_kept_with_the_quotation(
 # ------------------------------------------------------------------ 4. quantities
 
 
-async def test_quantities_alone_never_touch_prices_or_status(service, advisor) -> None:
+async def test_quantities_alone_never_touch_prices_or_status(service, advisor, repository) -> None:
     quotation = (await service.create(advisor, NIT, 12)).quotation
     await service.update_lines(advisor, quotation.id, 1, [LineChange("2537", Decimal("4100"))])
-    await confirm(service, advisor, quotation.id, 2)
+    # Sent to validation before 2026-12-10, never sent to the customer.
+    stored = repository.items[quotation.id]
+    repository.items[quotation.id] = replace(
+        stored, quotation=replace(stored.quotation, status="pendiente_validacion", version=3)
+    )
     # Pending validation: prices are locked, quantities are not.
     with pytest.raises(ConflictError, match="pendiente"):
         await service.update_lines(advisor, quotation.id, 3, [LineChange("2537", Decimal(1))])

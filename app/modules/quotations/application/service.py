@@ -2148,27 +2148,52 @@ class QuotationService:
 
         BI (and admins) has the whole module: it edits any quotation. Anyone else, only theirs.
         ``any_status`` lets through a pending one too: for changes that never touch prices
-        (offer settings, quantities). A closed one (validated or loaded) never changes: no
-        edit, no refresh (2026-11-19). With ``skus``, only those lines come.
+        (offer settings, quantities). A closed one (validated, loaded or finished) never
+        changes: no edit, no refresh (2026-11-19). A customer quotation sent to the customer
+        is frozen as they got it, offer included, until it is corrected (2026-12-10). With
+        ``skus``, only those lines come.
         """
+
+        detail = await self._owned(principal, quotation_id, skus)
+        self._check_editable(detail.quotation, any_status)
+        return detail
+
+    def _check_editable(self, quotation: Quotation, any_status: bool = False) -> None:
+        """Conflict unless the status lets the quotation be edited (see :meth:`_editable`)."""
+
+        if quotation.status in vocabulary.LOCKED:
+            noun = self._noun(quotation.kind)
+            raise ConflictError(
+                f"{noun[0].upper()}{noun[1:]} ya está cerrada "
+                f"({vocabulary.STATUS_LABELS[quotation.status].lower()}): sus datos no "
+                "cambian; crea una nueva para cotizar de nuevo"
+            )
+        if quotation.status in vocabulary.WITH_CUSTOMER:
+            raise ConflictError(
+                "La cotización ya se envió al cliente "
+                f"({vocabulary.STATUS_LABELS[quotation.status].lower()}): corrígela para "
+                "editarla"
+            )
+        # One the customer accepted keeps its offer while it waits for validation.
+        sent = quotation.sent_at is not None
+        if (not any_status or sent) and quotation.status == vocabulary.PENDING:
+            noun = self._noun(quotation.kind)
+            raise ConflictError(
+                f"{noun[0].upper()}{noun[1:]} está pendiente de validación; "
+                + ("devuélvela y corrígela" if sent else "devuélvela a borrador")
+                + " para editarla"
+            )
+
+    async def _owned(
+        self, principal: Principal, quotation_id: UUID, skus: Sequence[str] | None = None
+    ) -> QuotationDetail:
+        """The quotation, if the caller manages the module and may change this one, in any
+        status."""
 
         detail = await self.get(principal, quotation_id, skus)
         await self._require_manager(principal, detail.quotation.kind)
         await self._require_owner_or_validator(principal, detail.quotation, "editarla")
         await self._check_restricted(principal, detail.quotation)
-        if detail.quotation.status in vocabulary.CLOSED:
-            noun = self._noun(detail.quotation.kind)
-            raise ConflictError(
-                f"{noun[0].upper()}{noun[1:]} ya está cerrada "
-                f"({vocabulary.STATUS_LABELS[detail.quotation.status].lower()}): sus datos no "
-                "cambian; crea una nueva para cotizar de nuevo"
-            )
-        if not any_status and detail.quotation.status == vocabulary.PENDING:
-            noun = self._noun(detail.quotation.kind)
-            raise ConflictError(
-                f"{noun[0].upper()}{noun[1:]} está pendiente de validación; devuélvela a "
-                "borrador para editarla"
-            )
         return detail
 
     async def editable(
@@ -2259,13 +2284,17 @@ class QuotationService:
         actor: str,
         counts: tuple[int, int, int, int] | None = None,
     ) -> Quotation:
-        """The header after an edit: back to draft, counts again (the given ``counts`` when
-        the lines are not all at hand), review stamps cleared."""
+        """The header after an edit: back to draft (one in correction stays so), counts again
+        (the given ``counts`` when the lines are not all at hand), review stamps cleared."""
 
         total, changed, below, below_target = counts or rules.counts(lines)
         return replace(
             quotation,
-            status=vocabulary.DRAFT,
+            status=(
+                vocabulary.IN_CORRECTION
+                if quotation.status == vocabulary.IN_CORRECTION
+                else vocabulary.DRAFT
+            ),
             line_count=total,
             changed_count=changed,
             below_rule_count=below,
@@ -3300,6 +3329,174 @@ class QuotationService:
                 raise InvalidInputError(f"El precio de {line.sku} va en pesos enteros")
         return changed
 
+    # ------------------------------------------------------------ customer
+
+    async def _customer_step(
+        self,
+        principal: Principal,
+        quotation_id: UUID,
+        version: int,
+        allowed: Sequence[str],
+        action: str,
+    ) -> QuotationDetail:
+        """A customer quotation the caller may change, at ``version`` and in ``allowed``."""
+
+        detail = await self._owned(principal, quotation_id)
+        quotation = detail.quotation
+        if quotation.kind != vocabulary.QUOTATION:
+            raise InvalidInputError("Solo una cotización de cliente pasa por el cliente")
+        self._check_version(quotation, version)
+        if quotation.status not in allowed:
+            raise ConflictError(
+                f"La cotización está {vocabulary.STATUS_LABELS[quotation.status].lower()}: "
+                f"no se puede {action}"
+            )
+        return detail
+
+    async def send_to_customer(
+        self, principal: Principal, quotation_id: UUID, version: int
+    ) -> QuotationDetail:
+        """The advisor says the offer went to the customer (2026-12-10): a draft or one in
+        correction becomes ``enviada``. Nothing is sent from the platform: the advisor
+        downloads the PDF or Excel and sends it. From then on its prices and offer are frozen
+        until it is corrected; ``sent_at`` is where the follow-up counts from.
+
+        Raises:
+            InvalidInputError: Not a customer quotation, or an empty offer.
+            ConflictError: Stale version, or not a draft nor in correction.
+        """
+
+        detail = await self._customer_step(
+            principal, quotation_id, version, vocabulary.EDITABLE, "marcar como enviada"
+        )
+        quotation = detail.quotation
+        if not offer.offer_lines(detail):
+            raise InvalidInputError("La oferta no tiene referencias con precio para el cliente")
+        now = datetime.now(UTC)
+        sent = replace(
+            quotation,
+            status=vocabulary.SENT,
+            sent_at=now,
+            sent_by=principal.email,
+            send_count=quotation.send_count + 1,
+            customer_response=None,
+            responded_at=None,
+            responded_by=None,
+            response_note=None,
+            version=quotation.version + 1,
+            updated_by=principal.email,
+            updated_at=now,
+        )
+        return await self.repository.save(sent, [], version)
+
+    async def record_answer(
+        self,
+        principal: Principal,
+        quotation_id: UUID,
+        version: int,
+        answer: str,
+        note: str | None = None,
+    ) -> QuotationDetail:
+        """The customer's answer to a sent quotation: ``aceptada`` or ``rechazada``. A wrong
+        answer is changed the same way while the quotation is still with the customer.
+
+        Raises:
+            InvalidInputError: Not ``aceptada``/``rechazada``, or a note too long.
+            ConflictError: Stale version, or not with the customer.
+        """
+
+        if answer not in vocabulary.ANSWERS:
+            raise InvalidInputError("La respuesta del cliente es aceptada o rechazada")
+        detail = await self._customer_step(
+            principal,
+            quotation_id,
+            version,
+            vocabulary.WITH_CUSTOMER,
+            "registrar la respuesta del cliente",
+        )
+        now = datetime.now(UTC)
+        answered = replace(
+            detail.quotation,
+            status=answer,
+            customer_response=answer,
+            responded_at=now,
+            responded_by=principal.email,
+            response_note=_outcome_note(note),
+            version=detail.quotation.version + 1,
+            updated_by=principal.email,
+            updated_at=now,
+        )
+        return await self.repository.save(answered, [], version)
+
+    async def correct(
+        self, principal: Principal, quotation_id: UUID, version: int
+    ) -> QuotationDetail:
+        """Open a sent, accepted or rejected quotation to edit it again: ``en_correccion``.
+        It is edited like a draft (the customer's answer stays on record) and sent again.
+
+        Raises:
+            ConflictError: Stale version, or not with the customer.
+        """
+
+        detail = await self._customer_step(
+            principal, quotation_id, version, vocabulary.WITH_CUSTOMER, "corregir"
+        )
+        now = datetime.now(UTC)
+        corrected = replace(
+            detail.quotation,
+            status=vocabulary.IN_CORRECTION,
+            version=detail.quotation.version + 1,
+            updated_by=principal.email,
+            updated_at=now,
+        )
+        return await self.repository.save(corrected, [], version)
+
+    async def finish(
+        self,
+        principal: Principal,
+        quotation_id: UUID,
+        version: int,
+        note: str | None = None,
+    ) -> QuotationDetail:
+        """Close a quotation for good: ``finalizada``. It stays to be read and downloaded and
+        never changes, is reopened or deleted again. From ``aceptada`` or ``rechazada`` it
+        keeps that answer and its note; from ``enviada`` it closes ``sin_respuesta`` and
+        ``note`` says why (the only case a note is taken).
+
+        Raises:
+            InvalidInputError: A note when it already has the customer's answer.
+            ConflictError: Stale version, or not with the customer.
+        """
+
+        detail = await self._customer_step(
+            principal, quotation_id, version, vocabulary.WITH_CUSTOMER, "finalizar"
+        )
+        quotation = detail.quotation
+        now = datetime.now(UTC)
+        values: dict[str, Any] = {}
+        if quotation.status == vocabulary.SENT:
+            values = {
+                "customer_response": vocabulary.NO_ANSWER,
+                "responded_at": now,
+                "responded_by": principal.email,
+                "response_note": _outcome_note(note),
+            }
+        elif note is not None and note.strip():
+            raise InvalidInputError(
+                "La cotización ya tiene la respuesta del cliente: la nota va con la respuesta"
+            )
+        finished = replace(
+            quotation,
+            status=vocabulary.FINISHED,
+            finished_at=now,
+            finished_by=principal.email,
+            version=quotation.version + 1,
+            updated_by=principal.email,
+            updated_at=now,
+            **values,
+        )
+        return await self.repository.save(finished, [], version)
+
     async def confirm(
         self,
         principal: Principal,
@@ -3331,10 +3528,24 @@ class QuotationService:
 
         Returns:
             QuotationDetail: The quotation, ``pendiente_validacion``.
+
+        A customer quotation goes only once the customer accepted it (``aceptada``,
+        2026-12-10); a list update, from its draft.
         """
 
-        detail = await self._editable(principal, quotation_id)
+        detail = await self._owned(principal, quotation_id)
         quotation = detail.quotation
+        if quotation.kind == vocabulary.QUOTATION:
+            if quotation.status in vocabulary.LOCKED:
+                self._check_editable(quotation)
+            if quotation.status != vocabulary.ACCEPTED:
+                raise ConflictError(
+                    "La cotización está "
+                    f"{vocabulary.STATUS_LABELS[quotation.status].lower()}: solo se lleva a "
+                    "la lista de precios cuando el cliente la acepta"
+                )
+        else:
+            self._check_editable(quotation)
         _whole_review(quotation)
         self._check_version(quotation, version)
         self._check_rule(detail.lines)
@@ -3388,7 +3599,9 @@ class QuotationService:
         self, principal: Principal, quotation_id: UUID, version: int, note: str | None
     ) -> QuotationDetail:
         """Send a pending quotation back to draft: the approver rejects it with a note, or
-        an advisor withdraws it to keep editing."""
+        an advisor withdraws it to keep editing. One the customer accepted goes back to
+        ``aceptada`` (its offer stays as the customer got it; to change prices it is
+        corrected and sent again)."""
 
         detail = await self.get(principal, quotation_id)
         quotation = detail.quotation
@@ -3403,9 +3616,13 @@ class QuotationService:
         if approver and quotation.created_by_id != principal.user_id and text is None:
             raise InvalidInputError("Escribe por qué devuelves la cotización")
         now = datetime.now(UTC)
+        accepted = (
+            quotation.kind == vocabulary.QUOTATION
+            and quotation.customer_response == vocabulary.ACCEPTED
+        )
         returned = replace(
             quotation,
-            status=vocabulary.DRAFT,
+            status=vocabulary.ACCEPTED if accepted else vocabulary.DRAFT,
             review_note=text,
             confirmed_at=None,
             confirmed_by=None,
@@ -3524,10 +3741,12 @@ class QuotationService:
         return await self.repository.save(uploaded, [], version)
 
     async def delete(self, principal: Principal, quotation_id: UUID) -> None:
-        """Delete a quotation: its creator, or BI and admins."""
+        """Delete a quotation: its creator, or BI and admins. A finished one stays for good."""
 
         detail = await self.get(principal, quotation_id)
         await self._require_owner_or_validator(principal, detail.quotation, "borrarla")
+        if detail.quotation.status == vocabulary.FINISHED:
+            raise ConflictError("Una cotización finalizada se conserva: no se borra")
         await self.repository.delete(quotation_id)
 
     async def purge_stale_drafts(self) -> dict[str, Any]:
@@ -3726,6 +3945,15 @@ def _quantity(value: Decimal | str | None, sku: str) -> Decimal | None:
 def _check_validity(days: int) -> None:
     if isinstance(days, bool) or not 1 <= days <= vocabulary.MAX_VALIDITY_DAYS:
         raise InvalidInputError(f"La vigencia va de 1 a {vocabulary.MAX_VALIDITY_DAYS} días")
+
+
+def _outcome_note(note: str | None) -> str | None:
+    """A note on the customer's answer, trimmed; ``None`` when blank."""
+
+    text = (note or "").strip() or None
+    if text is not None and len(text) > vocabulary.OUTCOME_NOTE_LENGTH:
+        raise InvalidInputError(f"La nota pasa de {vocabulary.OUTCOME_NOTE_LENGTH} caracteres")
+    return text
 
 
 def _file_name(value: str) -> str:

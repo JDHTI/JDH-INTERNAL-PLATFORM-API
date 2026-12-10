@@ -92,8 +92,14 @@ class QuotationModel(Base):
     __tablename__ = "quotations"
     __table_args__ = (
         CheckConstraint(
-            "status IN ('borrador', 'pendiente_validacion', 'pendiente_carga', 'cargada')",
+            "status IN ('borrador', 'enviada', 'aceptada', 'rechazada', 'en_correccion', "
+            "'finalizada', 'pendiente_validacion', 'pendiente_carga', 'cargada')",
             name="ck_quotations_status",
+        ),
+        CheckConstraint(
+            "customer_response IS NULL OR customer_response IN "
+            "('aceptada', 'rechazada', 'sin_respuesta')",
+            name="ck_quotations_customer_response",
         ),
         CheckConstraint(
             "billing_center_source IN ('auto', 'manual')",
@@ -189,6 +195,16 @@ class QuotationModel(Base):
     customer_branch_id: Mapped[str | None] = mapped_column(String(20))
     # A restricted creator's seller codes: rebuilds read only their branches (0110).
     seller_scope: Mapped[list[str] | None] = mapped_column(ARRAY(String(20)))
+    # Sent to the customer, their answer and the close (0115).
+    sent_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    sent_by: Mapped[str | None] = mapped_column(String(320))
+    send_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    customer_response: Mapped[str | None] = mapped_column(String(20))
+    responded_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    responded_by: Mapped[str | None] = mapped_column(String(320))
+    response_note: Mapped[str | None] = mapped_column(Text)
+    finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    finished_by: Mapped[str | None] = mapped_column(String(320))
 
 
 class RequestedProductModel(Base):

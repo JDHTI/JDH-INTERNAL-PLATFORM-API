@@ -2,7 +2,7 @@
 
 import io
 from dataclasses import replace
-from datetime import date
+from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
 
 import pytest
@@ -24,7 +24,15 @@ from app.modules.quotations.application.service import (
 from app.modules.quotations.domain import rules
 from app.modules.quotations.domain.entities import ItemInfo, ListPrice, ValueTaxKey
 from tests.modules.order_validation.conftest import agreement
-from tests.modules.quotations.conftest import NIT, branch, cost, product, sale
+from tests.modules.quotations.conftest import (
+    LIST_MANAGER,
+    NIT,
+    accepted,
+    branch,
+    cost,
+    product,
+    sale,
+)
 from tests.modules.supplier_supports.conftest import FakeManagers, person
 
 
@@ -151,13 +159,14 @@ async def test_an_activation_date_that_passed_becomes_the_day_it_is_validated(
     # 2026-11-20: confirmed on 9 October to start on the 10th, validated on the 12th.
     quotation = (await service.create(advisor, NIT, 12)).quotation
     await service.update_lines(advisor, quotation.id, 1, [LineChange("2537", Decimal("3000"))])
+    version = await accepted(service, advisor, quotation.id, 2)
     pending = await service.confirm(
-        advisor, quotation.id, 2, list_action=None, new_list_name=None, activation_date=None
+        advisor, quotation.id, version, list_action=None, new_list_name=None, activation_date=None
     )
     assert pending.quotation.activation_date == date(2026, 10, 10)
     service.calendar = _Day(date(2026, 10, 12))
 
-    validated = await service.validate(approver, quotation.id, 3)
+    validated = await service.validate(approver, quotation.id, 5)
 
     assert validated.quotation.activation_date == date(2026, 10, 12)
     # Downloaded the next day, still not loaded: the files write that day, not a past one.
@@ -166,7 +175,7 @@ async def test_an_activation_date_that_passed_becomes_the_day_it_is_validated(
     assert flat.filename.endswith("-20261013.txt")
     assert flat.content.decode("ascii").split("\r\n")[1][139:147] == "20261013"
     # Once loaded, the files keep the date they were loaded with.
-    await service.mark_uploaded(approver, quotation.id, 4)
+    await service.mark_uploaded(approver, quotation.id, 6)
     later = await service.export(approver, quotation.id, "txt")
     assert later.filename.endswith("-20261012.txt")
 
@@ -174,16 +183,17 @@ async def test_an_activation_date_that_passed_becomes_the_day_it_is_validated(
 async def test_a_future_activation_date_stays_when_validated(service, advisor, approver) -> None:
     quotation = (await service.create(advisor, NIT, 12)).quotation
     await service.update_lines(advisor, quotation.id, 1, [LineChange("2537", Decimal("3000"))])
+    await accepted(service, advisor, quotation.id, 2)
     await service.confirm(
         advisor,
         quotation.id,
-        2,
+        4,
         list_action=None,
         new_list_name=None,
         activation_date=date(2026, 10, 20),
     )
 
-    validated = await service.validate(approver, quotation.id, 3)
+    validated = await service.validate(approver, quotation.id, 5)
 
     assert validated.quotation.activation_date == date(2026, 10, 20)
 
@@ -195,14 +205,18 @@ async def test_confirm_validate_upload_and_export_an_update(service, advisor, ap
         options = {"list_action": None, "new_list_name": None, "activation_date": None}
         return service.confirm(advisor, quotation.id, version, **{**options, **values})
 
-    with pytest.raises(InvalidInputError, match="No hay referencias activas con precio"):
+    # A customer quotation goes to the list only once the customer accepted it.
+    with pytest.raises(ConflictError, match="cuando el cliente la acepta"):
         await confirm(1)
+    with pytest.raises(InvalidInputError, match="no tiene referencias con precio"):
+        await service.send_to_customer(advisor, quotation.id, 1)
     await service.update_lines(advisor, quotation.id, 1, [LineChange("2537", Decimal("3000"))])
+    version = await accepted(service, advisor, quotation.id, 2)
     with pytest.raises(InvalidInputError, match="anterior a hoy"):
-        await confirm(2, activation_date=date(2020, 1, 1))
+        await confirm(version, activation_date=date(2020, 1, 1))
 
     # A price under the minimum no longer blocks: the validator sees it counted.
-    pending = await confirm(2)
+    pending = await confirm(version)
 
     assert pending.quotation.status == "pendiente_validacion"
     assert pending.quotation.below_rule_count == 1
@@ -210,15 +224,15 @@ async def test_confirm_validate_upload_and_export_an_update(service, advisor, ap
     assert pending.quotation.confirmed_by == advisor.email
     assert pending.quotation.activation_date == date(2026, 10, 10)
     with pytest.raises(ConflictError, match="pendiente"):
-        await service.update_lines(advisor, quotation.id, 3, [LineChange("2537", None)])
+        await service.update_lines(advisor, quotation.id, 5, [LineChange("2537", None)])
     with pytest.raises(ConflictError, match="validada"):
         await service.export(advisor, quotation.id, "txt")
     with pytest.raises(ForbiddenError):
-        await service.validate(advisor, quotation.id, 3)
+        await service.validate(advisor, quotation.id, 5)
     with pytest.raises(InvalidInputError, match="lista del cliente"):
-        await service.validate(approver, quotation.id, 3, price_list_id="1M")
+        await service.validate(approver, quotation.id, 5, price_list_id="1M")
 
-    validated = await service.validate(approver, quotation.id, 3)
+    validated = await service.validate(approver, quotation.id, 5)
 
     assert validated.quotation.status == "pendiente_carga"
     assert validated.quotation.list_action == "actualizacion"
@@ -230,27 +244,27 @@ async def test_confirm_validate_upload_and_export_an_update(service, advisor, ap
     assert lines[1][139:147] == "20261010" and lines[1][167:187] == "000000000003000.0000"
     assert flat.filename == "precios-lista001-900315138-20261010.txt"
     with pytest.raises(ForbiddenError):
-        await service.mark_uploaded(advisor, quotation.id, 4)
+        await service.mark_uploaded(advisor, quotation.id, 6)
     with pytest.raises(ConflictError):
-        await service.mark_uploaded(approver, quotation.id, 3)
+        await service.mark_uploaded(approver, quotation.id, 5)
 
-    uploaded = await service.mark_uploaded(approver, quotation.id, 4)
+    uploaded = await service.mark_uploaded(approver, quotation.id, 6)
 
     assert uploaded.quotation.status == "cargada"
     assert uploaded.quotation.uploaded_by == approver.email and uploaded.quotation.uploaded_at
     workbook = await service.export(advisor, quotation.id, "xlsx")
     assert workbook.filename == "ACTUALIZACION LISTAS PRECIOS_asesor@jdh.com.co.xlsx"
     with pytest.raises(ConflictError, match="pendiente de carga"):
-        await service.mark_uploaded(approver, quotation.id, 5)
+        await service.mark_uploaded(approver, quotation.id, 7)
     # Closed: its data never change any more, not even by a refresh or by BI.
     for actor in (advisor, approver):
         with pytest.raises(ConflictError, match="ya está cerrada"):
-            await service.update_lines(actor, quotation.id, 5, [LineChange("2537", None)])
+            await service.update_lines(actor, quotation.id, 7, [LineChange("2537", None)])
         with pytest.raises(ConflictError, match="ya está cerrada"):
-            await service.refresh(actor, quotation.id, 5)
+            await service.refresh(actor, quotation.id, 7)
     with pytest.raises(ConflictError, match="ya está cerrada"):
         await service.confirm(
-            advisor, quotation.id, 5, list_action=None, new_list_name=None, activation_date=None
+            advisor, quotation.id, 7, list_action=None, new_list_name=None, activation_date=None
         )
     # The offer still downloads, to send it by hand.
     assert (await service.offer_file(advisor, quotation.id)).content
@@ -268,11 +282,116 @@ async def test_the_offer_downloads_in_draft_and_only_the_list_goes_to_validation
 
     assert offer_file.content
     assert (await service.get(advisor, quotation.id)).quotation.status == "borrador"
-    assert not hasattr(service, "send")
+    version = await accepted(service, advisor, quotation.id, 2)
     pending = await service.confirm(
-        advisor, quotation.id, 2, list_action=None, new_list_name=None, activation_date=None
+        advisor, quotation.id, version, list_action=None, new_list_name=None, activation_date=None
     )
     assert pending.quotation.status == "pendiente_validacion"
+    # Returned by the validator, it goes back to accepted: the customer's offer stands.
+    returned = await service.return_to_draft(advisor, quotation.id, 5, None)
+    assert returned.quotation.status == "aceptada"
+    assert returned.quotation.confirmed_at is None
+
+
+async def test_a_quotation_follows_the_customer_until_it_is_finished(
+    service, advisor, approver
+) -> None:
+    # 2026-12-10: sent, answered, corrected, sent again and finished for good.
+    quotation = (await service.create(advisor, NIT, 12)).quotation
+    await service.update_lines(advisor, quotation.id, 1, [LineChange("2537", Decimal("4100"))])
+    with pytest.raises(ConflictError, match="borrador: no se puede registrar"):
+        await service.record_answer(advisor, quotation.id, 2, "aceptada")
+    with pytest.raises(ForbiddenError):
+        await service.send_to_customer(person("otro@jdh.com.co"), quotation.id, 2)
+
+    sent = await service.send_to_customer(advisor, quotation.id, 2)
+
+    assert sent.quotation.status == "enviada" and sent.quotation.send_count == 1
+    assert sent.quotation.sent_at is not None and sent.quotation.sent_by == advisor.email
+    # Out with the customer the prices and the offer are frozen, and it is kept.
+    with pytest.raises(ConflictError, match="corrígela"):
+        await service.update_lines(advisor, quotation.id, 3, [LineChange("2537", Decimal("4200"))])
+    with pytest.raises(ConflictError, match="corrígela"):
+        await service.update_offer(advisor, quotation.id, 3, validity_days=10)
+    with pytest.raises(ConflictError, match="corrígela"):
+        await service.refresh(advisor, quotation.id, 3)
+    with pytest.raises(ConflictError, match="cuando el cliente la acepta"):
+        await service.confirm(
+            advisor, quotation.id, 3, list_action=None, new_list_name=None, activation_date=None
+        )
+    with pytest.raises(InvalidInputError, match="aceptada o rechazada"):
+        await service.record_answer(advisor, quotation.id, 3, "sin_respuesta")
+    assert await service.repository.delete_stale_drafts(datetime.now(UTC) + timedelta(days=1)) == []
+
+    rejected = await service.record_answer(
+        advisor, quotation.id, 3, "rechazada", "  Precio alto frente a la competencia "
+    )
+
+    assert rejected.quotation.status == "rechazada"
+    assert rejected.quotation.customer_response == "rechazada"
+    assert rejected.quotation.response_note == "Precio alto frente a la competencia"
+    with pytest.raises(ConflictError, match="cuando el cliente la acepta"):
+        await service.confirm(
+            advisor, quotation.id, 4, list_action=None, new_list_name=None, activation_date=None
+        )
+
+    corrected = await service.correct(advisor, quotation.id, 4)
+
+    assert corrected.quotation.status == "en_correccion"
+    edited, _ = await service.update_lines(
+        advisor, quotation.id, 5, [LineChange("2537", Decimal("3900"))]
+    )
+    # An edit keeps it in correction (not a plain draft) and the answer stays on record.
+    assert edited.quotation.status == "en_correccion"
+    assert edited.quotation.customer_response == "rechazada"
+    again = await service.send_to_customer(advisor, quotation.id, 6)
+    assert again.quotation.send_count == 2 and again.quotation.customer_response is None
+    await service.record_answer(advisor, quotation.id, 7, "aceptada")
+    with pytest.raises(InvalidInputError, match="nota va con la respuesta"):
+        await service.finish(advisor, quotation.id, 8, "otra nota")
+
+    finished = await service.finish(advisor, quotation.id, 8)
+
+    assert finished.quotation.status == "finalizada"
+    assert finished.quotation.customer_response == "aceptada"
+    assert finished.quotation.finished_by == advisor.email
+    # Finished: read and downloaded, never changed, reopened or deleted.
+    assert (await service.offer_file(advisor, quotation.id)).content
+    for actor in (advisor, approver):
+        with pytest.raises(ConflictError, match="ya está cerrada"):
+            await service.update_lines(actor, quotation.id, 9, [LineChange("2537", None)])
+    with pytest.raises(ConflictError, match="finalizada"):
+        await service.correct(advisor, quotation.id, 9)
+    with pytest.raises(ConflictError, match="ya está cerrada"):
+        await service.confirm(
+            advisor, quotation.id, 9, list_action=None, new_list_name=None, activation_date=None
+        )
+    with pytest.raises(ConflictError, match="se conserva"):
+        await service.delete(advisor, quotation.id)
+
+
+async def test_a_sent_quotation_never_answered_finishes_without_answer(service, advisor) -> None:
+    quotation = (await service.create(advisor, NIT, 12)).quotation
+    await service.update_lines(advisor, quotation.id, 1, [LineChange("2537", Decimal("4100"))])
+    await service.send_to_customer(advisor, quotation.id, 2)
+
+    finished = await service.finish(advisor, quotation.id, 3, "No contestó en 15 días")
+
+    assert finished.quotation.status == "finalizada"
+    assert finished.quotation.customer_response == "sin_respuesta"
+    assert finished.quotation.response_note == "No contestó en 15 días"
+    page = await service.list(
+        advisor, mine=True, status="finalizada", customer_nit=None, q=None, page=1, size=20
+    )
+    assert [item.id for item in page.items] == [quotation.id]
+
+
+async def test_a_list_update_never_goes_to_the_customer(service) -> None:
+    lister = person(LIST_MANAGER)
+    update = (await service.create_list_update(lister, price_list_id="10U")).quotation
+
+    with pytest.raises(InvalidInputError, match="Solo una cotización de cliente"):
+        await service.send_to_customer(lister, update.id, update.version)
 
 
 async def test_list_update_validators_validate_customer_quotations(service, advisor) -> None:
@@ -283,8 +402,9 @@ async def test_list_update_validators_validate_customer_quotations(service, advi
     service.list_approvers = FakeManagers(["bi@jdh.com.co", validator.email])
     quotation = (await service.create(advisor, NIT, 12)).quotation
     await service.update_lines(advisor, quotation.id, 1, [LineChange("2537", Decimal("4100"))])
+    await accepted(service, advisor, quotation.id, 2)
     await service.confirm(
-        advisor, quotation.id, 2, list_action=None, new_list_name=None, activation_date=None
+        advisor, quotation.id, 4, list_action=None, new_list_name=None, activation_date=None
     )
 
     assert await service.can_read(validator) and await service.can_validate(validator)
@@ -298,7 +418,7 @@ async def test_list_update_validators_validate_customer_quotations(service, advi
         size=20,
     )
     assert [item.id for item in pending.items] == [quotation.id]
-    validated = await service.validate(validator, quotation.id, 3)
+    validated = await service.validate(validator, quotation.id, 5)
     assert validated.quotation.status == "pendiente_carga"
     assert validated.quotation.validated_by == validator.email
 
@@ -317,28 +437,29 @@ async def test_create_a_list_for_a_customer_on_list_one(
     def validate(version, **values):
         return service.validate(approver, quotation.id, version, **values)
 
+    await accepted(service, advisor, quotation.id, 2)
     with pytest.raises(InvalidInputError, match="lista 1"):
-        await confirm(2, list_action="actualizacion")
+        await confirm(4, list_action="actualizacion")
 
     # The advisor no longer gives the code of the new list.
-    pending = await confirm(2, new_list_name="Hotel El Bosque Ñandú")
+    pending = await confirm(4, new_list_name="Hotel El Bosque Ñandú")
 
     assert pending.quotation.export_price_list_id is None
     assert pending.quotation.new_list_name == "HOTEL EL BOSQUE NANDU"
     with pytest.raises(InvalidInputError, match="por qué"):
-        await service.return_to_draft(approver, quotation.id, 3, None)
-    returned = await service.return_to_draft(approver, quotation.id, 3, "Revisar la fecha")
-    assert returned.quotation.status == "borrador"
+        await service.return_to_draft(approver, quotation.id, 5, None)
+    returned = await service.return_to_draft(approver, quotation.id, 5, "Revisar la fecha")
+    assert returned.quotation.status == "aceptada"
     assert returned.quotation.review_note == "Revisar la fecha"
-    await confirm(4)
+    await confirm(6)
     with pytest.raises(InvalidInputError, match="código de la lista nueva"):
-        await validate(5)
+        await validate(7)
     with pytest.raises(InvalidInputError, match="ya existe"):
-        await validate(5, price_list_id="c01")
+        await validate(7, price_list_id="c01")
     with pytest.raises(InvalidInputError, match="1 a 3"):
-        await validate(5, price_list_id="C-1")
+        await validate(7, price_list_id="C-1")
 
-    created = await validate(5, price_list_id="c02")
+    created = await validate(7, price_list_id="c02")
 
     assert created.quotation.status == "pendiente_carga"
     assert created.quotation.export_price_list_id == "C02"
@@ -583,11 +704,15 @@ async def test_a_local_product_follows_the_version_and_the_state(service, adviso
         await add_local(service, advisor, quotation.id, 1)
     with pytest.raises(ForbiddenError):
         await add_local(service, person("otro@jdh.com.co"), quotation.id, 2)
+    await service.send_to_customer(advisor, quotation.id, 2)
+    with pytest.raises(ConflictError, match="corrígela"):
+        await add_local(service, advisor, quotation.id, 3)
+    await service.record_answer(advisor, quotation.id, 3, "aceptada")
     await service.confirm(
-        advisor, quotation.id, 2, list_action=None, new_list_name=None, activation_date=None
+        advisor, quotation.id, 4, list_action=None, new_list_name=None, activation_date=None
     )
     with pytest.raises(ConflictError, match="pendiente"):
-        await add_local(service, advisor, quotation.id, 3)
+        await add_local(service, advisor, quotation.id, 5)
 
 
 async def test_a_local_product_never_reaches_the_files(service, advisor, approver) -> None:
@@ -606,10 +731,11 @@ async def test_a_local_product_never_reaches_the_files(service, advisor, approve
         ("LOC-1", "Producto solo para cotización: sin costo para calcular el precio")
     ]
     assert priced.quotation.changed_count == 1 and priced.quotation.below_rule_count == 0
+    await accepted(service, advisor, quotation.id, 3)
     await service.confirm(
-        advisor, quotation.id, 3, list_action=None, new_list_name=None, activation_date=None
+        advisor, quotation.id, 5, list_action=None, new_list_name=None, activation_date=None
     )
-    await service.validate(approver, quotation.id, 4)
+    await service.validate(approver, quotation.id, 6)
     flat = (await service.export(advisor, quotation.id, "txt")).content.split(b"\r\n")
     assert [len(item) for item in flat] == [18, 254, 18, 0] and b"LOC-" not in b"".join(flat)
     workbook = load_workbook(

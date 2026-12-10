@@ -580,6 +580,7 @@ class FakeRepository:
             if detail.quotation.kind == "cotizacion"
             and detail.quotation.status == "borrador"
             and detail.quotation.confirmed_at is None
+            and detail.quotation.sent_at is None
             and detail.quotation.created_at < created_before
         ]
         for key in stale:
@@ -762,8 +763,18 @@ def approver():
     return person(APPROVER)
 
 
+async def accepted(service, actor, quotation_id, version: int) -> int:
+    """Send a customer quotation and record that the customer accepted it (what /confirm
+    needs since 2026-12-10); the version it ends at (``version + 2``)."""
+
+    await service.send_to_customer(actor, quotation_id, version)
+    detail = await service.record_answer(actor, quotation_id, version + 1, "aceptada")
+    return detail.quotation.version
+
+
 __all__ = [
     "APPROVER",
+    "accepted",
     "LIST_MANAGER",
     "MAIN_APPROVER",
     "MAIN_MANAGER",

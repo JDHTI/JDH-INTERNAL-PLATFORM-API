@@ -386,7 +386,8 @@ class SqlAlchemyQuotationRepository:
 
     async def delete_stale_drafts(self, created_before: datetime) -> list[UUID]:
         """Delete the customer quotations still in draft that were never sent to validation
-        (no ``confirmed_at``) and were created before ``created_before`` (2026-11-23).
+        (no ``confirmed_at``) nor to the customer (no ``sent_at``) and were created before
+        ``created_before`` (2026-11-23).
 
         Returns:
             list[UUID]: The deleted quotations.
@@ -399,6 +400,7 @@ class SqlAlchemyQuotationRepository:
                     Q.kind == QUOTATION,
                     Q.status == DRAFT,
                     Q.confirmed_at.is_(None),
+                    Q.sent_at.is_(None),
                     Q.created_at < created_before,
                 )
                 .returning(Q.id)

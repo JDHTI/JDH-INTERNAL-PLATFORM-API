@@ -113,15 +113,25 @@ def test_quote_price_confirm_validate_and_download(client) -> None:
         f"{url}/lines", json={"version": 2, "lines": [{"sku": "2537", "margin_pct": "0.3"}]}
     )
     assert Decimal(at_margin.json()["lines"][0]["new_price"]) == Decimal("4303")
-    confirmed = client.post(f"{url}/confirm", json={"version": 3, "activation_date": "2026-10-15"})
+    # Only once the customer accepted it does it go to the list (2026-12-10).
+    assert client.post(f"{url}/confirm", json={"version": 3}).status_code == 409
+    sent = client.post(f"{url}/send", json={"version": 3})
+    assert sent.status_code == 200 and sent.json()["status"] == "enviada"
+    assert sent.json()["status_label"] == "Enviada al cliente"
+    assert sent.json()["sent_at"] is not None and sent.json()["send_count"] == 1
+    assert client.post(f"{url}/answer", json={"version": 4, "answer": "otra"}).status_code == 422
+    answered = client.post(f"{url}/answer", json={"version": 4, "answer": "aceptada"})
+    assert answered.status_code == 200 and answered.json()["status"] == "aceptada"
+    assert answered.json()["customer_response_label"] == "Aceptada"
+    confirmed = client.post(f"{url}/confirm", json={"version": 5, "activation_date": "2026-10-15"})
     assert confirmed.status_code == 200
     assert confirmed.json()["status"] == "pendiente_validacion"
     assert confirmed.json()["export_price_list_id"] is None
-    assert client.post(f"{url}/validate", json={"version": 4}).status_code == 403
-    assert client.post(f"{url}/uploaded", json={"version": 4}).status_code == 403
+    assert client.post(f"{url}/validate", json={"version": 6}).status_code == 403
+    assert client.post(f"{url}/uploaded", json={"version": 6}).status_code == 403
 
     client.app.dependency_overrides[get_current_principal] = lambda: person(APPROVER)
-    validated = client.post(f"{url}/validate", json={"version": 4})
+    validated = client.post(f"{url}/validate", json={"version": 6})
     assert validated.status_code == 200 and validated.json()["status"] == "pendiente_carga"
     assert validated.json()["status_label"] == "Pendiente de carga"
     assert validated.json()["export_price_list_id"] == "001"
@@ -138,10 +148,10 @@ def test_quote_price_confirm_validate_and_download(client) -> None:
     ]
     # The bulk template is gone.
     assert client.get(f"{url}/template.xlsx").status_code in (404, 405)
-    uploaded = client.post(f"{url}/uploaded", json={"version": 5})
+    uploaded = client.post(f"{url}/uploaded", json={"version": 7})
     assert uploaded.status_code == 200 and uploaded.json()["status"] == "cargada"
     assert uploaded.json()["status_label"] == "Cargada" and uploaded.json()["uploaded_by"]
-    assert client.post(f"{url}/uploaded", json={"version": 6}).status_code == 409
+    assert client.post(f"{url}/uploaded", json={"version": 8}).status_code == 409
     assert client.get(f"{url}/export.txt").status_code == 200
 
     listing = client.get(BASE, params={"mine": "false", "status": "cargada"}).json()
@@ -154,6 +164,28 @@ def test_quote_price_confirm_validate_and_download(client) -> None:
     client.app.dependency_overrides[get_current_principal] = lambda: person(MANAGER, admin=True)
     assert client.delete(url).status_code == 204
     assert client.get(url).status_code == 404
+
+
+def test_correct_and_finish_a_quotation_sent_to_the_customer(client) -> None:
+    quotation = client.post(BASE, json={"customer_nit": NIT}).json()
+    url = f"{BASE}/{quotation['id']}"
+    client.put(f"{url}/lines", json={"version": 1, "lines": [{"sku": "2537", "new_price": "4100"}]})
+    client.post(f"{url}/send", json={"version": 2})
+    client.post(f"{url}/answer", json={"version": 3, "answer": "rechazada", "note": "Caro"})
+
+    corrected = client.post(f"{url}/correct", json={"version": 4})
+
+    assert corrected.status_code == 200 and corrected.json()["status"] == "en_correccion"
+    assert corrected.json()["status_label"] == "En corrección"
+    assert corrected.json()["response_note"] == "Caro"
+    client.post(f"{url}/send", json={"version": 5})
+    finished = client.post(f"{url}/finish", json={"version": 6, "note": "No respondió"})
+    assert finished.status_code == 200 and finished.json()["status"] == "finalizada"
+    assert finished.json()["customer_response"] == "sin_respuesta"
+    assert finished.json()["send_count"] == 2 and finished.json()["finished_at"] is not None
+    assert client.post(f"{url}/correct", json={"version": 7}).status_code == 409
+    assert client.delete(url).status_code == 409
+    assert client.get(f"{url}/offer.xlsx").status_code == 200
 
 
 def test_paste_adds_revalidates_and_reports(client) -> None:

@@ -723,6 +723,20 @@ class Quotation:
     # every rebuild reads only the branches of these codes, whoever refreshes it. ``None``:
     # the whole customer (or list), as for BI and directors.
     seller_scope: tuple[str, ...] | None = None
+    # The last time the offer was sent to the customer, by whom, and how many times
+    # (2026-12-10): the follow-up counts from ``sent_at``.
+    sent_at: datetime | None = None
+    sent_by: str | None = None
+    send_count: int = 0
+    # The customer's answer to the last send (``aceptada``, ``rechazada``) or ``sin_respuesta``
+    # when it was finished unanswered; with who recorded it, when and why.
+    customer_response: str | None = None
+    responded_at: datetime | None = None
+    responded_by: str | None = None
+    response_note: str | None = None
+    # Finished for good (``finalizada``): who and when.
+    finished_at: datetime | None = None
+    finished_by: str | None = None
 
     @property
     def is_temporary_customer(self) -> bool:

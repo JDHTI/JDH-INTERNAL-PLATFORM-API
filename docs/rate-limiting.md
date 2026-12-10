@@ -496,11 +496,14 @@ Agregar una `Rule` en `app/core/rate_policy.py` y regenerar la tabla de abajo co
 | `GET` | `/v1/quotations/rules` | `read` |  |
 | `DELETE` | `/v1/quotations/{quotation_id}` | `relaxed` |  |
 | `GET` | `/v1/quotations/{quotation_id}` | `read` |  |
+| `POST` | `/v1/quotations/{quotation_id}/answer` | `relaxed` |  |
 | `PATCH` | `/v1/quotations/{quotation_id}/billing-center` | `relaxed` |  |
 | `POST` | `/v1/quotations/{quotation_id}/confirm` | `relaxed` |  |
+| `POST` | `/v1/quotations/{quotation_id}/correct` | `relaxed` |  |
 | `GET` | `/v1/quotations/{quotation_id}/cost-centers/compare` | `read` |  |
 | `GET` | `/v1/quotations/{quotation_id}/export.txt` | `read` |  |
 | `GET` | `/v1/quotations/{quotation_id}/export.xlsx` | `read` |  |
+| `POST` | `/v1/quotations/{quotation_id}/finish` | `relaxed` |  |
 | `GET` | `/v1/quotations/{quotation_id}/last-sales` | `read` |  |
 | `POST` | `/v1/quotations/{quotation_id}/lines` | `relaxed` |  |
 | `PUT` | `/v1/quotations/{quotation_id}/lines` | `relaxed` |  |
@@ -514,6 +517,7 @@ Agregar una `Rule` en `app/core/rate_policy.py` y regenerar la tabla de abajo co
 | `GET` | `/v1/quotations/{quotation_id}/offer.xlsx` | `read` |  |
 | `POST` | `/v1/quotations/{quotation_id}/refresh` | `relaxed` |  |
 | `POST` | `/v1/quotations/{quotation_id}/return` | `relaxed` |  |
+| `POST` | `/v1/quotations/{quotation_id}/send` | `relaxed` |  |
 | `GET` | `/v1/quotations/{quotation_id}/stock-breakdown` | `read` |  |
 | `POST` | `/v1/quotations/{quotation_id}/support-requests` | `relaxed` |  |
 | `POST` | `/v1/quotations/{quotation_id}/uploaded` | `relaxed` |  |
