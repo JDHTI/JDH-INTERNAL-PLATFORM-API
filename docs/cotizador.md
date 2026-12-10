@@ -460,14 +460,17 @@ cotizaciones de cliente; las actualizaciones de lista siguen igual.
   - La `0071` había agregado `enviada` y la `0072` lo quitó (2026-11-19). Ahora vuelve con otro
     sentido: no envía nada, registra cuándo salió.
 - **Congelada con el cliente:** enviada, aceptada o rechazada, no cambian sus precios, sus
-  líneas, su oferta (condiciones, vigencia, cantidades) ni se refresca. Responde 409
-  «corrígela».
+  líneas, su oferta (condiciones, vigencia, cantidades) ni se refresca. Responde 409: «no se
+  edita», o «corrígela» si fue rechazada.
 - **Respuesta del cliente** (`/answer`): `aceptada` o `rechazada`, con una nota opcional
   (`customer_response`, `responded_at`, `responded_by`, `response_note`). Mientras siga con el
   cliente, una respuesta equivocada se cambia por el mismo camino.
 - **Lista de precios:** solo una `aceptada` va a `/confirm`. Si BI la devuelve, vuelve a
-  `aceptada`, no a borrador: la oferta sigue como la aceptó el cliente.
-- **Corregir** (`/correct`): desde enviada, aceptada o rechazada pasa a `en_correccion`.
+  `aceptada`, no a borrador: la oferta sigue como la aceptó el cliente. Se vuelve a pedir la
+  lista o se finaliza.
+- **Corregir** (`/correct`): solo desde rechazada pasa a `en_correccion` (Daniel, 2026-12-10).
+  Una enviada primero recibe la respuesta del cliente (aceptó, rechazó o sin respuesta). Una
+  aceptada no se corrige.
   - Se edita como un borrador y se vuelve a enviar.
   - La respuesta anterior queda registrada hasta el siguiente envío.
   - La limpieza de borradores de 30 días nunca la borra.
@@ -479,8 +482,8 @@ cotizaciones de cliente; las actualizaciones de lista siguen igual.
 | Estado | Etiqueta | Quién | Qué pasa |
 | --- | --- | --- | --- |
 | `borrador` | Borrador | asesor | edita precios, márgenes y referencias; cualquier cambio la deja aquí; descarga la oferta |
-| `enviada` | Enviada al cliente | asesor (`/send`) | precios y oferta congelados; espera la respuesta |
-| `aceptada` | Aceptada por el cliente | asesor (`/answer`) | puede ir a la lista (`/confirm`), corregirse o finalizarse |
+| `enviada` | Enviada al cliente | asesor (`/send`) | precios y oferta congelados; espera la respuesta: aceptó, rechazó o sin respuesta (`/finish`) |
+| `aceptada` | Aceptada por el cliente | asesor (`/answer`) | va a la lista (`/confirm`) o se finaliza |
 | `rechazada` | Rechazada por el cliente | asesor (`/answer`) | se corrige o se finaliza |
 | `en_correccion` | En corrección | asesor (`/correct`) | se edita como un borrador y se vuelve a enviar |
 | `finalizada` | Finalizada | asesor (`/finish`) | inmutable; no se borra |
@@ -524,7 +527,9 @@ siguen con su comportamiento anterior (cantidades y oferta editables, devolver a
     cotización que creó uno de sus vendedores. Eso incluye las de clientes temporales y las
     vacías, que no tienen vendedor del cliente.
     - Puede editar, enviar, corregir, finalizar, pedir la lista y borrar.
-    - Necesita `manage` en el cotizador.
+    - Necesita `manage` en el cotizador: la `0116` se lo dio al rol «Coordinador», que antes
+      solo tenía `read`. Con eso también cotiza. Un administrador lo puede cambiar en
+      `/ti/administracion/permisos`.
     - Cada cotización guarda `creator_seller_codes`: los códigos de vendedor propios de quien
       la creó, sin las cuentas internas.
     - La `0115` llenó las existentes con los vínculos de `salesperson_links` de su creador.
@@ -684,7 +689,8 @@ Decimales en texto; márgenes y variación como fracción (`0.18` = 18 %).
 | `POST /quotations/{id}/refresh` | `{version}`: reconstruye desde el DWH conservando los precios nuevos y el CO del costo elegido; los productos solo para cotización quedan iguales, al final. Un cliente temporal no tiene ventas: se recalculan sus líneas |
 | `POST /quotations/{id}/send` | `{version}`: de `borrador` o `en_correccion` a `enviada` (el asesor ya mandó el PDF o el Excel). Guarda `sent_at`, `sent_by`, suma `send_count` y limpia la respuesta anterior. 422 si la oferta no tiene ninguna línea con precio o es una actualización de lista; 409 por versión o desde otro estado |
 | `POST /quotations/{id}/answer` | `{version, answer: aceptada \| rechazada, note?}` (nota hasta 1000): desde `enviada`, `aceptada` o `rechazada`. 409 desde otro estado |
-| `POST /quotations/{id}/correct` | `{version}`: de `enviada`, `aceptada` o `rechazada` a `en_correccion` |
+| `POST /quotations/{id}/correct` | `{version}`: solo de `rechazada` a `en_correccion`; 409 desde otro estado |
+| `POST /quotations/{id}/customer` | `{version, customer_nit, customer_branch_id?}`: una cotización de cliente temporal, en `borrador` o `en_correccion`, toma su cliente de SIESA (2026-12-10). Le pone la lista, el canal, el vendedor y la acción de lista del cliente, y vuelve a calcular las líneas como el refresco de una cotización vacía: no lee ventas, y conserva los precios, las cantidades, los productos locales y el CO elegido. Deja de ser temporal. Errores: 422 `elige_sucursal` (con `branches`) si las sucursales difieren; 404 si el cliente no existe; 403 fuera de la cartera; 422 si no es de cliente temporal; 409 por versión o si ya se envió |
 | `POST /quotations/{id}/finish` | `{version, note?}`: de `enviada`, `aceptada` o `rechazada` a `finalizada`. Desde `enviada` cierra `sin_respuesta` con la nota; desde las otras la nota da 422 (va con la respuesta). Después no cambia ni se borra (`DELETE` responde 409) |
 | `POST /quotations/{id}/confirm` | `{version, list_action?, new_list_name?, activation_date?}` → `pendiente_validacion`. Una cotización de cliente solo desde `aceptada` (409 desde otro estado); una actualización de lista, desde borrador. La regla no bloquea; 422 si no hay ninguna línea activa con precio nuevo, si la lista 1 o un cliente temporal se quiere actualizar, o la fecha es anterior a hoy. Ya no recibe `price_list_id` |
 | `POST /quotations/{id}/return` | `{version, note}` → `borrador`, o `aceptada` si el cliente la había aceptado. Quien valida debe escribir la nota |
