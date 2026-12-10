@@ -6,7 +6,7 @@ from decimal import Decimal
 import pytest
 from openpyxl import load_workbook
 
-from app.core.errors import ConflictError, ForbiddenError, InvalidInputError
+from app.core.errors import ConflictError, ForbiddenError, InvalidInputError, NotFoundError
 from app.modules.quotations.application.service import LineChange
 from app.modules.quotations.domain import rules
 from app.modules.quotations.domain.entities import TemporaryCustomer, ValueTaxKey
@@ -79,24 +79,21 @@ async def test_choosing_a_center_reprices_and_survives_a_refresh(
         [LineChange("2537", Decimal(4100), quantity="3", set_quantity=True)],
     )
     await local(service, advisor, quotation.id, 2)
-    await accepted(service, advisor, quotation.id, 3)
-    await confirm(service, advisor, quotation.id, 5)
-    with pytest.raises(ConflictError, match="pendiente"):
-        await service.set_billing_center(advisor, quotation.id, 6, ["004"])
-    # Withdrawn it is accepted again: corrected (to send again) to choose the center.
-    await service.return_to_draft(advisor, quotation.id, 6, None)
+    await service.send_to_customer(advisor, quotation.id, 3)
+    await service.record_answer(advisor, quotation.id, 4, "rechazada")
+    # Rejected by the customer: corrected (to send again) to choose the center.
     with pytest.raises(ConflictError, match="corrígela"):
-        await service.set_billing_center(advisor, quotation.id, 7, ["004"])
-    await service.correct(advisor, quotation.id, 7)
+        await service.set_billing_center(advisor, quotation.id, 5, ["004"])
+    await service.correct(advisor, quotation.id, 5)
     with pytest.raises(InvalidInputError, match="no existe"):
-        await service.set_billing_center(advisor, quotation.id, 8, ["999"])
+        await service.set_billing_center(advisor, quotation.id, 6, ["999"])
     with pytest.raises(ConflictError):
-        await service.set_billing_center(advisor, quotation.id, 7, ["004"])
+        await service.set_billing_center(advisor, quotation.id, 5, ["004"])
 
-    changed = await service.set_billing_center(advisor, quotation.id, 8, [" 004 "])
+    changed = await service.set_billing_center(advisor, quotation.id, 6, [" 004 "])
 
     result = changed.quotation
-    assert result.status == "en_correccion" and result.version == 9
+    assert result.status == "en_correccion" and result.version == 7
     assert result.cost_centers == ("004",)
     # The customer still bills from its own center; only the cost moves.
     assert result.billing_center_code == "001" and result.billing_center_name == "ANTIOQUIA"
@@ -108,7 +105,7 @@ async def test_choosing_a_center_reprices_and_survives_a_refresh(
     assert line.new_price == Decimal(4100) and line.quantity == 3
     assert kept.sku == "LOC-1" and kept.new_price == Decimal(12000)
 
-    refreshed = await service.refresh(advisor, quotation.id, 9)
+    refreshed = await service.refresh(advisor, quotation.id, 7)
     assert refreshed.quotation.cost_centers == ("004",)
     assert refreshed.quotation.billing_center_source == "manual"
     assert refreshed.lines[0].value_tax_amount == Decimal(1500)
@@ -200,6 +197,54 @@ async def test_a_temporary_customer_starts_empty_and_goes_by_creation(
     assert validated.quotation.new_list_name == "COTIZADOR PANADERIA LA ESPIGA"
     lines = (await service.export(advisor, quotation.id, "txt")).content.split(b"\r\n")
     assert [len(item) for item in lines] == [18, 101, 18, 0]
+
+
+async def test_a_temporary_customer_gets_its_siesa_customer(service, advisor, warehouse) -> None:
+    # 2026-12-10: once the customer master has it, the quotation takes the real customer.
+    customer = TemporaryCustomer(name="Panadería La Espiga", legal_name="La Espiga SAS")
+    created = await service.create(
+        advisor, None, 12, temporary_customer=customer, billing_center_code="004"
+    )
+    quotation = created.quotation
+    await service.add_lines(advisor, quotation.id, 1, ["26278"])
+    await service.update_lines(advisor, quotation.id, 2, [LineChange("26278", Decimal(4100))])
+    await local(service, advisor, quotation.id, 3)
+    sales_reads = sum(1 for call in warehouse.calls if call[0] == "last_sales")
+    with pytest.raises(NotFoundError):
+        await service.assign_customer(advisor, quotation.id, 4, "111")
+    with pytest.raises(ConflictError):
+        await service.assign_customer(advisor, quotation.id, 3, NIT)
+
+    assigned = await service.assign_customer(advisor, quotation.id, 4, "900.315.138-1")
+
+    result = assigned.quotation
+    assert not result.is_temporary_customer and result.customer_nit == NIT
+    assert result.price_list_id == "001" and result.salesperson_code == "0051"
+    assert result.list_action == "actualizacion" and not result.with_history
+    # The center chosen by hand stays; the prices, the local product too; no sales read.
+    assert result.billing_center_source == "manual" and result.cost_centers == ("004",)
+    assert [(line.sku, line.new_price) for line in assigned.lines] == [
+        ("26278", Decimal(4100)),
+        ("LOC-1", Decimal(12000)),
+    ]
+    assert sum(1 for call in warehouse.calls if call[0] == "last_sales") == sales_reads
+    assert result.version == 5 and result.status == "borrador"
+    with pytest.raises(InvalidInputError, match="cliente temporal"):
+        await service.assign_customer(advisor, quotation.id, 5, NIT)
+
+
+async def test_a_sent_temporary_quotation_is_not_assigned(service, advisor) -> None:
+    customer = TemporaryCustomer(name="Panadería La Espiga", legal_name="La Espiga SAS")
+    quotation = (
+        await service.create(
+            advisor, None, 12, temporary_customer=customer, billing_center_code="004"
+        )
+    ).quotation
+    await local(service, advisor, quotation.id, 1)
+    await service.send_to_customer(advisor, quotation.id, 2)
+
+    with pytest.raises(ConflictError, match="no se edita"):
+        await service.assign_customer(advisor, quotation.id, 3, NIT)
 
 
 # ------------------------------------------------------------------ 7. offer variation

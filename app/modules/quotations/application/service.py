@@ -2198,8 +2198,12 @@ class QuotationService:
         if quotation.status in vocabulary.WITH_CUSTOMER:
             raise ConflictError(
                 "La cotización ya se envió al cliente "
-                f"({vocabulary.STATUS_LABELS[quotation.status].lower()}): corrígela para "
-                "editarla"
+                f"({vocabulary.STATUS_LABELS[quotation.status].lower()}): "
+                + (
+                    "corrígela para editarla"
+                    if quotation.status == vocabulary.REJECTED
+                    else "no se edita"
+                )
             )
         # One the customer accepted keeps its offer while it waits for validation.
         sent = quotation.sent_at is not None
@@ -2207,8 +2211,11 @@ class QuotationService:
             noun = self._noun(quotation.kind)
             raise ConflictError(
                 f"{noun[0].upper()}{noun[1:]} está pendiente de validación; "
-                + ("devuélvela y corrígela" if sent else "devuélvela a borrador")
-                + " para editarla"
+                + (
+                    "el cliente la aceptó así: no se edita"
+                    if sent
+                    else "devuélvela a borrador para editarla"
+                )
             )
 
     async def _owned(
@@ -2577,6 +2584,68 @@ class QuotationService:
                 detail.quotation.customer_nit, mine, detail.quotation.customer_branch_id
             )
         )
+        return await self._rebuilt(principal, detail, version, context)
+
+    async def assign_customer(
+        self,
+        principal: Principal,
+        quotation_id: UUID,
+        version: int,
+        customer_nit: str,
+        customer_branch_id: str | None = None,
+    ) -> QuotationDetail:
+        """Give a temporary customer's quotation its SIESA customer (2026-12-10), once the
+        customer master has it.
+
+        The quotation takes the customer as a new one would (its list, channel, seller,
+        warnings and list action; ``customer_branch_id`` quotes one branch) and its lines are
+        priced again for it, like a refresh of one that started empty: the added SKUs are
+        revalidated, no sales are read, the advisor's prices, quantities and local products
+        stay, and a center chosen by hand stays. It is no longer temporary. A restricted
+        person assigns only a customer of their portfolio, and its rebuilds read that
+        portfolio from then on.
+
+        Raises:
+            InvalidInputError: Not a temporary customer's quotation, no NIT, or the branches
+                differ and one must be chosen (``elige_sucursal``).
+            NotFoundError: No such customer or branch.
+            ForbiddenError: The customer is not in the caller's portfolio.
+            ConflictError: Stale version, or not editable (sent to the customer or closed).
+        """
+
+        detail = await self._editable(principal, quotation_id)
+        quotation = detail.quotation
+        if not quotation.is_temporary_customer:
+            raise InvalidInputError(
+                "Solo a una cotización de cliente temporal se le asigna un cliente"
+            )
+        self._check_version(quotation, version)
+        nit = normalize_nit(customer_nit or "")
+        if not nit:
+            raise InvalidInputError("Escribe el NIT del cliente")
+        branch = (customer_branch_id or "").strip() or None
+        mine = self._seller_scope(await self._scope(principal))
+        context = await self._context(nit, mine, branch, choose=True)
+        assigned = replace(
+            quotation,
+            customer_nit=nit,
+            customer_branch_id=branch,
+            temporary_customer=None,
+            seller_scope=mine,
+            with_history=False,
+        )
+        return await self._rebuilt(principal, replace(detail, quotation=assigned), version, context)
+
+    async def _rebuilt(
+        self,
+        principal: Principal,
+        detail: QuotationDetail,
+        version: int,
+        context: CustomerContext,
+    ) -> QuotationDetail:
+        """The customer quotation built again for ``context``, keeping the advisor's prices
+        by SKU, its local products, a center chosen by hand and the references taken out."""
+
         manual = detail.quotation.billing_center_source == vocabulary.CENTER_MANUAL
         if manual:
             context = replace(
@@ -3458,15 +3527,16 @@ class QuotationService:
     async def correct(
         self, principal: Principal, quotation_id: UUID, version: int
     ) -> QuotationDetail:
-        """Open a sent, accepted or rejected quotation to edit it again: ``en_correccion``.
-        It is edited like a draft (the customer's answer stays on record) and sent again.
+        """Open a rejected quotation to edit it again: ``en_correccion``. It is edited like a
+        draft (the customer's answer stays on record) and sent again. Only a rejected one
+        (Daniel, 2026-12-10): one sent is answered first, and one accepted is not corrected.
 
         Raises:
-            ConflictError: Stale version, or not with the customer.
+            ConflictError: Stale version, or not rejected.
         """
 
         detail = await self._customer_step(
-            principal, quotation_id, version, vocabulary.WITH_CUSTOMER, "corregir"
+            principal, quotation_id, version, (vocabulary.REJECTED,), "corregir"
         )
         now = datetime.now(UTC)
         corrected = replace(

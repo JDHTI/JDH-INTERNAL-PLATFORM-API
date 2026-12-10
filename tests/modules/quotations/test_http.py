@@ -188,6 +188,26 @@ def test_correct_and_finish_a_quotation_sent_to_the_customer(client) -> None:
     assert client.get(f"{url}/offer.xlsx").status_code == 200
 
 
+def test_a_temporary_customer_quotation_takes_its_siesa_customer(client) -> None:
+    created = client.post(
+        BASE,
+        json={
+            "temporary_customer": {"name": "Panadería", "legal_name": "Panadería SAS"},
+            "billing_center_code": "004",
+        },
+    )
+    assert created.status_code == 201 and created.json()["is_temporary_customer"] is True
+    url = f"{BASE}/{created.json()['id']}"
+
+    assigned = client.post(f"{url}/customer", json={"version": 1, "customer_nit": NIT})
+
+    assert assigned.status_code == 200
+    assert assigned.json()["is_temporary_customer"] is False
+    assert assigned.json()["customer_nit"] == NIT and assigned.json()["price_list_id"] == "001"
+    again = client.post(f"{url}/customer", json={"version": 2, "customer_nit": NIT})
+    assert again.status_code == 422
+
+
 def test_paste_adds_revalidates_and_reports(client) -> None:
     quotation = client.post(BASE, json={"customer_nit": NIT}).json()
 
