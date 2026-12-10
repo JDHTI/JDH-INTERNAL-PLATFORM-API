@@ -501,6 +501,7 @@ Agregar una `Rule` en `app/core/rate_policy.py` y regenerar la tabla de abajo co
 | `POST` | `/v1/quotations/{quotation_id}/confirm` | `relaxed` |  |
 | `POST` | `/v1/quotations/{quotation_id}/correct` | `relaxed` |  |
 | `GET` | `/v1/quotations/{quotation_id}/cost-centers/compare` | `read` |  |
+| `POST` | `/v1/quotations/{quotation_id}/customer` | `relaxed` |  |
 | `GET` | `/v1/quotations/{quotation_id}/export.txt` | `read` |  |
 | `GET` | `/v1/quotations/{quotation_id}/export.xlsx` | `read` |  |
 | `POST` | `/v1/quotations/{quotation_id}/finish` | `relaxed` |  |

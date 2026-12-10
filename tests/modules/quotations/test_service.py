@@ -309,12 +309,15 @@ async def test_a_quotation_follows_the_customer_until_it_is_finished(
     assert sent.quotation.status == "enviada" and sent.quotation.send_count == 1
     assert sent.quotation.sent_at is not None and sent.quotation.sent_by == advisor.email
     # Out with the customer the prices and the offer are frozen, and it is kept.
-    with pytest.raises(ConflictError, match="corrígela"):
+    with pytest.raises(ConflictError, match="no se edita"):
         await service.update_lines(advisor, quotation.id, 3, [LineChange("2537", Decimal("4200"))])
-    with pytest.raises(ConflictError, match="corrígela"):
+    with pytest.raises(ConflictError, match="no se edita"):
         await service.update_offer(advisor, quotation.id, 3, validity_days=10)
-    with pytest.raises(ConflictError, match="corrígela"):
+    with pytest.raises(ConflictError, match="no se edita"):
         await service.refresh(advisor, quotation.id, 3)
+    # Only a rejected one is corrected (2026-12-10): a sent one is answered first.
+    with pytest.raises(ConflictError, match="enviada al cliente: no se puede corregir"):
+        await service.correct(advisor, quotation.id, 3)
     with pytest.raises(ConflictError, match="cuando el cliente la acepta"):
         await service.confirm(
             advisor, quotation.id, 3, list_action=None, new_list_name=None, activation_date=None
@@ -347,6 +350,11 @@ async def test_a_quotation_follows_the_customer_until_it_is_finished(
     again = await service.send_to_customer(advisor, quotation.id, 6)
     assert again.quotation.send_count == 2 and again.quotation.customer_response is None
     await service.record_answer(advisor, quotation.id, 7, "aceptada")
+    # Accepted by the customer: never corrected.
+    with pytest.raises(ConflictError, match="aceptada por el cliente: no se puede corregir"):
+        await service.correct(advisor, quotation.id, 8)
+    with pytest.raises(ConflictError, match="no se edita"):
+        await service.update_lines(advisor, quotation.id, 8, [LineChange("2537", Decimal("4000"))])
     with pytest.raises(InvalidInputError, match="nota va con la respuesta"):
         await service.finish(advisor, quotation.id, 8, "otra nota")
 
@@ -705,7 +713,7 @@ async def test_a_local_product_follows_the_version_and_the_state(service, adviso
     with pytest.raises(ForbiddenError):
         await add_local(service, person("otro@jdh.com.co"), quotation.id, 2)
     await service.send_to_customer(advisor, quotation.id, 2)
-    with pytest.raises(ConflictError, match="corrígela"):
+    with pytest.raises(ConflictError, match="no se edita"):
         await add_local(service, advisor, quotation.id, 3)
     await service.record_answer(advisor, quotation.id, 3, "aceptada")
     await service.confirm(

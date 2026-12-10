@@ -111,24 +111,27 @@ async def test_offer_settings_are_frozen_once_sent_to_the_customer(
     quotation = (await service.create(advisor, NIT, 12)).quotation
     await service.update_lines(advisor, quotation.id, 1, [LineChange("2537", Decimal("4100"))])
     await service.send_to_customer(advisor, quotation.id, 2)
-    with pytest.raises(ConflictError, match="corrígela"):
+    with pytest.raises(ConflictError, match="no se edita"):
         await service.update_offer(advisor, quotation.id, 3, conditions=["Pago contado"])
-    await service.correct(advisor, quotation.id, 3)
+    await service.record_answer(advisor, quotation.id, 3, "rechazada")
+    with pytest.raises(ConflictError, match="corrígela"):
+        await service.update_offer(advisor, quotation.id, 4, conditions=["Pago contado"])
+    await service.correct(advisor, quotation.id, 4)
 
-    changed = await service.update_offer(advisor, quotation.id, 4, conditions=["Pago contado"])
+    changed = await service.update_offer(advisor, quotation.id, 5, conditions=["Pago contado"])
 
     assert changed.quotation.status == "en_correccion"
     assert changed.quotation.conditions == ("Pago contado",)
-    await service.send_to_customer(advisor, quotation.id, 5)
-    await service.record_answer(advisor, quotation.id, 6, "aceptada")
-    await confirm(service, advisor, quotation.id, 7)
+    await service.send_to_customer(advisor, quotation.id, 6)
+    await service.record_answer(advisor, quotation.id, 7, "aceptada")
+    await confirm(service, advisor, quotation.id, 8)
     # Accepted and pending validation: still the offer the customer accepted.
-    with pytest.raises(ConflictError, match="devuélvela y corrígela"):
-        await service.update_offer(advisor, quotation.id, 8, include_seller=False)
-    await service.validate(approver, quotation.id, 8)
+    with pytest.raises(ConflictError, match="el cliente la aceptó así"):
+        await service.update_offer(advisor, quotation.id, 9, include_seller=False)
+    await service.validate(approver, quotation.id, 9)
     # Closed (2026-11-19): its data never change, the offer settings neither.
     with pytest.raises(ConflictError, match="ya está cerrada"):
-        await service.update_offer(advisor, quotation.id, 9, quote_quantities=True)
+        await service.update_offer(advisor, quotation.id, 10, quote_quantities=True)
 
 
 # ------------------------------------------------------------------ 3. seller contact

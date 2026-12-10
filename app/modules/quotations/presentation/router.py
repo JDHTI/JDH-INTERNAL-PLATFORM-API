@@ -420,6 +420,14 @@ class AnswerRequest(BaseModel):
     note: str | None = Field(default=None, max_length=1000)
 
 
+class AssignCustomerRequest(BaseModel):
+    """The SIESA customer of a temporary customer's quotation."""
+
+    version: int = Field(ge=1)
+    customer_nit: str = Field(min_length=1, max_length=30)
+    customer_branch_id: str | None = Field(default=None, max_length=20)
+
+
 class FinishRequest(BaseModel):
     """Close for good; ``note`` only when it closes unanswered (from ``enviada``)."""
 
@@ -1938,6 +1946,35 @@ async def refresh_quotation(
 
 
 @router.post(
+    "/{quotation_id}/customer",
+    dependencies=[_READ_GATE],
+    response_model=QuotationResponse,
+    summary="Assign the SIESA customer of a temporary customer's quotation",
+)
+@inject
+async def assign_customer(
+    quotation_id: UUID,
+    body: AssignCustomerRequest,
+    principal: Principal = _principal,
+    service: QuotationService = _service,
+) -> QuotationResponse:
+    """A temporary customer's quotation, in ``borrador`` or ``en_correccion``, takes the
+    customer from the customer master: its list, channel, seller and list action, and its
+    lines are priced again for it (prices, quantities, local products and a center chosen by
+    hand stay; no sales are read). It is no longer temporary. 422 ``elige_sucursal`` (with
+    ``branches``) when the branches differ: send ``customer_branch_id``. 404 if the customer
+    does not exist; 403 outside the caller's portfolio."""
+
+    return await _respond(
+        principal,
+        service,
+        await service.assign_customer(
+            principal, quotation_id, body.version, body.customer_nit, body.customer_branch_id
+        ),
+    )
+
+
+@router.post(
     "/{quotation_id}/send",
     dependencies=[_READ_GATE],
     response_model=QuotationResponse,
@@ -1997,8 +2034,8 @@ async def correct_quotation(
     principal: Principal = _principal,
     service: QuotationService = _service,
 ) -> QuotationResponse:
-    """From ``enviada``, ``aceptada`` or ``rechazada``: ``en_correccion``, edited like a draft
-    and sent again with /send."""
+    """From ``rechazada`` only: ``en_correccion``, edited like a draft and sent again with
+    /send. A sent one is answered first; an accepted one is not corrected."""
 
     return await _respond(
         principal, service, await service.correct(principal, quotation_id, body.version)
