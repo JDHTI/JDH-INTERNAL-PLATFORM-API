@@ -520,7 +520,16 @@ siguen con su comportamiento anterior (cantidades y oferta editables, devolver a
     `/ti/administracion/vendedores`. Ver `docs/salespeople.md`.
   - Con `mine=false` ve sus cotizaciones y las de los clientes de sus vendedores
     (`quotations.salesperson_code` dentro del equipo). También abre su detalle.
-  - No las edita: solo cambia las que creó.
+  - **Lo que crea su equipo** (Daniel, 2026-12-10): ve y edita, con permiso completo, toda
+    cotización que creó uno de sus vendedores. Eso incluye las de clientes temporales y las
+    vacías, que no tienen vendedor del cliente.
+    - Puede editar, enviar, corregir, finalizar, pedir la lista y borrar.
+    - Necesita `manage` en el cotizador.
+    - Cada cotización guarda `creator_seller_codes`: los códigos de vendedor propios de quien
+      la creó, sin las cuentas internas.
+    - La `0115` llenó las existentes con los vínculos de `salesperson_links` de su creador.
+  - Las de clientes de su equipo que creó otra persona (por ejemplo, el call center) solo las
+    ve: no las edita.
 - **Director:** quien tenga `manage` **por nombre** sobre `comercial-director` en Comercial, o el
   líder o responsable del área. `*` no lo da (`ExplicitGrantPolicy`).
   - Ve todas las cotizaciones de cliente, y además todos los clientes y apoyos (alcance `all`).
@@ -530,8 +539,8 @@ siguen con su comportamiento anterior (cantidades y oferta editables, devolver a
   líder del call center. `null` es para quien solo ve las suyas. `can_see_team` es `true` cuando
   `team_scope` no es nulo.
 - **Detalle:** `can_edit` dice si quien pregunta puede cambiar la cotización, sin importar el
-  estado: el creador, sus validadores y, en las listas principales, quien las gestiona. Vale
-  `false` para quien solo la ve.
+  estado: el creador, sus validadores, el coordinador del vendedor que la creó y, en las listas
+  principales, quien las gestiona. Vale `false` para quien solo la ve.
 
 **Fecha del alza:** cada línea trae `increase_on`, la fecha de la última alza de precio del
 proveedor para ese SKU, si tiene una.

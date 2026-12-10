@@ -5,6 +5,9 @@
 - ``customer_response`` (``aceptada``, ``rechazada``, ``sin_respuesta``), ``responded_at``,
   ``responded_by``, ``response_note``: the customer's answer.
 - ``finished_at``, ``finished_by``: finished for good.
+- ``creator_seller_codes``: the creator's own seller codes, so a coordinator reaches what their
+  team made (a temporary customer's too). Existing customer quotations take the seller codes
+  linked to their creator (``salesperson_links``).
 
 Existing quotations keep their status; none of them has been sent.
 """
@@ -13,6 +16,7 @@ from collections.abc import Sequence
 
 import sqlalchemy as sa
 from alembic import op
+from sqlalchemy.dialects import postgresql
 
 revision: str = "0115_quotation_customer_states"
 down_revision: str | Sequence[str] | None = "0114_sig_formats"
@@ -47,9 +51,33 @@ def upgrade() -> None:
     op.add_column("quotations", sa.Column("response_note", sa.Text()))
     op.add_column("quotations", sa.Column("finished_at", sa.DateTime(timezone=True)))
     op.add_column("quotations", sa.Column("finished_by", sa.String(320)))
+    op.add_column(
+        "quotations",
+        sa.Column(
+            "creator_seller_codes",
+            postgresql.ARRAY(sa.String(20)),
+            nullable=False,
+            server_default="{}",
+        ),
+    )
+    op.alter_column("quotations", "creator_seller_codes", server_default=None)
+    op.execute(
+        """
+        UPDATE quotations AS q
+        SET creator_seller_codes = linked.codes
+        FROM (
+            SELECT user_id, array_agg(code ORDER BY code)::varchar(20)[] AS codes
+            FROM salesperson_links
+            WHERE kind = 'seller' AND user_id IS NOT NULL
+            GROUP BY user_id
+        ) AS linked
+        WHERE q.kind = 'cotizacion' AND q.created_by_id = linked.user_id
+        """
+    )
 
 
 def downgrade() -> None:
+    op.drop_column("quotations", "creator_seller_codes")
     op.drop_column("quotations", "finished_by")
     op.drop_column("quotations", "finished_at")
     op.drop_column("quotations", "response_note")

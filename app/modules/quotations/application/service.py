@@ -610,11 +610,16 @@ class QuotationService:
 
     async def can_edit(self, principal: Principal, quotation: Quotation) -> bool:
         """Whether the caller may change the quotation, whatever its status: its creator, its
-        validators and, on the main lists, whoever manages them. Those who only see it (a
-        coordinator's team, a director, the call center's leader) never do."""
+        validators, the coordinator of the seller who created it (2026-12-10) and, on the
+        main lists, whoever manages them. Those who only see it (a quotation of a team
+        customer made by someone else, a director, the call center's leader) never do."""
 
         if quotation.created_by_id == principal.user_id or await self.can_validate(
             principal, quotation.kind
+        ):
+            return True
+        if quotation.kind == vocabulary.QUOTATION and self._team_made(
+            await self._scope(principal), quotation
         ):
             return True
         # The main lists are one shared board: whoever manages the module edits every list.
@@ -809,11 +814,29 @@ class QuotationService:
             return None
         return tuple(sorted(set(scope.codes or ()) - self.policy.internal_accounts))  # type: ignore[union-attr]
 
+    def _own_codes(self, scope: SalesScope | None) -> tuple[str, ...]:
+        """The person's own seller codes, without the company's own accounts: stored on what
+        they create so their coordinator reaches it (2026-12-10)."""
+
+        if scope is None:
+            return ()
+        return tuple(sorted(set(scope.seller_codes) - self.policy.internal_accounts))
+
     @staticmethod
     def _coordinates(scope: SalesScope | None) -> bool:
         """A coordinator: linked to SIESA supervisor codes, so the scope is their sellers'."""
 
         return scope is not None and scope.scope == TEAM_SCOPE and bool(scope.codes)
+
+    def _team_made(self, scope: SalesScope | None, quotation: Quotation) -> bool:
+        """A customer quotation one of the coordinator's sellers created (2026-12-10), a
+        temporary customer's or an empty one included."""
+
+        return (
+            quotation.kind == vocabulary.QUOTATION
+            and self._coordinates(scope)
+            and bool(set(quotation.creator_seller_codes) & set(scope.codes or ()))  # type: ignore[union-attr]
+        )
 
     async def _led_members(self, principal: Principal) -> frozenset[UUID] | None:
         """The members of the call center when the caller leads it; ``None`` otherwise."""
@@ -834,9 +857,12 @@ class QuotationService:
             members = await self._led_members(principal)
             if members is not None and quotation.created_by_id in members:
                 return
-            # A coordinator sees the quotations of their sellers' customers (2026-11-23).
+            # A coordinator sees the quotations of their sellers' customers (2026-11-23) and
+            # whatever their sellers created (2026-12-10).
             scope = await self._scope(principal)
-            if self._coordinates(scope) and scope.allows(quotation.salesperson_code):  # type: ignore[union-attr]
+            if self._team_made(scope, quotation) or (
+                self._coordinates(scope) and scope.allows(quotation.salesperson_code)  # type: ignore[union-attr]
+            ):
                 return
         # The main lists are one shared board: whoever reads the module sees every list.
         if quotation.kind == vocabulary.MAIN_LIST and await self.can_read(
@@ -1558,6 +1584,7 @@ class QuotationService:
             temporary_customer=temporary,
             with_history=with_history and temporary is None,
             seller_scope=context.seller_scope,
+            creator_seller_codes=self._own_codes(await self._scope(principal)),
             **fields,  # type: ignore[arg-type]
         )
         return await self.repository.create(quotation, lines)

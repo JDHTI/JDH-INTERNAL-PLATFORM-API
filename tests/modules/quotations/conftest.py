@@ -526,6 +526,7 @@ class FakeRepository:
                 visible_to is None
                 or detail.quotation.created_by_id == visible_to[0]
                 or detail.quotation.salesperson_code in visible_to[1]
+                or bool(set(detail.quotation.creator_seller_codes) & set(visible_to[1]))
             )
             and (created_by_id is None or detail.quotation.created_by_id == created_by_id)
             and (created_by_ids is None or detail.quotation.created_by_id in created_by_ids)

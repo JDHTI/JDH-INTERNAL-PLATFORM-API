@@ -48,6 +48,7 @@ def _header_values(quotation: Quotation) -> dict[str, Any]:
     values["conditions"] = list(quotation.conditions)
     values["cost_centers"] = list(quotation.cost_centers)
     values["excluded_skus"] = list(quotation.excluded_skus)
+    values["creator_seller_codes"] = list(quotation.creator_seller_codes)
     values["seller_scope"] = (
         list(quotation.seller_scope) if quotation.seller_scope is not None else None
     )
@@ -68,6 +69,7 @@ def _quotation(model: QuotationModel) -> Quotation:
     values["conditions"] = tuple(model.conditions or ())
     values["cost_centers"] = tuple(model.cost_centers or ())
     values["excluded_skus"] = tuple(model.excluded_skus or ())
+    values["creator_seller_codes"] = tuple(model.creator_seller_codes or ())
     values["seller_scope"] = tuple(model.seller_scope) if model.seller_scope is not None else None
     for name in _BY_CENTER:
         values[name] = {
@@ -220,7 +222,8 @@ class SqlAlchemyQuotationRepository:
             created_by_ids (Collection[UUID] | None): Only the ones these users created (the
                 call center's leader and its members).
             visible_to (tuple[UUID, Sequence[str]] | None): ``(user, salesperson codes)``:
-                only the ones the user created or whose customer is of those salespeople.
+                only the ones the user created, whose customer is of those salespeople or
+                that one of those salespeople created (a coordinator's team, 2026-12-10).
             created_by_id (UUID | None): Only the ones this user created.
             status (str | None): Only this status.
             customer_nit (str | None): Only this customer.
@@ -237,7 +240,11 @@ class SqlAlchemyQuotationRepository:
         if visible_to is not None:
             owner, codes = visible_to
             conditions.append(
-                or_(Q.created_by_id == owner, Q.salesperson_code.in_(list(codes)))
+                or_(
+                    Q.created_by_id == owner,
+                    Q.salesperson_code.in_(list(codes)),
+                    Q.creator_seller_codes.overlap(list(codes)),
+                )
                 if codes
                 else Q.created_by_id == owner
             )

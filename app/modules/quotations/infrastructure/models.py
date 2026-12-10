@@ -205,6 +205,10 @@ class QuotationModel(Base):
     response_note: Mapped[str | None] = mapped_column(Text)
     finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     finished_by: Mapped[str | None] = mapped_column(String(320))
+    # The creator's own seller codes (0115): a coordinator reaches what their team made.
+    creator_seller_codes: Mapped[list[str]] = mapped_column(
+        ARRAY(String(20)), nullable=False, default=list
+    )
 
 
 class RequestedProductModel(Base):

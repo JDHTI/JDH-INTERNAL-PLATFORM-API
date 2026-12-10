@@ -7,8 +7,22 @@ from dataclasses import replace
 import pytest
 
 from app.core.errors import ForbiddenError
+from app.modules.quotations.domain.entities import TemporaryCustomer
 from app.modules.salespeople.domain.entities import EVERYTHING, NOTHING, SalesScope
 from tests.modules.quotations.conftest import NIT
+from tests.modules.supplier_supports.conftest import FakeManagers, person
+
+
+def local(service, principal, quotation_id, version):
+    return service.add_local_line(
+        principal,
+        quotation_id,
+        version,
+        description="Pan tajado",
+        supplier_name=None,
+        price=12000,
+        vat_pct=5,
+    )
 
 
 class FakeSales:
@@ -136,6 +150,43 @@ async def test_a_coordinator_sees_the_quotations_of_their_sellers_but_edits_none
 
     permissions = await service.permissions(advisor)
     assert permissions.can_see_team and permissions.team_scope == "assigned"
+
+
+async def test_a_coordinator_sees_and_edits_what_their_sellers_create(
+    service, sales, repository, advisor
+) -> None:
+    # 2026-12-10: full permission on what the team creates, a temporary customer's included
+    # (no salesperson on the quotation), to check those quotations too.
+    seller = person("vendedor@jdh.com.co")
+    stranger = person("otro.vendedor@jdh.com.co")
+    service.managers = FakeManagers([advisor.email, seller.email, stranger.email])
+    sales.scopes[seller.email] = SalesScope("mine", ("0077",), (), ("0077",))
+    sales.scopes[stranger.email] = SalesScope("mine", ("0099",), (), ("0099",))
+    customer = TemporaryCustomer(name="Panadería Nueva", legal_name="Nueva SAS")
+    made = await service.create(
+        seller, None, 12, temporary_customer=customer, billing_center_code="004"
+    )
+    other = await service.create(
+        stranger, None, 12, temporary_customer=customer, billing_center_code="004"
+    )
+    assert made.quotation.creator_seller_codes == ("0077",)
+    assert made.quotation.salesperson_code is None
+    # Coordinator of 0077 (and of 0051, whose customers they already saw).
+    sales.scopes[advisor.email] = SalesScope("team", (), ("S01",), ("0051", "0077"))
+
+    page = await service.list(
+        advisor, mine=False, status=None, customer_nit=None, q=None, page=1, size=20
+    )
+
+    assert [q.id for q in page.items] == [made.quotation.id]
+    seen = await service.get(advisor, made.quotation.id)
+    assert await service.can_edit(advisor, seen.quotation)
+    added = await local(service, advisor, made.quotation.id, 1)
+    assert added.lines[-1].sku == "LOC-1"
+    sent = await service.send_to_customer(advisor, made.quotation.id, 2)
+    assert sent.quotation.status == "enviada" and sent.quotation.sent_by == advisor.email
+    with pytest.raises(ForbiddenError):
+        await service.get(advisor, other.quotation.id)
 
 
 class ReadOnly:

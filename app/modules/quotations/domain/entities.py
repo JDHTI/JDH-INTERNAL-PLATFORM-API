@@ -737,6 +737,9 @@ class Quotation:
     # Finished for good (``finalizada``): who and when.
     finished_at: datetime | None = None
     finished_by: str | None = None
+    # The creator's own seller codes when it was created (2026-12-10): the coordinator of
+    # any of them sees and edits it, a temporary customer's included.
+    creator_seller_codes: tuple[str, ...] = ()
 
     @property
     def is_temporary_customer(self) -> bool:
