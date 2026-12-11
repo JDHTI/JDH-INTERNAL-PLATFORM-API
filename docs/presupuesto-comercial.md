@@ -71,6 +71,15 @@ Comprobadas contra la plantilla de BI de septiembre de 2026 (piloto en el DWH, 2
 - **Historial** (`GET /{periodo}/changes`): antes y después de cada campo, el origen (`manual` o `archivo`), la nota, quién y cuándo.
 - **Meses:** desde `COMMERCIAL_BUDGET_START_PERIOD` (2026-01) hasta el mes siguiente, para preparar su presupuesto por adelantado.
 
+### Vendedores ocultos (2026-12-11, migración 0119)
+
+- Sirve para los vendedores que quedaron en el maestro, los inactivos o las zonas sin nada que presupuestar.
+- **Una sola lista** para todos y para todos los meses (`sales_budget_hidden_reps`). La gestiona quien tiene `manage`, dentro de su alcance, y siempre a mano: no hay ocultos automáticos.
+- **Un oculto sin movimiento en el mes** sale de la tabla, los totales, los grupos, las opciones de filtro, la plantilla y el cierre. Sin movimiento quiere decir sin venta ni devolución en el mes y sin ningún campo de presupuesto. El tablero lo devuelve en `hidden_rows`, para el apartado de ocultos.
+- **Si se mueve de cero** (vende o recibe presupuesto), vuelve a contar en todo y entra al cierre. Aparece en `rows` con `hidden: true`.
+- El promedio de los tres meses y el año anterior son historia y no cuentan como movimiento: ocultar un canal retirado (ACO Urabá, las zonas Retail) también saca su año anterior de los totales.
+- Un mes cerrado es su foto: no tiene `hidden_rows`.
+
 ## Ventas copiadas del DWH
 
 La vista nunca espera al DWH: lee tablas propias.
@@ -162,7 +171,9 @@ El maestro de equipos del DWH pasa a ser de la plataforma. Los vendedores (`exte
 | --- | --- |
 | `GET /commercial-budget/permissions` | `can_read`, `can_manage`, `can_close` y `scope`. Abierto: responde `false`, no 403 |
 | `GET /commercial-budget/periods` | Meses desde el inicio hasta el siguiente, con su estado |
-| `GET /commercial-budget/{periodo}?regional=&business_unit=&team=&salesperson=&q=` | La vista: KPIs (`totals`), filas por vendedor con `current`, `average`, `last_year`, `budget` y `derived`, grupos por regional, unidad y equipo, subtotales por regional y equipo (`team_groups`, para la tabla regional → equipo → vendedor), opciones de filtro y `missing_months`. Los filtros aceptan varios valores |
+| `GET /commercial-budget/{periodo}?regional=&business_unit=&team=&salesperson=&q=` | La vista: KPIs (`totals`), filas por vendedor con `current`, `average`, `last_year`, `budget` y `derived`, grupos por regional, unidad y equipo, subtotales por regional y equipo (`team_groups`, para la tabla regional → equipo → vendedor), los ocultos sin movimiento (`hidden_rows`; cada fila trae `hidden`, `hidden_by` y `hidden_at`), opciones de filtro y `missing_months`. Los filtros aceptan varios valores |
+| `PUT /commercial-budget/hidden/{codigo}` | Ocultar un vendedor `{note?}` (`manage`). 403 fuera del alcance, 400 si no está en el maestro; ocultar dos veces conserva el primero |
+| `DELETE /commercial-budget/hidden/{codigo}` | Mostrarlo de nuevo (`manage`). 204, o 404 si no estaba oculto |
 | `PUT /commercial-budget/{periodo}/budgets` | `{items: [{salesperson_code, version?, budget_sales?, budget_margin?, budget_customers?, budget_collection?}], note?}` |
 | `GET /commercial-budget/{periodo}/changes?salesperson_code=&limit=` | Historial del presupuesto |
 | `GET /commercial-budget/{periodo}/budget-template` | Plantilla del mes con los vendedores del alcance |

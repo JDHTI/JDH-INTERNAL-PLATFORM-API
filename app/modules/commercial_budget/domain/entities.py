@@ -130,6 +130,16 @@ EMPTY = Figures()
 
 
 @dataclass(frozen=True)
+class HiddenRep:
+    """A rep hidden from the board: one list for everyone and every month (2026-12-11)."""
+
+    code: str
+    hidden_by: str
+    hidden_at: datetime
+    note: str | None = None
+
+
+@dataclass(frozen=True)
 class RepRow:
     """A sales rep in a month's board: the three cuts and the budget."""
 
@@ -144,6 +154,8 @@ class RepRow:
     average: Figures
     last_year: Figures
     budget: Budget | None = None
+    # Set when the rep is hidden (an open month only).
+    hidden: HiddenRep | None = None
 
 
 @dataclass(frozen=True)
@@ -239,6 +251,7 @@ __all__ = [
     "BudgetPeriod",
     "CustomerMonth",
     "Figures",
+    "HiddenRep",
     "MonthLoad",
     "RepMonth",
     "RepRow",

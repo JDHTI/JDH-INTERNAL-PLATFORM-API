@@ -10,7 +10,7 @@ from uuid import uuid4
 import pytest
 from openpyxl import Workbook, load_workbook
 
-from app.core.errors import ConflictError, ForbiddenError, InvalidInputError
+from app.core.errors import ConflictError, ForbiddenError, InvalidInputError, NotFoundError
 from app.modules.commercial_budget.application.service import BudgetService, Filters
 from app.modules.commercial_budget.domain.entities import CLOSED, NO_REP, OPEN
 from app.modules.commercial_budget.infrastructure.budget_file import (
@@ -326,6 +326,62 @@ async def test_only_a_leader_closes_a_finished_month_and_it_freezes(loaded, repo
     live = await loaded.board(ANALYST, "2026-09")
     assert reopened.status == OPEN
     assert next(row for row in live.rows if row.code == "102").current.net == D(1000)
+
+
+async def test_a_hidden_rep_with_no_sale_nor_budget_leaves_the_table_totals_and_close(
+    loaded, repository
+) -> None:
+    # 102 has no sale in 2026-09 (only in the roster): hidden, it goes to the hidden list.
+    hidden = await loaded.hide(ANALYST, " 102 ", note="Quedó en el maestro")
+    view = await loaded.board(ANALYST, "2026-09")
+
+    assert hidden.code == "102" and hidden.hidden_by == ANALYST.email
+    assert "102" not in {row.code for row in view.rows}
+    assert [row.code for row in view.hidden_rows] == ["102"]
+    assert view.totals.rows == len(view.rows)
+    assert "102" not in {code for code, _, _ in view.options["salespeople"]}
+    template = load_workbook(
+        io.BytesIO((await loaded.budget_template(ANALYST, "2026-09")).content)
+    ).active
+    assert "102" not in {row[0] for row in template.iter_rows(min_row=2, values_only=True)}
+
+    await loaded.close(LEADER, "2026-09")
+    assert "102" not in {row.code for row in repository.snapshots["2026-09"].rows}
+
+
+async def test_a_hidden_rep_that_moves_counts_again_marked(loaded, repository) -> None:
+    await loaded.hide(ANALYST, "101")
+    await loaded.hide(ANALYST, "102")
+    await loaded.update_budgets(
+        ANALYST, "2026-09", [{"salesperson_code": "102", "budget_sales": 50}]
+    )
+
+    view = await loaded.board(ANALYST, "2026-09")
+    by_code = {row.code: row for row in view.rows}
+    # 101 sold in the month and 102 got a budget: both count, marked hidden.
+    assert by_code["101"].hidden is not None and by_code["102"].hidden is not None
+    assert view.hidden_rows == []
+    assert view.totals.budget_sales == D(50)
+
+    await loaded.close(LEADER, "2026-09")
+    assert {"101", "102"} <= {row.code for row in repository.snapshots["2026-09"].rows}
+
+
+async def test_showing_a_rep_again_and_who_may_hide(loaded) -> None:
+    await loaded.hide(ANALYST, "102")
+    await loaded.unhide(ANALYST, "102")
+
+    assert (await loaded.board(ANALYST, "2026-09")).hidden_rows == []
+    with pytest.raises(NotFoundError):
+        await loaded.unhide(ANALYST, "102")
+    with pytest.raises(ForbiddenError):
+        await loaded.hide(READER, "102")
+    with pytest.raises(ForbiddenError, match="alcance"):
+        await loaded.hide(COORDINATOR, "201")
+    with pytest.raises(InvalidInputError, match="maestro"):
+        await loaded.hide(ANALYST, "999")
+    with pytest.raises(InvalidInputError):
+        await loaded.hide(ANALYST, NO_REP)
 
 
 async def test_a_month_without_its_sales_does_not_close(service) -> None:

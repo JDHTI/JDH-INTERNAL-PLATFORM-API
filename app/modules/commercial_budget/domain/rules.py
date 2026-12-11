@@ -296,6 +296,20 @@ def margin_gap(real: Decimal | None, budget: Decimal | None) -> Decimal | None:
     return (real - budget).quantize(_MARGIN)
 
 
+def has_movement(row: RepRow) -> bool:
+    """Whether the rep moved off zero in the month: a sale (or a return) or any budget field.
+    The three months before and last year are history and do not count."""
+
+    return row.current.has_sales or (row.budget is not None and not row.budget.is_empty)
+
+
+def is_parked(row: RepRow) -> bool:
+    """A hidden rep with no movement in the month: out of the table, the totals and the close.
+    A hidden rep that moves counts again everywhere (2026-12-11)."""
+
+    return row.hidden is not None and not has_movement(row)
+
+
 def matches(
     row: RepRow,
     *,
@@ -327,6 +341,8 @@ __all__ = [
     "build_rows",
     "compliance",
     "group",
+    "has_movement",
+    "is_parked",
     "margin",
     "margin_gap",
     "matches",
