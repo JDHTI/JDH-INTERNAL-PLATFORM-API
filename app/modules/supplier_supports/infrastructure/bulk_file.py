@@ -228,14 +228,16 @@ _MARGIN_RANGES = {
 }
 _MARGINS_LINE = (
     "Los márgenes se escriben en puntos: 15 = 15 %, 0,5 = 0,5 %, -5 = -5 %. El Margen mínimo "
-    "garantizado proveedor puede ser 0 o negativo y debe ser menor que el Margen garantizado."
+    "garantizado proveedor es opcional, puede ser 0 o negativo y debe ser menor que el margen "
+    "garantizado óptimo (el Valor apoyo del % Margen Garantizado)."
 )
 _MARGIN_NOTES = {
     "supported_margin_pct": "En puntos, entre 0 y 99,99: 15 = 15 %.",
-    "target_margin_pct": "Con % Margen Garantizado: el margen con el apoyo que garantiza el "
-    "proveedor. En puntos, entre 0 y 99,99: 18 = 18 %.",
-    "supplier_min_margin_pct": "En puntos, entre -99,99 y 99,99: 0,5 = 0,5 %, -5 = -5 %. Puede "
-    "ser 0 o negativo y debe ser menor que el Margen garantizado.",
+    "target_margin_pct": "Archivos anteriores: con % Margen Garantizado, el margen garantizado "
+    "óptimo. Hoy va en Valor apoyo. En puntos, entre 0 y 99,99: 18 = 18 %.",
+    "supplier_min_margin_pct": "Solo % Margen Garantizado, opcional. Vacío = el Mínimo apoyado "
+    "por proveedor del Ajuste de criterios (13 % hoy). En puntos, entre -99,99 y 99,99: 0,5 = "
+    "0,5 %, -5 = -5 %. Puede ser 0 o negativo y debe ser menor que el Valor apoyo.",
 }
 
 
@@ -245,8 +247,9 @@ def template_headers(
     """``(field, header)`` of every column of the template.
 
     By default the short general template, in BI's order and with nothing else (2026-11-18):
-    Clase apoyo, Tipo apoyo, Valor apoyo, Unidad valor, Excepción margen mínimo autorizado
-    JDH, Margen garantizado, Margen mínimo garantizado proveedor (2026-12-07), Fecha Inicio,
+    Clase apoyo, Tipo apoyo, Valor apoyo (in a % Margen Garantizado, its guaranteed optimal
+    margin: the Margen garantizado column is gone, 2026-12-10), Unidad valor, Excepción margen
+    mínimo autorizado JDH, Margen mínimo garantizado proveedor (optional), Fecha Inicio,
     Fecha Fin, NIT Cliente, Cliente, Sucursal, Grupo Empresarial, SKU JDH, SKU Proveedor,
     Regional, Unidad Negocio, Canal and Bodega; costs, prices and margins come from the DWH and
     are never asked. ``validation`` (the download with data) adds
@@ -277,9 +280,10 @@ def template_headers(
     return columns
 
 
-# The bulk load reads these from the one margin column of the short template when the file has
-# no column of their own (``application.bulk``: minimum margin and guaranteed margin).
-_STANDS_IN = {"min_margin_pct": "supported_margin_pct", "target_margin_pct": "supported_margin_pct"}
+# The bulk load reads this from the one margin column of the short template when the file has
+# no column of its own (``application.bulk``: the minimum margin). The guaranteed margin is the
+# «Valor apoyo» since 2026-12-10.
+_STANDS_IN = {"min_margin_pct": "supported_margin_pct"}
 
 
 def column_requirements(
@@ -426,12 +430,16 @@ def template_workbook(
         "Desde el SKU JDH se toman del maestro de productos el SKU Proveedor, la marca y la "
         "unidad de empaque. Solo si la fila no trae SKU JDH, el SKU Proveedor se usa para "
         "encontrarlo: si no corresponde a ninguno, o a varios, la fila falla.",
+        "Valor apoyo: el valor de todos los tipos. En el % Margen Garantizado es el margen "
+        "garantizado óptimo (18 = 18 %).",
         "La columna Excepción margen mínimo autorizado JDH es el margen de la Excepción margen "
-        "JDH; en los demás tipos, el margen mínimo que da el precio apoyado mínimo. El % Margen "
-        "Garantizado lleva dos columnas: Margen garantizado y Margen mínimo garantizado "
-        "proveedor. La Excepción vale en cualquier tipo, también en el % Margen Garantizado. "
-        "Solo un archivo anterior, sin la columna Margen garantizado, se lee con el margen "
-        "garantizado en la columna de la Excepción.",
+        "JDH; en los demás tipos, el margen mínimo que da el precio apoyado mínimo. La "
+        "Excepción vale en cualquier tipo, también en el % Margen Garantizado.",
+        "Margen mínimo garantizado proveedor: solo en el % Margen Garantizado y opcional. Es el "
+        "margen mínimo de la línea en cotización, liberación de pedidos y actualización de "
+        "listas. Vacío = el Mínimo apoyado por proveedor del Ajuste de criterios (13 % hoy).",
+        "Un archivo anterior con la columna Margen garantizado se sigue leyendo: ese margen "
+        "pasa al Valor apoyo.",
         _MARGINS_LINE,
         "Las columnas de margen tienen formato de porcentaje: escribe 15 y la celda muestra "
         "15,00 %. Revisa que el porcentaje que ves sea el margen; una celda con formato de "

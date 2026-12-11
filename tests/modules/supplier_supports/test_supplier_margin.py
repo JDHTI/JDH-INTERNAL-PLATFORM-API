@@ -14,7 +14,12 @@ from app.modules.supplier_supports.application.internal_requests import (
 from app.modules.supplier_supports.application.service import FieldError
 from app.modules.supplier_supports.domain.entities import SupportData
 from app.modules.supplier_supports.presentation.internal_requests_router import _response
-from tests.modules.supplier_supports.conftest import FakeLookup, FakeManagers, FixedCalendar
+from tests.modules.supplier_supports.conftest import (
+    FakeLookup,
+    FakeManagers,
+    FakeMinimum,
+    FixedCalendar,
+)
 from tests.modules.supplier_supports.test_internal_requests import (
     QUOTATION_ID,
     QUOTER,
@@ -49,18 +54,70 @@ async def test_a_guaranteed_margin_is_created_with_the_supplier_minimum(service,
     view = await service.create(manager, guarantee(), supplier_code="233")
 
     assert view.support.data.supplier_min_margin_pct == D("0.13")
-    with pytest.raises(FieldError, match="Margen mínimo garantizado proveedor") as raised:
+    # The value is the guaranteed optimal margin (2026-12-10), kept equal to the old field.
+    assert view.support.data.supplier_value == D("0.18")
+    assert view.derived.supplier_min_margin_source == "propio"
+
+
+async def test_without_its_own_minimum_it_takes_the_general_one(service, manager) -> None:
+    """The supplier's minimum is optional (2026-12-10): the general «Mínimo apoyado por
+    proveedor» (13 %) fixes the supported price and is the line's minimum."""
+
+    service.minimum = FakeMinimum(D("0.13"))
+    view = await service.create(
+        manager,
+        guarantee(supplier_min_margin_pct=None, target_margin_pct=None, supplier_value=D("0.18")),
+        supplier_code="233",
+    )
+
+    assert view.support.data.supplier_min_margin_pct is None
+    assert view.support.data.target_margin_pct == D("0.18")
+    assert view.derived.supplier_min_margin_pct == D("0.13")
+    assert view.derived.supplier_min_margin_source == "general"
+    # A change of the general minimum reaches it live.
+    service.minimum = FakeMinimum(D("0.10"))
+    again = await service.get(view.support.id)
+    assert again.derived.supplier_min_margin_pct == D("0.10")
+
+
+async def test_the_guarantee_must_be_above_the_general_minimum(service, manager) -> None:
+    service.minimum = FakeMinimum(D("0.13"))
+
+    with pytest.raises(FieldError, match="Mínimo apoyado por proveedor") as raised:
         await service.create(
-            manager, guarantee(supplier_min_margin_pct=None, customer_nit=None), supplier_code="233"
+            manager,
+            guarantee(supplier_min_margin_pct=None, supplier_value=D("0.12")),
+            supplier_code="233",
         )
-    assert raised.value.field == "supplier_min_margin_pct"
+    assert raised.value.field == "supplier_value"
+    # With its own lower minimum it is fine.
+    view = await service.create(
+        manager,
+        guarantee(supplier_value=D("0.12"), supplier_min_margin_pct=D("0.05")),
+        supplier_code="233",
+    )
+    assert view.derived.supplier_min_margin_pct == D("0.05")
+
+
+async def test_an_edit_of_the_old_field_moves_the_value(service, manager) -> None:
+    view = await service.create(manager, guarantee(), supplier_code="233")
+
+    edited = await service.update(
+        manager,
+        view.support.id,
+        expected_version=view.support.version,
+        changes={"target_margin_pct": D("0.20")},
+    )
+
+    assert edited.support.data.supplier_value == D("0.20")
+    assert edited.support.data.target_margin_pct == D("0.20")
 
 
 @pytest.mark.parametrize(
     ("value", "fragment"),
     [
-        (D("0.18"), "menor que el «Margen garantizado»"),
-        (D("0.25"), "menor que el «Margen garantizado»"),
+        (D("0.18"), "menor que el margen garantizado óptimo"),
+        (D("0.25"), "menor que el margen garantizado óptimo"),
         (D("-1"), "entre -100 % y 100 %"),
     ],
 )

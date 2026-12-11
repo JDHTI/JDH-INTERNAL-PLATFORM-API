@@ -25,6 +25,8 @@ from app.modules.cost_settings.domain.entities import (
     PARAMETER,
     PARAMETER_SPECS,
     PARAMETERS,
+    SUPPLIER_MINIMUM,
+    SUPPLIER_MINIMUM_DEFAULT,
     THRESHOLD,
     BranchRule,
     Change,
@@ -65,6 +67,7 @@ def default_values(threshold: Decimal) -> dict[str, Decimal]:
         if spec.family is not None
     }
     values[THRESHOLD] = threshold
+    values[SUPPLIER_MINIMUM] = SUPPLIER_MINIMUM_DEFAULT
     return values
 
 
@@ -157,6 +160,13 @@ class CostSettingsService:
         the suggested prices of the increase notices (2026-12-09)."""
 
         return (await self.current()).value(INCREMENT_GENERAL)
+
+    async def supplier_minimum(self) -> Decimal:
+        """The supplier's minimum margin of a % Margen Garantizado without its own (0.13 until
+        BI changes it, 2026-12-10). The supports read it live: a change reaches every support
+        without its own minimum from the next quotation, order or list update."""
+
+        return (await self.current()).value(SUPPLIER_MINIMUM)
 
     # ------------------------------------------------------------ the screen
 

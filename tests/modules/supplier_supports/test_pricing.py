@@ -13,6 +13,7 @@ from app.modules.supplier_supports.domain.pricing import (
     guaranteed_share,
     minimum_price,
     supplier_amount,
+    supplier_minimum,
     supplier_supported_price,
     unit_amount,
 )
@@ -138,6 +139,40 @@ def test_a_guaranteed_margin_with_the_supplier_minimum_derives_its_prices() -> N
     assert round(result.margin_recomposed, 6) == D("0.18")
     # The JDH authorized margin stays its own: it is not the guarantee.
     assert result.supported_margin_pct is None
+
+
+def test_without_its_own_minimum_a_guarantee_takes_the_general_one() -> None:
+    """2026-12-10: the general «Mínimo apoyado por proveedor» (13 %) works as the support's
+    own: the same supported price and amount; its own minimum, even negative, wins."""
+
+    guarantee = data(calc_method="precio_neto", target_margin_pct=D("0.18"))
+    own = derive(
+        replace(guarantee, supplier_min_margin_pct=D("0.13")),
+        dwh_unit_cost=D("1000"),
+        product_margin=D("0.25"),
+    )
+    general = derive(
+        guarantee,
+        dwh_unit_cost=D("1000"),
+        product_margin=D("0.25"),
+        general_supplier_minimum=D("0.13"),
+    )
+
+    assert general.supplier_amount == own.supplier_amount
+    assert general.supported_price == own.supported_price
+    assert (general.supplier_min_margin_pct, general.supplier_min_margin_source) == (
+        D("0.13"),
+        "general",
+    )
+    assert (own.supplier_min_margin_pct, own.supplier_min_margin_source) == (D("0.13"), "propio")
+    negative = derive(
+        replace(guarantee, supplier_min_margin_pct=D("-0.05")),
+        dwh_unit_cost=D("1000"),
+        general_supplier_minimum=D("0.13"),
+    )
+    assert negative.supplier_min_margin_pct == D("-0.05")
+    assert supplier_minimum("precio_neto", None, D("0.13")) == D("0.13")
+    assert supplier_minimum("pct_costo", None, D("0.13")) is None
 
 
 def test_a_guaranteed_margin_pays_what_is_missing_at_the_price_sold() -> None:

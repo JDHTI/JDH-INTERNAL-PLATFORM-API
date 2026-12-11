@@ -33,6 +33,11 @@ INCREMENT_GENERAL = "incremento_costo_generales"
 INCREMENT_WHOLESALE = "incremento_costo_mayoristas"
 INCREMENT_MARKET = "incremento_costo_market"
 THRESHOLD = "umbral_negociacion"
+# The supplier's minimum margin of a % Margen Garantizado that brings none of its own (BI,
+# 2026-12-10): 13 % until BI changes it. It sets the supported price and is the line's minimum
+# margin in the quoter, the order release and the list updates.
+SUPPLIER_MINIMUM = "minimo_apoyado_proveedor"
+SUPPLIER_MINIMUM_DEFAULT = Decimal("0.13")
 # Former names, kept for the callers.
 FACTOR_GENERAL = INCREMENT_GENERAL
 FACTOR_WHOLESALE = INCREMENT_WHOLESALE
@@ -97,6 +102,16 @@ PARAMETERS: tuple[ParameterSpec, ...] = (
         "margen",
         Decimal("0"),
         Decimal("0.1"),
+    ),
+    ParameterSpec(
+        SUPPLIER_MINIMUM,
+        "Mínimo apoyado por proveedor",
+        "Margen mínimo de un % Margen Garantizado que no trae el suyo (0,13 es 13 %): fija el "
+        "precio apoyado y es el margen mínimo en cotización, liberación de pedidos y "
+        "actualización de listas. Un apoyo con su propio mínimo usa el suyo.",
+        "margen",
+        Decimal("0"),
+        Decimal("0.5"),
     ),
 )
 PARAMETER_SPECS = {spec.key: spec for spec in PARAMETERS}
@@ -230,6 +245,8 @@ __all__ = [
     "PARAMETER",
     "PARAMETERS",
     "PARAMETER_SPECS",
+    "SUPPLIER_MINIMUM",
+    "SUPPLIER_MINIMUM_DEFAULT",
     "THRESHOLD",
     "BranchRule",
     "Change",

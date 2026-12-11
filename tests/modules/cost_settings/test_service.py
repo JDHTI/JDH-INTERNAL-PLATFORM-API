@@ -10,6 +10,7 @@ from app.core.errors import ConflictError, ForbiddenError, InvalidInputError, No
 from app.modules.cost_settings.domain.entities import (
     FACTOR_GENERAL,
     FACTOR_WHOLESALE,
+    SUPPLIER_MINIMUM,
     THRESHOLD,
 )
 from tests.modules.cost_settings.conftest import COST_MANAGER, COST_READER
@@ -77,6 +78,24 @@ async def test_an_increment_of_zero_leaves_the_standard_cost(settings) -> None:
     _, factors = await settings.threshold_and_factors()
     assert factors["generales"] == Decimal(1) and factors["market"] == Decimal("1.004")
     assert factors["mayoristas"] == Decimal(1)
+
+
+async def test_the_supplier_minimum_is_13_until_bi_changes_it(settings) -> None:
+    """The «Mínimo apoyado por proveedor» of a % Margen Garantizado without its own minimum
+    (2026-12-10): 13 % by default, from 0 to 50 %, read live by the supports."""
+
+    manager = person(COST_MANAGER)
+    overview = await settings.overview(manager)
+    shown = {item.spec.key: item for item in overview.parameters}[SUPPLIER_MINIMUM]
+
+    assert shown.value == Decimal("0.13") and shown.is_default and shown.spec.unit == "margen"
+    assert await settings.supplier_minimum() == Decimal("0.13")
+
+    await settings.set_parameters(manager, {SUPPLIER_MINIMUM: "0.12"}, "Nuevo mínimo")
+
+    assert await settings.supplier_minimum() == Decimal("0.12")
+    with pytest.raises(InvalidInputError, match="entre 0 y 0.5"):
+        await settings.set_parameters(manager, {SUPPLIER_MINIMUM: "0.6"})
 
 
 async def test_only_managers_change_and_readers_only_read(settings) -> None:

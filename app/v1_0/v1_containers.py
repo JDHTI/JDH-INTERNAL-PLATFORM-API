@@ -320,6 +320,7 @@ from app.modules.supplier_supports.infrastructure.repository import SqlAlchemySu
 from app.modules.supplier_supports.infrastructure.requests_repository import (
     SqlAlchemySupportRequestRepository,
 )
+from app.modules.supplier_supports.infrastructure.scope_options import SqlAlchemyScopeOptions
 from app.modules.support_settlements.application.service import SettlementService
 from app.modules.support_settlements.infrastructure.dwh_source import WarehouseSettlementSource
 from app.modules.support_settlements.infrastructure.export_file import settlement_workbook
@@ -786,6 +787,9 @@ class V1Container(containers.DeclarativeContainer):
         managers=supplier_support_manager_policy,
         calendar=pqrsf_calendar,
         sales=sales_scope_service,
+        # The general «Mínimo apoyado por proveedor» of the Ajuste de criterios (2026-12-10).
+        minimum=cost_settings_service,
+        scope_options=providers.Factory(SqlAlchemyScopeOptions, database=database),
     )
     supplier_support_request_repository = providers.Factory(
         SqlAlchemySupportRequestRepository, database=database
@@ -941,7 +945,9 @@ class V1Container(containers.DeclarativeContainer):
     order_validation_repository = providers.Factory(
         SqlAlchemyOrderValidationRepository, database=database, policy=order_validation_policy
     )
-    order_validation_agreements = providers.Factory(SqlAlchemyAgreementSource, database=database)
+    order_validation_agreements = providers.Factory(
+        SqlAlchemyAgreementSource, database=database, minimum=cost_settings_service
+    )
     order_validation_reader = providers.Singleton(SpreadsheetOrderReader)
     # Average cost and stock of each product in its order's warehouse (2026-11-27).
     order_validation_inventory = providers.Factory(
@@ -1458,7 +1464,9 @@ class V1Container(containers.DeclarativeContainer):
     support_settlement_service = providers.Factory(
         SettlementService,
         repository=providers.Factory(SqlAlchemySettlementRepository, database=database),
-        masters=providers.Factory(SqlAlchemySettlementMasters, database=database),
+        masters=providers.Factory(
+            SqlAlchemySettlementMasters, database=database, minimum=cost_settings_service
+        ),
         sales=providers.Factory(
             WarehouseSettlementSource,
             connection=data_provider,

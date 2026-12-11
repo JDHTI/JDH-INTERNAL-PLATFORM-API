@@ -25,6 +25,8 @@ from app.modules.commercial_masters.infrastructure.models import (
 )
 from app.modules.order_validation.domain.entities import Agreement, CustomerScope, ProductInfo
 from app.modules.order_validation.domain.rules import whole_groups
+from app.modules.supplier_supports.domain.ports import SupplierMinimumSource
+from app.modules.supplier_supports.domain.pricing import supplier_minimum
 from app.modules.supplier_supports.domain.vocabulary import ACTIVE_KINDS
 from app.modules.supplier_supports.infrastructure.models import (
     SupplierSupportCostModel,
@@ -42,14 +44,19 @@ _MAX_NITS = 2000
 class SqlAlchemyAgreementSource:
     """Candidate supports, product margins and client scope from PostgreSQL."""
 
-    def __init__(self, database: Database) -> None:
+    def __init__(self, database: Database, minimum: SupplierMinimumSource | None = None) -> None:
         """Create the source.
 
         Args:
             database (Database): Shared database resource.
+            minimum (SupplierMinimumSource | None): The general «Mínimo apoyado por
+                proveedor» (Ajuste de criterios, 2026-12-10): a % Margen Garantizado without
+                its own minimum comes out with it, so the quoter, the order release and the
+                list updates take it as the line's minimum margin.
         """
 
         self.database = database
+        self.minimum = minimum
 
     async def agreements(
         self, supplier_codes: Sequence[str], skus: Sequence[str], nits: Sequence[str]
@@ -111,6 +118,7 @@ class SqlAlchemyAgreementSource:
         async with self.database.session_factory() as session:
             rows = (await session.execute(query)).all()
             groups = await self._groups(session, nits) if many else set()
+        general = await self.minimum.supplier_minimum() if self.minimum and rows else None
 
         def wanted_row(model: SupplierSupportModel) -> bool:
             if not many or model.customer_nit is None or model.customer_nit in wanted:
@@ -145,7 +153,9 @@ class SqlAlchemyAgreementSource:
                     pack_factor=pack if pack is not None else model.pack_factor,
                     dwh_unit_cost=unit_cost,
                     supported_margin_pct=model.supported_margin_pct,
-                    supplier_min_margin_pct=model.supplier_min_margin_pct,
+                    supplier_min_margin_pct=supplier_minimum(
+                        model.calc_method, model.supplier_min_margin_pct, general
+                    ),
                     customer_branch_id=model.customer_branch_id,
                     customer_group=model.customer_group,
                     promo_warehouses=model.promo_warehouses,

@@ -6,6 +6,7 @@ from collections.abc import Sequence
 from dataclasses import replace
 from datetime import UTC, date, datetime
 from decimal import Decimal
+from typing import Any
 from uuid import UUID, uuid4
 
 import pytest
@@ -645,6 +646,26 @@ def repo() -> FakeSupportRepository:
 @pytest.fixture
 def lookup() -> FakeLookup:
     return FakeLookup()
+
+
+class FakeMinimum:
+    """The general «Mínimo apoyado por proveedor» of the Ajuste de criterios."""
+
+    def __init__(self, value: Decimal = Decimal("0.13")) -> None:
+        self.value = value
+
+    async def supplier_minimum(self) -> Decimal:
+        return self.value
+
+
+class FakeScopeOptions:
+    """The scope values of the masters."""
+
+    def __init__(self, options: dict[str, Any] | None = None) -> None:
+        self.options = options or {}
+
+    async def scope_options(self) -> dict[str, Any]:
+        return self.options
 
 
 @pytest.fixture

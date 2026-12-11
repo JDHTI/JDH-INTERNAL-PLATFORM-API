@@ -236,7 +236,8 @@ FIELD_SPECS: tuple[FieldSpec, ...] = (
             "descuento",
             "costo apoyado",
         ),
-        help="Porcentaje (5 %, 0,05 o 5) o dinero, según el tipo de apoyo.",
+        help="Porcentaje (5 %, 0,05 o 5) o dinero, según el tipo de apoyo. En el % Margen "
+        "Garantizado es el margen garantizado óptimo, en puntos: 18 = 18 %.",
         core=True,
     ),
     FieldSpec(
@@ -279,15 +280,25 @@ FIELD_SPECS: tuple[FieldSpec, ...] = (
         "JDH.",
         core=True,
     ),
+    # The % Margen Garantizado's guaranteed margin. Since 2026-12-10 it is written as the
+    # «Valor apoyo» (one value column for every type) and kept equal to it; its own column is
+    # only read from older files.
     FieldSpec(
         "target_margin_pct",
-        "Margen garantizado",
+        "Margen garantizado óptimo",
         GROUP_BENEFIT,
         FRACTION,
-        ("margen objetivo", "margen optimo", "% margen optimo", "% margen garantizado"),
-        help="Obligatorio con % Margen Garantizado: el margen con el apoyo que el proveedor "
-        "garantiza al precio apoyado. En puntos, entre 0 y 99,99: 18 = 18 %.",
-        core=True,
+        (
+            "margen garantizado",
+            "margen objetivo",
+            "margen optimo",
+            "% margen optimo",
+            "% margen garantizado",
+            "margen garantizado optimo",
+        ),
+        help="Con % Margen Garantizado va en «Valor apoyo»: el margen con el apoyo que el "
+        "proveedor garantiza al precio apoyado. Esta columna se sigue leyendo en archivos "
+        "anteriores. En puntos, entre 0 y 99,99: 18 = 18 %.",
     ),
     FieldSpec(
         "supplier_min_margin_pct",
@@ -299,13 +310,16 @@ FIELD_SPECS: tuple[FieldSpec, ...] = (
             "margen minimo garantizado",
             "margen minimo garantizado proveedor",
             "excepcion margen proveedor",
+            "minimo garantizado proveedor",
         ),
-        help="Obligatorio con % Margen Garantizado: el margen sin apoyo al que se fija el precio "
-        "apoyado = costo / (1 − margen). El proveedor pone $ Apoyo = costo − precio apoyado × "
-        "(1 − margen garantizado). En puntos: 0,5 = 0,5 %, -5 = -5 %. Puede ser 0 o negativo "
-        "(excepción del proveedor) y debe ser menor que el Margen garantizado. Bajarlo se "
-        "pide como solicitud de margen proveedor. Distinto de la Excepción margen mínimo "
-        "autorizado JDH, que es rentabilidad que pierde JDH.",
+        help="Opcional, solo con % Margen Garantizado. Vacío = el «Mínimo apoyado por "
+        "proveedor» del Ajuste de criterios (13 % hoy). Es el margen mínimo de la línea en "
+        "cotización, liberación de pedidos y actualización de listas, y el margen sin apoyo "
+        "del precio apoyado = costo / (1 − margen); el proveedor pone $ Apoyo = costo − precio "
+        "apoyado × (1 − margen garantizado óptimo). En puntos: 0,5 = 0,5 %, -5 = -5 %. Puede "
+        "ser 0 o negativo y debe ser menor que el margen garantizado óptimo. Bajarlo para un "
+        "cliente se pide como solicitud de margen proveedor. Distinto de la Excepción margen "
+        "mínimo autorizado JDH, que es rentabilidad que pierde JDH.",
         core=True,
     ),
     FieldSpec(
@@ -496,7 +510,7 @@ FIELD_SPECS = tuple(
 FIELDS: dict[str, FieldSpec] = {spec.name: spec for spec in FIELD_SPECS}
 
 # Calc methods whose ``supplier_value`` is a fraction of something (typed as a percentage).
-PERCENT_METHODS = ("pct_costo", "pct_precio_lista", "puntos_margen", "pct_ventas")
+PERCENT_METHODS = ("pct_costo", "pct_precio_lista", "puntos_margen", "pct_ventas", "precio_neto")
 FRACTION_FIELDS = tuple(spec.name for spec in FIELD_SPECS if spec.type == FRACTION)
 
 
@@ -508,6 +522,8 @@ class MethodRule:
     requires: tuple[str, ...]
     shows: tuple[str, ...]
     help: str = ""
+    # What the «Valor apoyo» is in this type, when it is not plain support money or percent.
+    value_label: str | None = None
 
 
 _COMMON = ("reference_cost", "reference_list_price", "pack_factor", "value_unit")
@@ -544,22 +560,26 @@ METHOD_RULES: dict[str, MethodRule] = {
         _COMMON,
         "$ Costo apoyado pactado: $ Apoyo = costo − costo apoyado.",
     ),
+    # The value is the guaranteed optimal margin (2026-12-10); the supplier's minimum is
+    # optional (without it, the general «Mínimo apoyado por proveedor», 13 %).
     "precio_neto": MethodRule(
-        "none",
-        ("target_margin_pct", "supplier_min_margin_pct"),
+        "percent",
+        ("supplier_value",),
         (
             "reference_cost",
             "reference_list_price",
             "pack_factor",
             "value_unit",
-            "target_margin_pct",
             "supplier_min_margin_pct",
         ),
-        "% Margen Garantizado: precio apoyado = costo / (1 − margen mínimo proveedor); $ Apoyo "
-        "= costo − precio apoyado × (1 − margen garantizado). A ese precio el margen con el "
-        "apoyo es el garantizado, y es el precio mínimo de la línea. No lleva valor. Un margen "
-        "por debajo del mínimo del proveedor se pide como solicitud de margen proveedor (puede "
-        "ser 0 o negativo).",
+        "% Margen Garantizado: el valor es el margen garantizado óptimo. Precio apoyado = "
+        "costo / (1 − margen mínimo); $ Apoyo = costo − precio apoyado × (1 − margen "
+        "garantizado óptimo). El margen mínimo es el «Margen mínimo garantizado proveedor» "
+        "del apoyo o, si se deja vacío, el «Mínimo apoyado por proveedor» del Ajuste de "
+        "criterios (13 % hoy); es el margen mínimo en cotización, liberación de pedidos y "
+        "actualización de listas. Un mínimo más bajo para un cliente se pide como solicitud "
+        "de margen proveedor (puede ser 0 o negativo).",
+        "Margen garantizado óptimo",
     ),
     "puntos_margen": MethodRule(
         "percent",
@@ -645,6 +665,7 @@ def form_schema() -> dict[str, object]:
                 "requires_on_create": list(required_on_create(name)),
                 "shows": list(rule.shows),
                 "help": rule.help,
+                "value_label": rule.value_label,
             }
             for name, rule in METHOD_RULES.items()
         },

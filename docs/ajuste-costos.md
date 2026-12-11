@@ -53,6 +53,17 @@ negocio.
     Generales. En producción eran 1.305 apoyos con la lista 1, más 60 en MDE1/MDE3 y 16 en URA6.
   - Las actualizaciones de lista siguen con la familia de su lista.
 | `umbral_negociacion` | Puntos de margen bajo el objetivo que un precio puede bajar y pasar sin alerta (fracción: 0,01 = 1 punto) | `QUOTATIONS_MAX_POINTS_BELOW_TARGET` / 100 (1 punto) | 0 a 0,1 |
+| `minimo_apoyado_proveedor` | Mínimo apoyado por proveedor (2026-12-10): el margen mínimo de un % Margen Garantizado que no trae el suyo (fracción: 0,13 = 13 %) | 0,13 | 0 a 0,5 |
+
+- **Mínimo apoyado por proveedor** (BI, 2026-12-10): fija el precio apoyado de un % Margen
+  Garantizado sin «Margen mínimo garantizado proveedor» propio. Es su margen mínimo en
+  cotización, liberación de pedidos y actualización de listas. El apoyo que trae su propio
+  mínimo (puede ser negativo) usa el suyo.
+  - Se lee en vivo, cacheado 30 s. Un cambio llega a todos los apoyos sin mínimo propio en la
+    siguiente cotización, pedido o lista. Las cotizaciones guardadas no cambian hasta
+    refrescarse, y los meses de liquidación cerrados tampoco.
+  - Lo cambia quien gestiona este módulo (BI). Ver
+    [apoyos-proveedores.md](apoyos-proveedores.md).
 
 - **Valor por defecto:** mientras BI no fija un valor, el parámetro toma su valor por defecto. Por
   eso la migración no cambia nada.

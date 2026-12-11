@@ -52,14 +52,32 @@ del cliente: Market Apartadó, Masivo food, Mayoristas o Food service; ver
 | % Apoyo en Precio Lista | PL × % (su valor absoluto se resta al costo) | PL − $ Apoyo |
 | $ Apoyo en Costo / en Precio Lista | $ | PL − $ Apoyo |
 | $ Costo Apoyado | costo − $ costo apoyado | PL − $ Apoyo |
-| % Margen Garantizado (con margen mínimo del proveedor `s`, 2026-11-23) | costo − PA<sub>s</sub> × (1 − g), con PA<sub>s</sub> = costo / (1 − s): fijo | PL − $ Apoyo; precio mínimo PA<sub>s</sub> |
-| % Margen Garantizado sin `s` (guardados antes) | máx(0, costo − precio de venta × (1 − g)); sin precio de venta, al PL | PL |
+| % Margen Garantizado (margen mínimo `s`: el del apoyo o el general, 2026-12-10) | costo − PA<sub>s</sub> × (1 − g), con PA<sub>s</sub> = costo / (1 − s): fijo | PL − $ Apoyo; precio mínimo PA<sub>s</sub> |
 
-- **% Margen Garantizado con margen mínimo del proveedor** (2026-11-23). Es la regla vigente:
+- **% Margen Garantizado** (2026-11-23; ajustado el 2026-12-10). Es la regla vigente:
   - El apoyo lleva dos márgenes:
-    - el **margen garantizado** `g` (`target_margin_pct`, por ejemplo 18 %);
-    - el **margen mínimo garantizado proveedor** `s` (`supplier_min_margin_pct`, por ejemplo
-      13 %). Los dos son obligatorios al crear.
+    - el **margen garantizado óptimo** `g`. Desde el 2026-12-10 se escribe como el **Valor
+      apoyo** (`supplier_value`, por ejemplo 18 %), igual que el valor de los demás tipos. El
+      servicio lo mantiene igual a `target_margin_pct`, que siguen leyendo el cotizador, el
+      validador y la liquidación. Un PATCH o un archivo que solo trae `target_margin_pct` llena
+      el valor. La migración `0117` copió `g` al valor en los apoyos guardados. Este tipo nunca
+      usaba `supplier_value` en los cálculos;
+    - el **margen mínimo garantizado proveedor** `s` (`supplier_min_margin_pct`). Es
+      **opcional** desde el 2026-12-10. Vacío, se usa el **«Mínimo apoyado por proveedor»**
+      del Ajuste de criterios (`minimo_apoyado_proveedor`, 13 % mientras BI no lo cambie; ver
+      [ajuste-costos.md](ajuste-costos.md)). Ese valor se lee en vivo: si BI lo cambia, los
+      apoyos sin mínimo propio toman el nuevo desde la siguiente cotización, pedido o
+      actualización de lista. Las cotizaciones guardadas conservan sus precios hasta
+      refrescarse, y los meses de liquidación cerrados no cambian.
+  - `s` es el **margen mínimo de la línea** en cotización, liberación de pedidos y
+    actualización de listas. Las fuentes de apoyos lo llenan al leer los apoyos:
+    `SqlAlchemyAgreementSource` para el cotizador y el validador, y
+    `SqlAlchemySettlementMasters` para la liquidación. El maestro lo muestra en `derived`:
+    `supplier_min_margin_pct` dice cuál se usa y `supplier_min_margin_source` si es `propio` o
+    `general`.
+  - Sin mínimo propio, `g` debe ser mayor que el general. Si no, el proveedor no pondría nada y
+    el alta o la edición responden 422 en `supplier_value`. Con un mínimo propio, `g` debe ser
+    mayor que ese.
   - Con `s` se calcula el **precio apoyado**: PA = costo / (1 − s). El proveedor pone
     $ Apoyo = costo − PA × (1 − g) = costo × (g − s) / (1 − s), un monto fijo que no cambia con
     el precio de venta.
@@ -76,9 +94,11 @@ del cliente: Market Apartadó, Masivo food, Mayoristas o Food service; ver
     pierde JDH. Debe ser menor que `g`.
   - El precio apoyado sugerido es PL − $ Apoyo, como en los demás tipos, y nunca baja de PA.
   - En el validador la parte del costo es fija, (g − s) / (1 − s), y la línea debe llegar a `g`.
-  - Un apoyo guardado antes sin `s` sigue con la regla anterior, descrita abajo, hasta que se le
-    escriba `s`.
-- **% Margen Garantizado sin margen mínimo del proveedor** (BI, 2026-11-18; regla anterior): el proveedor garantiza el margen `g` a **cualquier**
+  - Desde el 2026-12-10 un apoyo sin `s` toma el general, así que la regla anterior, descrita
+    abajo, ya no aplica a ningún apoyo. Solo queda para quien lea un apoyo sin la fuente del
+    valor general.
+- **% Margen Garantizado sin margen mínimo del proveedor** (BI, 2026-11-18; regla anterior,
+  reemplazada por el mínimo general el 2026-12-10): el proveedor garantiza el margen `g` a **cualquier**
   precio de venta y pone lo que falte; no fija precio ni valor (`supplier_value` no se usa, solo
   `target_margin_pct`). El margen con apoyo queda en máx(margen sin apoyo, g). Ejemplo del
   usuario: vendido a 10.000 con margen 10 % (costo 9.000) y g = 14 % → el proveedor pone 400.
@@ -248,9 +268,13 @@ sola.
     la carga no depende de él.
 - Plantilla (`GET /bulk/template`), solo estas columnas y en este orden (BI, 2026-11-18): Clase
   apoyo, Tipo apoyo, Valor apoyo, Unidad valor, Excepción margen mínimo autorizado JDH, Margen
-  garantizado, Margen mínimo garantizado proveedor, Fecha Inicio, Fecha Fin, NIT Cliente,
-  Cliente, Sucursal, Grupo Empresarial, SKU JDH, SKU Proveedor, Regional, Unidad Negocio, Canal,
-  Bodega. Clase, Tipo y Unidad con lista desplegable; las columnas de fecha ya tienen formato
+  mínimo garantizado proveedor, Fecha Inicio, Fecha Fin, NIT Cliente, Cliente, Sucursal, Grupo
+  Empresarial, SKU JDH, SKU Proveedor, Regional, Unidad Negocio, Canal, Bodega.
+  - **Un solo valor** (2026-12-10): el Valor apoyo vale para todos los tipos. En el % Margen
+    Garantizado es su margen garantizado óptimo (18 = 18 %), así que la columna «Margen
+    garantizado» salió de la plantilla corta. Sigue en la completa como «Margen garantizado
+    óptimo» y se lee en los archivos que la traen.
+  - El Margen mínimo garantizado proveedor queda solo para ese tipo y es opcional (azul). Clase, Tipo y Unidad con lista desplegable; las columnas de fecha ya tienen formato
   `dd/mm/aaaa` y validación de fecha (también en la descarga con datos). `?groups=true` quita
   las columnas del cliente.
 - **Márgenes en la carga** (Daniel, 2026-12-07). Antes, `-0,5` en el Margen mínimo garantizado
@@ -262,9 +286,12 @@ sola.
     tal como se ve. Fuera de -100 %..100 % es error.
   - **Los demás porcentajes no cambian:** el Valor apoyo de un tipo en % y el % Apoyo JDH
     siguen leyendo `0,05` como 5 %.
-  - **Plantilla:** las tres columnas de margen de la plantilla corta tienen formato `0.00%` en
-    toda la columna y validación decimal. El Margen mínimo garantizado proveedor va entre
-    -99,99 % y 99,99 %; el Margen garantizado y la Excepción, entre 0 y 99,99 %.
+  - **Plantilla:** las columnas de margen de la plantilla corta (Excepción y Margen mínimo
+    garantizado proveedor) tienen formato `0.00%` en toda la columna y validación decimal. El
+    Margen mínimo garantizado proveedor va entre -99,99 % y 99,99 %; la Excepción, entre 0 y
+    99,99 %.
+  - **Valor apoyo del % Margen Garantizado** (2026-12-10): se lee como los demás porcentajes
+    del Valor apoyo (`18`, `18 %` o `0,18` = 18 %).
   - **Encabezados:** se reconocen con `%` o `(%)` (`Margen Mínimo Garantizado Proveedor (%)`,
     `% Margen garantizado`).
   - En un % Margen Garantizado, una columna `Margen mínimo` es el mínimo del proveedor.
@@ -277,9 +304,9 @@ sola.
     la subida por grupo;
   - **naranja**: obligatoria según el tipo, con una nota en el encabezado y la columna
     Obligatorio de la hoja Instrucciones;
-    - Valor apoyo: todos los tipos salvo Margen mínimo autorizado;
+    - Valor apoyo: todos los tipos salvo Margen mínimo autorizado (también el % Margen
+      Garantizado desde el 2026-12-10);
     - Excepción margen mínimo autorizado JDH: Margen mínimo autorizado;
-    - Margen garantizado y Margen mínimo garantizado proveedor: % Margen Garantizado;
   - **azul**: opcional. La fecha inicio es parte de la llave, pero vacía vale (sin inicio);
   - si el perfil fija el tipo, sus campos pasan a rojo.
 - **Bodegas promocionales (grupo 23)** en la carga (`promo_warehouses`):
@@ -293,14 +320,16 @@ sola.
     lista: el formulario tiene su propio control.
 - Con la columna Clase apoyo, una fila sin clase es error. Solo un archivo sin esa columna (el
   formato propio de un proveedor) deduce la clase.
-- El margen garantizado de un % Margen Garantizado (`target_margin_pct`) tiene su columna en la
-  plantilla corta desde el 2026-12-07, y la descarga con datos lo llena.
-  - **Archivo anterior sin la columna «Margen garantizado»:** el margen garantizado se lee de la
-    columna de la Excepción margen JDH.
-  - **Archivo con la columna:** la Excepción es una excepción JDH real, que vale en cualquier
-    tipo. Si «Margen garantizado» viene vacío, es error.
-  - **«Margen mínimo»:** igual, solo se toma como mínimo del proveedor si el archivo no tiene
-    la columna «Margen mínimo garantizado proveedor».
+- El margen garantizado de un % Margen Garantizado va en el Valor apoyo desde el 2026-12-10, y
+  la descarga con datos lo trae ahí.
+  - **Archivo del 2026-12-07 con la columna «Margen garantizado»:** se sigue leyendo; si el
+    Valor apoyo viene vacío, ese margen lo llena.
+  - **La Excepción es siempre una excepción JDH real**, que vale en cualquier tipo. Los archivos
+    de antes del 2026-12-07 traían el margen garantizado en la columna de la Excepción y un
+    precio en el Valor apoyo. Ya no se leen así porque sus encabezados son los mismos de la
+    plantilla de hoy: el precio sale como error en el Valor apoyo (fuera de rango).
+  - **«Margen mínimo»:** solo se toma como mínimo del proveedor si el archivo no tiene la
+    columna «Margen mínimo garantizado proveedor».
 - **Derivados de los maestros** (carga simulada y aplicada, alta manual y descarga con datos):
   - desde el NIT: nombre del cliente y grupo empresarial (los del maestro, no los escritos).
     La sucursal debe ser una del NIT: `1`, `1.0` y `001` son la misma, y se guarda como `001`.
@@ -463,7 +492,7 @@ cotizador (`salespeople`):
 | `POST /supplier-supports/search` | Filtrado dinámico (abajo) |
 | `POST /supplier-supports/summary` | Conteos por estado de la misma búsqueda (los KPI) |
 | `GET /supplier-supports/search/fields` | Campos, operadores y valores permitidos |
-| `GET /supplier-supports/catalogs` | Vocabularios y regionales, unidades, canales y programas en uso |
+| `GET /supplier-supports/catalogs` | Vocabularios, programas en uso y las opciones del alcance desde los maestros: `regionals` (C.O. de facturación), `business_units` y `channels` de los clientes activos, más los que ya usa algún apoyo; `warehouses` (`{code, name, co}`, de `sales_warehouses`); `supplier_minimum` (el Mínimo apoyado por proveedor vigente). Antes solo traía los valores ya usados por algún apoyo (2026-12-10) |
 | `POST /supplier-supports` | Crear (ligado a proveedor, producto y cliente reales) |
 | `POST /supplier-supports/batch` | Hasta 500; se validan todos antes de guardar alguno |
 | `GET /supplier-supports/{id}` | Detalle con nombres, vigencia, conflictos y derivados |
@@ -587,11 +616,10 @@ al subir.
 | --- | --- |
 | `Clase apoyo` | Apoyo táctico, Actividad descuento temporal o Excepción margen JDH (lista). Vacía se deduce |
 | `Tipo apoyo` | Los seis tipos de las reglas v2 (lista) |
-| `Valor apoyo` | El valor según el tipo |
+| `Valor apoyo` | El valor según el tipo; en el % Margen Garantizado, el margen garantizado óptimo (2026-12-10) |
 | `Unidad valor` | Unidad o Caja (lista); la caja se divide por el factor de empaque del maestro |
 | `Excepción margen mínimo autorizado JDH` | Obligatoria en la Excepción margen JDH; en los demás, opcional: da el precio apoyado mínimo |
-| `Margen garantizado` | Obligatoria con % Margen Garantizado |
-| `Margen mínimo garantizado proveedor` | Obligatoria con % Margen Garantizado; puede ser 0 o negativo y menor que el garantizado |
+| `Margen mínimo garantizado proveedor` | Solo % Margen Garantizado, opcional (vacía = el Mínimo apoyado por proveedor del Ajuste de criterios, 13 %); puede ser 0 o negativo y menor que el Valor apoyo |
 | `Fecha Inicio`, `Fecha Fin` | Formato de fecha ya aplicado. Fecha Fin vacía o `INDEFINIDO` = sin fin. La fecha inicio es parte de la llave |
 | `NIT Cliente`, `Cliente` | Vacío = todos los clientes. El nombre sale del maestro si se deja vacío |
 | `Sucursal` | Vacía = todas |

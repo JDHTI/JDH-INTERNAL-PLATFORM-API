@@ -315,6 +315,10 @@ class DerivedResponse(BaseModel):
     # True when the supported cost is above today's DWH cost (or the value is negative): the
     # support brings no money at this cost and the figures count it as 0.
     support_above_cost: bool = False
+    # % Margen Garantizado: the supplier's minimum margin in use and where it comes from:
+    # ``propio`` (the support's) or ``general`` (the Ajuste de criterios', 2026-12-10).
+    supplier_min_margin_pct: Decimal | None = None
+    supplier_min_margin_source: str | None = None
 
 
 class DwhCostResponse(BaseModel):
@@ -665,8 +669,9 @@ async def catalogs(
     _: Principal = _principal,
     service: SupplierSupportService = _service,
 ) -> dict[str, Any]:
-    """Closed vocabularies (classes and their types, statuses, labels) and the regions, units
-    and channels in use."""
+    """Closed vocabularies (classes and their types, statuses, labels), the regionals, business
+    units and channels of the customer master (plus any a support already uses), the
+    warehouses of the master and the general «Mínimo apoyado por proveedor»."""
 
     return await service.catalogs()
 

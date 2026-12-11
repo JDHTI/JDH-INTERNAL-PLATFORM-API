@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 from datetime import date, datetime
+from decimal import Decimal
 from typing import Any, Protocol
 from uuid import UUID
 
@@ -252,3 +253,17 @@ class Calendar(Protocol):
     """Business calendar."""
 
     def today(self) -> date: ...
+
+
+class SupplierMinimumSource(Protocol):
+    """The general «Mínimo apoyado por proveedor» of the Ajuste de criterios (2026-12-10):
+    the supplier's minimum margin of a % Margen Garantizado that brings none of its own."""
+
+    async def supplier_minimum(self) -> Decimal: ...
+
+
+class ScopeOptionsSource(Protocol):
+    """The values a support's scope may take, from the masters (2026-12-10): regionals,
+    business units and channels of the active customers, and the warehouses."""
+
+    async def scope_options(self) -> dict[str, Any]: ...

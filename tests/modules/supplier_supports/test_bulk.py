@@ -68,7 +68,8 @@ async def test_unknown_masters_and_rule_errors_name_their_field(bulk, manager) -
     rows = (
         "tactico_cliente,pct_costo,5%,1128,123,01/10/2026,\n"  # unknown client
         "tactico_cliente,pct_costo,5%,1128,,01/10/2026,01/09/2026\n"  # ends before it starts
-        "tactico_cliente,precio_neto,5000,1128,,01/10/2026,\n"  # net price needs the margin
+        # A guaranteed margin's value is the margin (2026-12-10): 5000 % is out of range.
+        "tactico_cliente,precio_neto,5000,1128,,01/10/2026,\n"
     )
 
     report = await load(bulk, manager, header + rows, supplier_code="233")
@@ -76,7 +77,7 @@ async def test_unknown_masters_and_rule_errors_name_their_field(bulk, manager) -
     assert [(issue.row_number, issue.field) for issue in report.errors] == [
         (2, "customer_nit"),
         (3, "valid_to"),
-        (4, "target_margin_pct"),
+        (4, "supplier_value"),
     ]
 
 
@@ -299,7 +300,7 @@ async def test_template_follows_the_profile_layout(profiles, manager) -> None:
         "Valor apoyo",
         "Unidad valor",
         "Excepción margen mínimo autorizado JDH",
-        "Margen garantizado",
+        # The guaranteed margin is the «Valor apoyo» since 2026-12-10.
         "Margen mínimo garantizado proveedor",
         "Fecha Inicio",
         "Fecha Fin",

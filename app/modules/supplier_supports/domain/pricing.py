@@ -22,12 +22,14 @@ of the product master (a missing factor counts as 1, the SKU itself is the box).
 - **Recomposed margin** = (PA − Costo + $Apoyo) / PA.
 - **Minimum supported price** (JDH's authorized minimum margin ``m``, an exception) =
   (Costo − $Apoyo) / (1 − m); for $ Costo Apoyado that is $CostoApoyado / (1 − m).
-- **% Margen Garantizado** (BI, 2026-11-18): the supplier guarantees the margin %MG whatever
-  the price; it pays what is missing to reach it at the price actually sold, so the margin
-  with the support is max(margin without it, %MG). It has no value of its own
-  (``supplier_value`` is not used). Without a sale price (the master, the preview) it is shown
-  at the list price: PA = PL, $ Apoyo = max(0, Costo − PL × (1 − %MG)), recomposed margin =
-  max(optimal margin, %MG), and there is no minimum price.
+- **% Margen Garantizado** (BI, 2026-11-18): the supplier guarantees the margin %MG (the
+  «Margen garantizado óptimo», written as the support's value since 2026-12-10, kept equal to
+  ``target_margin_pct``). With the supplier's minimum margin ``m`` the supported price is
+  Costo / (1 − m) and the supplier pays Costo − PA × (1 − %MG). ``m`` is the support's own
+  minimum or, without one, the general «Mínimo apoyado por proveedor» (13 %,
+  :func:`supplier_minimum`). Only a support read without that general value (an old caller)
+  is an open guarantee: shown at the list price, PA = PL, $ Apoyo = max(0, Costo − PL ×
+  (1 − %MG)), recomposed margin = max(optimal margin, %MG), and no minimum price.
 
 Example (BI): cost 4.920, PL 6.000, 10 % on the list price → $Apoyo 600, PA 5.400,
 recomposed margin (5.400 − 4.920 + 600) / 5.400 = 20 %.
@@ -49,6 +51,21 @@ MONEY_METHODS = ("valor_unidad", "valor_precio_lista", "costo_neto")
 GUARANTEED_METHOD = "precio_neto"
 # Types that bring supplier money per unit.
 AMOUNT_METHODS = ("pct_costo", "pct_precio_lista", *MONEY_METHODS, GUARANTEED_METHOD)
+
+
+def supplier_minimum(
+    calc_method: str | None, own: Decimal | None, general: Decimal | None
+) -> Decimal | None:
+    """The supplier's minimum margin a support works with (BI, 2026-12-10).
+
+    A % Margen Garantizado with its own minimum (which may be 0 or negative) uses it; one
+    without takes the general «Mínimo apoyado por proveedor» of the Ajuste de criterios (13 %
+    unless BI changes it). The other types have none.
+    """
+
+    if calc_method != GUARANTEED_METHOD:
+        return own
+    return own if own is not None else general
 
 
 def guaranteed_amount(
@@ -237,6 +254,7 @@ def derive(
     dwh_unit_cost: Decimal | None = None,
     product_margin: Decimal | None = None,
     product_pack_factor: Decimal | None = None,
+    general_supplier_minimum: Decimal | None = None,
 ) -> Derived:
     """Compute the derived amounts, prices and margins of a support, per inventory unit.
 
@@ -251,13 +269,22 @@ def derive(
         product_margin (Decimal | None): The product's optimal margin for the customer.
         product_pack_factor (Decimal | None): Units per box in the product master; the
             support's own factor is used only when the product is unknown.
+        general_supplier_minimum (Decimal | None): The general «Mínimo apoyado por
+            proveedor», for a % Margen Garantizado without its own minimum.
 
     Returns:
         Derived: Whatever can be computed with the references available.
     """
 
     pack = pack_of(product_pack_factor if product_pack_factor is not None else data.pack_factor)
-    data = replace(data, pack_factor=pack)
+    own_minimum = data.supplier_min_margin_pct
+    data = replace(
+        data,
+        pack_factor=pack,
+        supplier_min_margin_pct=supplier_minimum(
+            data.calc_method, data.supplier_min_margin_pct, general_supplier_minimum
+        ),
+    )
     basis = None
     cost = per_unit(data.reference_cost, data.value_unit, pack)
     if cost is not None:
@@ -347,4 +374,12 @@ def derive(
         # Disabled (BI, 2026-11-17): the client's discount is not shown for now.
         customer_discount_pct=None,
         support_above_cost=above_cost,
+        supplier_min_margin_pct=(
+            data.supplier_min_margin_pct if method == GUARANTEED_METHOD else None
+        ),
+        supplier_min_margin_source=(
+            None
+            if method != GUARANTEED_METHOD or data.supplier_min_margin_pct is None
+            else ("propio" if own_minimum is not None else "general")
+        ),
     )

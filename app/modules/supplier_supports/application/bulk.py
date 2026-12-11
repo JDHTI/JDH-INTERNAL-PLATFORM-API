@@ -1099,18 +1099,11 @@ class SupportBulkService:
         ):
             # The short template has one margin column: for a minimum margin it is that margin.
             values["min_margin_pct"] = values["supported_margin_pct"]
-        # Stand-ins of a % Margen Garantizado, only for a file without the field's own column:
-        # with it (blank), the Excepción is a real JDH exception, which any type may carry
-        # (2026-12-07), and the missing guaranteed margin is an error.
-        if (
-            values.get("calc_method") == "precio_neto"
-            and "target_margin_pct" not in columns
-            and values.get("target_margin_pct") is None
-            and values.get("supported_margin_pct") is not None
-        ):
-            # Files from before the «Margen garantizado» column (2026-12-07) had it in the
-            # Excepción column.
-            values["target_margin_pct"] = values.pop("supported_margin_pct")
+        # A % Margen Garantizado's guaranteed margin is its «Valor apoyo» (2026-12-10; a file
+        # with the 2026-12-07 «Margen garantizado» column still fills it). The Excepción
+        # column is always a real JDH exception, which any type may carry: the files from before
+        # 2026-12-07, with the guaranteed margin there, are no longer read that way (their
+        # headers are the same as today's template's).
         if (
             values.get("calc_method") == "precio_neto"
             and "supplier_min_margin_pct" not in columns
