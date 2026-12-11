@@ -173,6 +173,9 @@ _SORT_COLUMNS = {
 
 S = MainListStockModel
 _CHUNK = 2000
+# The fields with a facet (``_base(without=...)``).
+SUPPLIER = "supplier"
+CATEGORY = "category"
 
 
 class WarehouseStockRow(Protocol):
@@ -291,7 +294,13 @@ class SqlAlchemyBoardRepository:
             ).all()
         return [_quotation(row) for row in rows]
 
-    def _base(self, quotation_ids: Sequence[UUID], board: BoardFilter) -> list:
+    def _base(
+        self, quotation_ids: Sequence[UUID], board: BoardFilter, without: str | None = None
+    ) -> list:
+        """The conditions of the filter but the chip, the trend and «sin precio»;
+        ``without`` (``supplier`` or ``category``) leaves out that field's own filters, for
+        its facet."""
+
         conditions = [L.quotation_id.in_(list(quotation_ids))]
         if board.warehouses:
             # Only the lists that have one of the warehouses (2026-11-26).
@@ -320,11 +329,75 @@ class SqlAlchemyBoardRepository:
                     L.description.ilike(pattern, escape="\\"),
                 )
             )
-        if board.suppliers:
-            conditions.append(L.supplier_name.in_(list(board.suppliers)))
-        if board.categories:
-            conditions.append(L.category.in_(list(board.categories)))
+        if without != SUPPLIER:
+            if board.suppliers:
+                conditions.append(L.supplier_name.in_(list(board.suppliers)))
+            if board.exclude_suppliers:
+                # «Todos menos» (2026-12-11): a row without a supplier stays.
+                conditions.append(
+                    or_(
+                        L.supplier_name.is_(None),
+                        L.supplier_name.not_in(list(board.exclude_suppliers)),
+                    )
+                )
+        if without != CATEGORY:
+            if board.categories:
+                conditions.append(L.category.in_(list(board.categories)))
+            if board.exclude_categories:
+                conditions.append(
+                    or_(
+                        L.category.is_(None),
+                        L.category == "",
+                        L.category.not_in(list(board.exclude_categories)),
+                    )
+                )
         return conditions
+
+    async def facets(
+        self, quotation_ids: Sequence[UUID], board: BoardFilter
+    ) -> tuple[list[tuple[str, int]], list[tuple[str, int]]]:
+        """The suppliers and the categories of the filter's rows with how many rows each
+        (2026-12-11, chained filters), sorted by value, only the ones with rows. Each is
+        counted under every filter but its own field's (included or left out), the way
+        :meth:`rows` counts ``total``."""
+
+        if not quotation_ids:
+            return [], []
+        facets = _facets(board)
+        async with self.database.session_factory() as session:
+            suppliers = (
+                await session.execute(
+                    select(L.supplier_name, func.count())
+                    .select_from(L)
+                    .join(Q, Q.id == L.quotation_id)
+                    .where(
+                        *self._base(quotation_ids, board, SUPPLIER),
+                        *facets,
+                        L.supplier_name.is_not(None),
+                    )
+                    .group_by(L.supplier_name)
+                    .order_by(L.supplier_name)
+                )
+            ).all()
+            categories = (
+                await session.execute(
+                    select(L.category, func.count())
+                    .select_from(L)
+                    .join(Q, Q.id == L.quotation_id)
+                    .where(
+                        *self._base(quotation_ids, board, CATEGORY),
+                        *facets,
+                        L.category.is_not(None),
+                        L.category != "",
+                    )
+                    .group_by(L.category)
+                    .order_by(L.category)
+                )
+            ).all()
+        return (
+            [(str(value), int(count)) for value, count in suppliers if count],
+            [(str(value), int(count)) for value, count in categories if count],
+        )
 
     async def rows(
         self, quotation_ids: Sequence[UUID], board: BoardFilter, page: int, size: int

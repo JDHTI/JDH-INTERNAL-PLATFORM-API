@@ -78,6 +78,27 @@ class BoardFilter:
     # The least change that makes a row «sube» or «baja» (:data:`MIN_INCREASE`); the service
     # puts the Ajuste de criterios' value.
     variation: Decimal = MIN_INCREASE
+    # «Todos menos» (2026-12-11): the suppliers and categories left out. A row without a
+    # supplier or a category stays.
+    exclude_suppliers: tuple[str, ...] = ()
+    exclude_categories: tuple[str, ...] = ()
+
+
+@dataclass(frozen=True)
+class FacetValue:
+    """An option of a filter with the rows it would show."""
+
+    value: str
+    count: int
+
+
+@dataclass(frozen=True)
+class BoardFacets:
+    """The suppliers and categories of the rows of a filter (2026-12-11, chained filters):
+    each one counted under every filter but its own field."""
+
+    suppliers: tuple[FacetValue, ...]
+    categories: tuple[FacetValue, ...]
 
 
 @dataclass(frozen=True)
@@ -178,11 +199,13 @@ __all__ = [
     "TRENDS",
     "SORTS",
     "TARGET_TOLERANCE",
+    "BoardFacets",
     "BoardFilter",
     "BoardKey",
     "BoardList",
     "BoardPage",
     "BoardRow",
+    "FacetValue",
     "IncreaseInfo",
     "WarehouseStock",
 ]

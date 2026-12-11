@@ -460,6 +460,7 @@ Agregar una `Rule` en `app/core/rate_policy.py` y regenerar la tabla de abajo co
 | `GET` | `/v1/price-list-updates/loads` | `read` |  |
 | `GET` | `/v1/price-list-updates/main` | `read` |  |
 | `POST` | `/v1/price-list-updates/main/apply` | `relaxed` |  |
+| `GET` | `/v1/price-list-updates/main/facets` | `read` |  |
 | `GET` | `/v1/price-list-updates/main/keys` | `read` |  |
 | `PUT` | `/v1/price-list-updates/main/note` | `relaxed` |  |
 | `PUT` | `/v1/price-list-updates/main/prices` | `relaxed` |  |
