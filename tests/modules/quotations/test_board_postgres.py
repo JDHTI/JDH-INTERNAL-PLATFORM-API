@@ -197,9 +197,7 @@ async def test_the_trend_and_the_rows_without_a_list_price(
             assert len((await skus(categories=(value,)))[0]) == count
         first = suppliers[0][0]
         # The supplier facet ignores the supplier filters; the category one follows them.
-        assert (await board.facets([quotation_id], BoardFilter(suppliers=(first,))))[
-            0
-        ] == suppliers
+        assert (await board.facets([quotation_id], BoardFilter(suppliers=(first,))))[0] == suppliers
         # «Con existencia» (on by default) leaves out what the sync read at 0; off, it shows.
         await board.set_stock(quotation_id, {"2537": (Decimal(5), Decimal(5))})
         assert (await skus())[0] == ["2537"]
