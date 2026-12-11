@@ -63,7 +63,7 @@ jobs:
   # The runner lives on the intranet server and connects out to GitHub, so the server opens no
   # port for this. Setup: docs/deploy.md.
   deploy:
-    name: Desplegar en intranet.jdh.com.co
+    name: Desplegar en pipol.jdh.com.co
     needs: [quality]
     if: github.ref == 'refs/heads/master' && github.event_name == 'push'
     runs-on: [self-hosted, internal-platform-api]

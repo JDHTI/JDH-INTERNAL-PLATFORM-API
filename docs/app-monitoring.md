@@ -10,13 +10,15 @@ los aplicativos y el datawarehouse.
 La tabla `app_mon_aplicativos` (migración `0024_app_monitoring`) se edita desde las
 pantallas: se agregan, cambian o apagan aplicativos sin desplegar. La migración
 registra tres, y `0053_app_monitoring_jdh_com_co` los pasó de `*.jdh.local` al
-dominio `*.jdh.com.co` (solo los que seguían con la URL sembrada):
+dominio `*.jdh.com.co` (solo los que seguían con la URL sembrada).
+`0118_app_monitoring_pipol` movió después la fila `intranet` a `pipol.jdh.com.co`, con la misma
+condición:
 
 | Slug | Aplicativo | API | UI |
 |---|---|---|---|
 | `app-proveedores` | App Proveedores | `https://app-proveedores.jdh.com.co/api/health` | `https://app-proveedores.jdh.com.co/` |
 | `catalogo` | Catálogo (Tienda) | `https://tienda.jdh.com.co/api/health` | `https://tienda.jdh.com.co/` |
-| `intranet` | Intranet | `https://intranet.jdh.com.co/api/health` | `https://intranet.jdh.com.co/` |
+| `intranet` | Intranet | `https://pipol.jdh.com.co/api/health` | `https://pipol.jdh.com.co/` |
 
 Cada aplicativo tiene `url_base` (solo el servidor), `ruta_health`, `ruta_ui`,
 `verificar_ui`, `habilitado`, `verificar_tls`, `timeout_s` (10) y

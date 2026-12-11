@@ -19,7 +19,7 @@ export PLATFORM_API_ENV=${PLATFORM_API_ENV:-$HOME/apps/platform/api.env}
 }
 # Compose interpolates the passwords of the dependencies from the shell.
 set -a; . "$PLATFORM_API_ENV"; set +a
-export PUBLIC_HOST=${PUBLIC_HOST:-intranet.jdh.com.co}
+export PUBLIC_HOST=${PUBLIC_HOST:-pipol.jdh.com.co}
 export EDGE_NETWORK=${EDGE_NETWORK:-intranet-jdh_default}
 # TLS for *.jdh.com.co ends at the infrastructure proxy, which forwards plain HTTP to this
 # server's Caddy: the check takes that same hop.
