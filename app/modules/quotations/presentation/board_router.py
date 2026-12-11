@@ -96,6 +96,9 @@ class BoardOverviewResponse(BaseModel):
     sync_enabled: bool = False
     # Every warehouse of the main lists, in list order: the options of the warehouse filter.
     warehouses: list[str] = []
+    # The least change of the current price that makes a row «sube» or «baja» (0.01 is 1 %,
+    # Ajuste de criterios ``umbral_variacion_listas``): less is «estable».
+    variation_threshold: Decimal = Decimal("0.01")
 
 
 class WarehouseStockResponse(BaseModel):
@@ -312,6 +315,7 @@ async def overview(
         sync=_sync(result.sync),
         sync_enabled=result.sync_enabled,
         warehouses=list(result.warehouses),
+        variation_threshold=result.variation,
     )
 
 
@@ -385,14 +389,17 @@ async def rows(
 ) -> BoardPageResponse:
     """Rows of every main list (or the chosen ``lists``), filtered and sorted.
 
-    ``trend`` (2026-11-26): ``sube`` when the current price is under the floor; the floor is
-    the row's minimum price (2026-12-02): the highest cost at the minimum margin, net of the
+    ``trend`` (2026-11-26): ``sube`` when the current price is under the floor by at least
+    ``variation_threshold`` of ``GET /main`` (2026-12-11, 1 % unless BI changes it); the floor
+    is the row's minimum price (2026-12-02): the highest cost at the minimum margin, net of the
     supplier's support. A row without a current price or a minimum price is in none. The
     «alza» chip is ``sube``. At or over the floor (2026-12-09): ``transicion`` when the price
     would go down but waits for an old dearer lot (``cost_transition``: the inventory cost
     more than ``QUOTATIONS_COST_CONVERGENCE_PCT`` over the quotation), its suggestion keeps
     the current price; else ``baja`` when the margin with support is more than half a point
-    over the target (the «encima» chip); else ``estable``. Each row brings ``increase``, the
+    over the target (the «encima» chip) and the optimal price is at least the threshold under
+    the current one; else ``estable`` (a row under the floor by less than the threshold
+    too). Each row brings ``increase``, the
     SKU's latest supplier price increase (date, costs, variation and reason).
     ``without_list_price`` keeps only the rows on the list without a price. ``not_listed``
     (2026-12-02) keeps only the rows pending to be assigned to their list: active SKUs in

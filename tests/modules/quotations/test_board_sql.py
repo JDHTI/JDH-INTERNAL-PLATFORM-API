@@ -93,6 +93,23 @@ async def test_the_board_hides_rows_without_stock_and_small_rises_are_no_alza() 
     floor = "quotation_lines.last_price < quotation_lines.min_price"
     assert floor in page and "new_price" not in page.split("WHERE", 1)[1]
     assert "ceil(" not in page
+    # 2026-12-11: and the minimum price at least the threshold (1 %) over the current one.
+    gap = "quotation_lines.min_price - quotation_lines.last_price >= quotation_lines.last_price *"
+    assert gap in page
+
+
+async def test_the_trends_take_the_threshold_of_the_filter() -> None:
+    """The threshold BI sets reaches the SQL of «sube» and «baja» as a bound value."""
+
+    database = _Database()
+    repository = SqlAlchemyBoardRepository(database)
+
+    await repository.rows([uuid4()], BoardFilter(trend="baja", variation=Decimal("0.02")), 1, 9)
+
+    compiled = database.statements[-1][0].compile(dialect=postgresql.dialect())
+    page = str(compiled)
+    assert "quotation_lines.last_price - quotation_lines.optimal_price >=" in page
+    assert Decimal("0.02") in compiled.params.values()
 
 
 async def test_the_stock_filter_can_be_turned_off() -> None:

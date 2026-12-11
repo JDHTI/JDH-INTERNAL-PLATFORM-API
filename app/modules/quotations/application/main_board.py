@@ -74,6 +74,12 @@ class SyncRuns(Protocol):
     async def latest(self, job: str) -> JobRun | None: ...
 
 
+class VariationSource(Protocol):
+    """The Ajuste de criterios' least change that makes a row «sube» or «baja»."""
+
+    async def list_variation(self) -> Decimal: ...
+
+
 class BoardRepository(Protocol):
     async def current_updates(self, kind: str) -> list[Quotation]: ...
 
@@ -105,6 +111,8 @@ class BoardOverview:
     sync_enabled: bool = False
     # Every warehouse of the main lists (the warehouse filter).
     warehouses: tuple[str, ...] = ()
+    # The least change that makes a row «sube» or «baja» (Ajuste de criterios).
+    variation: Decimal = board.MIN_INCREASE
 
 
 @dataclass(frozen=True)
@@ -159,6 +167,7 @@ class MainBoardService:
         jobs_enabled: bool = False,
         request_run: Callable[[UUID], None] | None = None,
         sales_timeout: float = SYNC_SALES_TIMEOUT,
+        variation: VariationSource | None = None,
     ) -> None:
         """Create the service.
 
@@ -172,6 +181,8 @@ class MainBoardService:
             jobs_enabled (bool): Whether the background worker runs (``JOBS_ENABLED``).
             request_run (Callable[[UUID], None] | None): Hands a queued run to the worker.
             sales_timeout (float): Seconds the last sales of one list may take in the sync.
+            variation (VariationSource | None): The Ajuste de criterios' least change that
+                makes a row «sube» or «baja»; without it, :data:`board.MIN_INCREASE`.
         """
 
         self.quotations = quotations
@@ -182,6 +193,14 @@ class MainBoardService:
         self.jobs_enabled = jobs_enabled
         self.request_run = request_run
         self.sales_timeout = sales_timeout
+        self.variation = variation
+
+    async def list_variation(self) -> Decimal:
+        """The least change that makes a row «sube» or «baja», as BI set it."""
+
+        if self.variation is None:
+            return board.MIN_INCREASE
+        return await self.variation.list_variation()
 
     @property
     def codes(self) -> tuple[str, ...]:
@@ -259,6 +278,7 @@ class MainBoardService:
             latest,
             self.jobs_enabled,
             warehouses=self.warehouses,
+            variation=await self.list_variation(),
         )
 
     @property
@@ -388,7 +408,9 @@ class MainBoardService:
             )
         await self.repository.set_stock(quotation.id, stock, found)
 
-    def _checked(self, filters: BoardFilter) -> BoardFilter:
+    async def _checked(self, filters: BoardFilter) -> BoardFilter:
+        """The filter validated, with the threshold BI set for «sube» and «baja»."""
+
         if filters.chip is not None and filters.chip not in board.CHIPS:
             raise InvalidInputError("Filtro desconocido")
         if filters.trend is not None and filters.trend not in board.TRENDS:
@@ -401,7 +423,7 @@ class MainBoardService:
         strange = [code for code in filters.warehouses if code not in self.warehouses]
         if strange:
             raise InvalidInputError(f"La bodega {strange[0]} no es de una lista principal")
-        return filters
+        return replace(filters, variation=await self.list_variation())
 
     async def rows(
         self, principal: Principal, filters: BoardFilter, page: int, size: int
@@ -416,7 +438,7 @@ class MainBoardService:
         await self._require(principal)
         if page < 1 or not 1 <= size <= board.MAX_PAGE_SIZE:
             raise InvalidInputError(f"Página inválida; el tamaño máximo es {board.MAX_PAGE_SIZE}")
-        filters = self._checked(filters)
+        filters = await self._checked(filters)
         current = await self._current()
         by_id = {item.id: item for item in current.values()}
         rows, total_rows, counts = await self.repository.rows(list(by_id), filters, page, size)
@@ -506,7 +528,7 @@ class MainBoardService:
         await self._require(principal)
         current = await self._current()
         return await self.repository.keys(
-            [item.id for item in current.values()], self._checked(filters)
+            [item.id for item in current.values()], await self._checked(filters)
         )
 
     async def _groups(self, keys: Sequence[BoardKey]) -> dict[UUID, list[str]]:

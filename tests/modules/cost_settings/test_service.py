@@ -10,6 +10,7 @@ from app.core.errors import ConflictError, ForbiddenError, InvalidInputError, No
 from app.modules.cost_settings.domain.entities import (
     FACTOR_GENERAL,
     FACTOR_WHOLESALE,
+    LIST_VARIATION,
     SUPPLIER_MINIMUM,
     THRESHOLD,
 )
@@ -96,6 +97,24 @@ async def test_the_supplier_minimum_is_13_until_bi_changes_it(settings) -> None:
     assert await settings.supplier_minimum() == Decimal("0.12")
     with pytest.raises(InvalidInputError, match="entre 0 y 0.5"):
         await settings.set_parameters(manager, {SUPPLIER_MINIMUM: "0.6"})
+
+
+async def test_the_list_variation_threshold_is_1_until_bi_changes_it(settings) -> None:
+    """The «Umbral de variación de listas» (2026-12-11): under 1 % of the current price a row
+    of Listas principales is neither «sube» nor «baja»; from 0 to 10 %."""
+
+    manager = person(COST_MANAGER)
+    overview = await settings.overview(manager)
+    shown = {item.spec.key: item for item in overview.parameters}[LIST_VARIATION]
+
+    assert shown.value == Decimal("0.01") and shown.is_default and shown.spec.unit == "margen"
+    assert await settings.list_variation() == Decimal("0.01")
+
+    await settings.set_parameters(manager, {LIST_VARIATION: "0.02"}, "Umbral de 2 %")
+
+    assert await settings.list_variation() == Decimal("0.02")
+    with pytest.raises(InvalidInputError, match="entre 0 y 0.1"):
+        await settings.set_parameters(manager, {LIST_VARIATION: "0.2"})
 
 
 async def test_only_managers_change_and_readers_only_read(settings) -> None:
