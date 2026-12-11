@@ -77,6 +77,7 @@ class SupportData:
     supported_margin_pct: Decimal | None = None
     # % Margen Garantizado: the supplier's minimum margin; the supported price is the cost at
     # it, and the supplier pays up to the guaranteed margin (may be negative, 2026-11-23).
+    # Optional since 2026-12-10: without it, the general «Mínimo apoyado por proveedor».
     supplier_min_margin_pct: Decimal | None = None
     pack_factor: Decimal | None = None
     reference_cost: Decimal | None = None
@@ -217,6 +218,11 @@ class Derived:
     # The supported cost is above today's cost (or the value is negative): the support brings
     # no money at this cost and counts as 0.
     support_above_cost: bool = False
+    # % Margen Garantizado: the supplier's minimum margin in use (2026-12-10), the support's
+    # own or the general «Mínimo apoyado por proveedor»; ``supplier_min_margin_source`` says
+    # which (``propio`` / ``general``).
+    supplier_min_margin_pct: Decimal | None = None
+    supplier_min_margin_source: str | None = None
 
 
 @dataclass(frozen=True)

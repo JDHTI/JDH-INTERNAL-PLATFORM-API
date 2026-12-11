@@ -14,6 +14,8 @@ from app.modules.commercial_masters.infrastructure.models import (
     CustomerModel,
     ProductModel,
 )
+from app.modules.supplier_supports.domain.ports import SupplierMinimumSource
+from app.modules.supplier_supports.domain.pricing import supplier_minimum
 from app.modules.supplier_supports.infrastructure.models import (
     InternalSupportRequestItemModel,
     SupplierSupportModel,
@@ -40,8 +42,18 @@ def _text(value) -> str | None:
 class SqlAlchemySettlementMasters:
     """Supports, products and customers from PostgreSQL."""
 
-    def __init__(self, database: Database) -> None:
+    def __init__(self, database: Database, minimum: SupplierMinimumSource | None = None) -> None:
+        """Create the source.
+
+        Args:
+            database (Database): Shared database resource.
+            minimum (SupplierMinimumSource | None): The general «Mínimo apoyado por
+                proveedor» (2026-12-10): a % Margen Garantizado without its own minimum is
+                settled with it, as the quoter priced it. A closed month keeps its figures.
+        """
+
         self.database = database
+        self.minimum = minimum
 
     async def supports(self, start: date, following: date) -> list[SettlementSupport]:
         """The supports that may pay something in the month: the settled classes, funded by
@@ -79,6 +91,7 @@ class SqlAlchemySettlementMasters:
         )
         async with self.database.session_factory() as session:
             rows = (await session.execute(query)).all()
+        general = await self.minimum.supplier_minimum() if self.minimum and rows else None
         return [
             SettlementSupport(
                 id=model.id,
@@ -103,7 +116,9 @@ class SqlAlchemySettlementMasters:
                 pack_factor=model.pack_factor,
                 target_margin_pct=model.target_margin_pct,
                 supported_margin_pct=model.supported_margin_pct,
-                supplier_min_margin_pct=model.supplier_min_margin_pct,
+                supplier_min_margin_pct=supplier_minimum(
+                    model.calc_method, model.supplier_min_margin_pct, general
+                ),
                 min_quantity=model.min_quantity,
                 valid_from=model.valid_from,
                 valid_to=model.valid_to,

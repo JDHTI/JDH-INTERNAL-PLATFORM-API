@@ -76,7 +76,9 @@ def test_headers_are_red_when_always_required_orange_by_type_and_blue_otherwise(
     # The full template has a column per margin: the short one's stops being required.
     full = colors(template_workbook(full=True))
     # The exception's margin is «Excepción margen mínimo autorizado JDH» in every template.
-    assert full["Margen garantizado"] == ORANGE and full["Margen Mínimo"] == BLUE
+    # The guaranteed margin is the «Valor apoyo» (2026-12-10): its old column is optional.
+    assert full["Margen garantizado óptimo"] == BLUE and full["Margen Mínimo"] == BLUE
+    assert full["Margen mínimo garantizado proveedor"] == BLUE
     assert full["Excepción margen mínimo autorizado JDH"] == ORANGE
 
 
@@ -112,18 +114,18 @@ def test_the_instructions_explain_the_colors_and_which_types_require_a_column() 
     assert rows["value_unit"][2] == "Sí, salvo con Tipo apoyo Margen mínimo autorizado"
     unit = next(line for line in rows if str(line).startswith("Unidad valor:"))
     assert "obligatoria en la fila que crea un apoyo" in unit and "conserva la guardada" in unit
-    assert rows["supplier_value"][2] == (
-        "Sí, salvo con Tipo apoyo % Margen Garantizado o Margen mínimo autorizado"
-    )
-    # The guaranteed margin has its own column (2026-12-07): the exception's is only its own.
+    # The guaranteed margin is the «Valor apoyo» (2026-12-10), so every type but the JDH
+    # exception needs it, and the supplier's minimum is optional.
+    assert rows["supplier_value"][2] == "Sí, salvo con Tipo apoyo Margen mínimo autorizado"
     assert rows["supported_margin_pct"][2] == "Con Tipo apoyo Margen mínimo autorizado"
-    assert rows["target_margin_pct"][2] == "Con Tipo apoyo % Margen Garantizado"
+    assert not rows["supplier_min_margin_pct"][2]
+    assert "target_margin_pct" not in rows
     assert rows["kind"][2] == "Sí" and not rows["product_sku"][2]
     # How the margins are written, and the other percentages no longer contradict it.
     assert (
         "Los márgenes se escriben en puntos: 15 = 15 %, 0,5 = 0,5 %, -5 = -5 %. El Margen "
-        "mínimo garantizado proveedor puede ser 0 o negativo y debe ser menor que el Margen "
-        "garantizado."
+        "mínimo garantizado proveedor es opcional, puede ser 0 o negativo y debe ser menor que "
+        "el margen garantizado óptimo (el Valor apoyo del % Margen Garantizado)."
     ) in rows
     others = next(line for line in rows if str(line).startswith("Los demás porcentajes"))
     assert "los márgenes no: 0,05 es 0,05 %" in others
@@ -141,30 +143,31 @@ async def test_a_blank_class_is_an_error_when_the_file_has_the_column(bulk, mana
     )
 
 
-async def test_an_old_file_with_the_guaranteed_margin_in_the_exception_column_still_reads(
-    bulk, repo, manager
-) -> None:
-    # Before 2026-12-07 the short template had no «Margen garantizado» column.
+async def test_the_guaranteed_margin_is_the_support_value(bulk, repo, manager) -> None:
+    # 2026-12-10: one «Valor apoyo» for every type; in a % Margen Garantizado it is the
+    # guaranteed optimal margin, and the Excepción column is a real JDH exception.
     header = [
         *HEADER,
         "Excepción margen mínimo autorizado JDH",
         "Margen mínimo garantizado proveedor",
     ]
-    row = ["Apoyo táctico", "% Margen Garantizado", 5000, "Unidad", 800116299, None, 1128, 20]
+    row = ["Apoyo táctico", "% Margen Garantizado", 20, "Unidad", 800116299, None, 1128, 9]
 
     report = await load(bulk, manager, xlsx(header, [*row, 13]), apply=True)
 
     assert report.errors == []
     (saved,) = repo.items.values()
-    assert saved.data.target_margin_pct == Decimal("0.2")
+    assert saved.data.supplier_value == saved.data.target_margin_pct == Decimal("0.2")
     assert saved.data.supplier_min_margin_pct == Decimal("0.13")
-    assert saved.data.supported_margin_pct is None
-    # A new % Margen Garantizado needs the supplier's minimum margin (2026-11-23); a negative
-    # one is the supplier's exception and is read.
-    missing = await load(bulk, manager, xlsx(header, [*row[:6], 8749, 20, None]))
-    assert missing.blocked and missing.errors[0].field == "supplier_min_margin_pct"
-    negative = await load(bulk, manager, xlsx(header, [*row[:6], 8749, 20, "-5%"]))
+    assert saved.data.supported_margin_pct == Decimal("0.09")
+    # The supplier's minimum is optional (the general one applies); a negative one is read.
+    missing = await load(bulk, manager, xlsx(header, [*row[:6], 8749, None, None]))
+    assert missing.errors == []
+    negative = await load(bulk, manager, xlsx(header, [*row[:6], 8749, None, "-5%"]))
     assert negative.errors == []
+    # A price in the value (the files from before 2026-12-07) is out of range.
+    price = await load(bulk, manager, xlsx(header, [*row[:2], 5000, *row[3:6], 8749, 20, 13]))
+    assert price.blocked and price.errors[0].field == "supplier_value"
 
 
 def test_the_dian_check_digit() -> None:

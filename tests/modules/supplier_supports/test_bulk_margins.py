@@ -131,7 +131,8 @@ async def test_with_its_own_column_the_exception_is_a_real_jdh_exception(
 
     blank = await load(bulk, manager, xlsx(header, [*ROW, 9, None, 2]))
 
-    assert blank.blocked and blank.errors[0].field == "target_margin_pct"
+    # Without the guaranteed margin (the «Valor apoyo» since 2026-12-10) the row fails.
+    assert blank.blocked and blank.errors[0].field == "supplier_value"
 
     report = await load(bulk, manager, xlsx(header, [*ROW, 9, 18, 2]), apply=True)
 
@@ -144,12 +145,19 @@ async def test_with_its_own_column_the_exception_is_a_real_jdh_exception(
     ) == (Decimal("0.09"), Decimal("0.18"), Decimal("0.02"))
 
 
-async def test_with_the_suppliers_column_a_margen_minimo_column_is_not_moved(bulk, manager) -> None:
+async def test_with_the_suppliers_column_a_margen_minimo_column_is_not_moved(
+    bulk, repo, manager
+) -> None:
     header = [*HEADER, "Margen mínimo"]
 
-    report = await load(bulk, manager, xlsx(header, [*ROW, 18, None, 2]))
+    report = await load(bulk, manager, xlsx(header, [*ROW, 18, None, 2]), apply=True)
 
-    assert report.blocked and report.errors[0].field == "supplier_min_margin_pct"
+    # The supplier's minimum is optional (2026-12-10): blank, the general one applies, and
+    # the «Margen mínimo» column is not taken as the supplier's.
+    assert report.errors == []
+    (saved,) = repo.items.values()
+    assert saved.data.supplier_min_margin_pct is None
+    assert saved.data.min_margin_pct == Decimal("0.02")
 
 
 async def test_the_download_with_data_carries_the_guaranteed_margin(bulk, repo, manager) -> None:
@@ -158,9 +166,11 @@ async def test_the_download_with_data_carries_the_guaranteed_margin(bulk, repo, 
     book = openpyxl.load_workbook(io.BytesIO(template_workbook(rows=rows, validation=True)))
     sheet = book["Apoyos"]
     headers = [cell.value for cell in sheet[1]]
-    guaranteed = sheet.cell(row=2, column=headers.index("Margen garantizado") + 1)
+    # The guaranteed margin goes in the «Valor apoyo» (2026-12-10); its own column is gone.
+    assert "Margen garantizado óptimo" not in headers
+    guaranteed = sheet.cell(row=2, column=headers.index("Valor apoyo") + 1)
     minimum = sheet.cell(row=2, column=headers.index("Margen mínimo garantizado proveedor") + 1)
-    assert (guaranteed.value, guaranteed.number_format) == (0.18, "0.00%")
+    assert guaranteed.value == 0.18
     assert (minimum.value, minimum.number_format) == (-0.005, "0.00%")
     # The row comes back with another start date: it creates a support, and its margins read
     # as the cells show them (it used to fail for lack of the guaranteed margin).
@@ -181,6 +191,7 @@ async def test_the_download_with_data_carries_the_guaranteed_margin(bulk, repo, 
     assert report.errors == [] and report.to_create == 1
     created = next(item for item in repo.items.values() if item.data.valid_from == date(2027, 1, 1))
     assert created.data.target_margin_pct == Decimal("0.18")
+    assert created.data.supplier_value == Decimal("0.18")
     assert created.data.supplier_min_margin_pct == Decimal("-0.005")
 
 

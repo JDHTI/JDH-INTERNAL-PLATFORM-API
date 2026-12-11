@@ -45,9 +45,15 @@ from app.modules.supplier_supports.domain.ports import (
     CustomerScopeResolver,
     ManagerPolicy,
     MasterLookup,
+    ScopeOptionsSource,
+    SupplierMinimumSource,
     SupportRepository,
 )
-from app.modules.supplier_supports.domain.pricing import derive
+from app.modules.supplier_supports.domain.pricing import (
+    GUARANTEED_METHOD,
+    derive,
+    supplier_minimum,
+)
 from app.modules.supplier_supports.domain.units import infer_value_unit
 from app.modules.supplier_supports.domain.validity import (
     is_expiring,
@@ -77,14 +83,16 @@ _OVERLAP_FIELDS = (
     "is_enabled",
 )
 
-_PCT_METHODS = ("pct_costo", "pct_precio_lista", "puntos_margen")
+_PCT_METHODS = ("pct_costo", "pct_precio_lista", "puntos_margen", "precio_neto")
 _VALUE_REQUIRED = (
     "pct_costo",
     "pct_precio_lista",
     "valor_unidad",
     "valor_precio_lista",
     "costo_neto",
-    # Not precio_neto: a guaranteed margin has no value, only target_margin_pct.
+    # % Margen Garantizado: the value is the guaranteed optimal margin (2026-12-10), kept
+    # equal to target_margin_pct (:meth:`SupplierSupportService._normalize`).
+    "precio_neto",
     "puntos_margen",
     "pct_ventas",
 )
@@ -273,19 +281,13 @@ def missing_on_create(data: SupportData) -> FieldError | None:
 
     - The value unit: it is no longer guessed from the warehouse's cost (2026-11-20). A
       margin exception carries no money, so it needs none.
-    - A % Margen Garantizado, the supplier's minimum margin: it sets the supported price
-      (2026-11-23). One saved before keeps working without it.
+
+    A % Margen Garantizado no longer needs the supplier's minimum margin (2026-12-10): without
+    it, the general «Mínimo apoyado por proveedor» of the Ajuste de criterios.
     """
 
     if not data.value_unit and "value_unit" in fields.required_on_create(data.calc_method):
         return value_unit_missing()
-    if data.calc_method == "precio_neto" and data.supplier_min_margin_pct is None:
-        method = vocabulary.CALC_METHOD_LABELS.get(data.calc_method, data.calc_method)
-        return FieldError(
-            f"El tipo «{method}» necesita el «{_label('supplier_min_margin_pct')}»: con él se "
-            "calcula el precio apoyado",
-            "supplier_min_margin_pct",
-        )
     return None
 
 
@@ -382,6 +384,8 @@ class SupplierSupportService:
         managers: ManagerPolicy,
         calendar: Calendar,
         sales: CustomerScopeResolver | None = None,
+        minimum: SupplierMinimumSource | None = None,
+        scope_options: ScopeOptionsSource | None = None,
     ) -> None:
         """Create the service.
 
@@ -392,6 +396,11 @@ class SupplierSupportService:
             calendar (Calendar): Business-day clock.
             sales (CustomerScopeResolver | None): Each person's customers, for what they see
                 (``None``: everyone sees every support).
+            minimum (SupplierMinimumSource | None): The general «Mínimo apoyado por
+                proveedor» (Ajuste de criterios); without it, a % Margen Garantizado without
+                its own minimum has none (an open guarantee).
+            scope_options (ScopeOptionsSource | None): Regionals, business units, channels
+                and warehouses of the masters, for the creation form.
         """
 
         self.repository = repository
@@ -399,6 +408,13 @@ class SupplierSupportService:
         self.managers = managers
         self.calendar = calendar
         self.sales = sales
+        self.minimum = minimum
+        self.scope_options = scope_options
+
+    async def general_supplier_minimum(self) -> Decimal | None:
+        """The general «Mínimo apoyado por proveedor» in force (``None`` without a source)."""
+
+        return await self.minimum.supplier_minimum() if self.minimum is not None else None
 
     # ------------------------------------------------------------ who sees what
 
@@ -487,11 +503,6 @@ class SupplierSupportService:
                 f"«{_label('supported_margin_pct')}»",
                 "supported_margin_pct",
             )
-        if data.calc_method == "precio_neto" and data.target_margin_pct is None:
-            raise FieldError(
-                f"El tipo «{method}» necesita el «{_label('target_margin_pct')}»",
-                "target_margin_pct",
-            )
         if data.calc_method in _PCT_METHODS and data.supplier_value is not None:
             if not Decimal(0) <= data.supplier_value <= Decimal(1):
                 raise FieldError(
@@ -518,7 +529,8 @@ class SupplierSupportService:
             if guaranteed is not None and supplier_min >= guaranteed:
                 raise FieldError(
                     f"«{_label('supplier_min_margin_pct')}» debe ser menor que el "
-                    f"«{_label('target_margin_pct')}»: si no, el proveedor no pone nada",
+                    f"{_label('target_margin_pct').lower()} («{_label('supplier_value')}»): "
+                    "si no, el proveedor no pone nada",
                     "supplier_min_margin_pct",
                 )
         if data.jdh_pct is not None and not Decimal(-1) <= data.jdh_pct <= Decimal(1):
@@ -568,6 +580,16 @@ class SupplierSupportService:
                 changes["min_margin_pct"] = shown
             elif stored is not None:
                 changes["supported_margin_pct"] = stored
+        if data.calc_method == GUARANTEED_METHOD:
+            # The % Margen Garantizado's value is its guaranteed optimal margin (2026-12-10):
+            # «Valor apoyo» and target_margin_pct stay equal, the value winning; a file or a
+            # caller with only the old field fills the value.
+            value = changes.get("supplier_value", data.supplier_value)
+            target = changes.get("target_margin_pct", data.target_margin_pct)
+            if value is not None:
+                changes["target_margin_pct"] = value
+            elif target is not None:
+                changes["supplier_value"] = target
         return replace(data, **changes)
 
     async def _resolve(
@@ -790,6 +812,7 @@ class SupplierSupportService:
             masters=masters,
         )
         self._check(prepared)
+        await self._check_guarantee(prepared)
         if previous is None or (previous.kind, previous.calc_method) != (
             prepared.kind,
             prepared.calc_method,
@@ -798,6 +821,28 @@ class SupplierSupportService:
         if prepared.kind != "excepcion_margen" and prepared.commercial_supplier_id is None:
             raise InvalidInputError("El apoyo requiere un proveedor comercial")
         return prepared
+
+    async def _check_guarantee(self, data: SupportData) -> None:
+        """A % Margen Garantizado without its own minimum works with the general one: its
+        guaranteed optimal margin must be above it, or the supplier would pay nothing.
+
+        Raises:
+            FieldError: The guaranteed margin is not above the general minimum.
+        """
+
+        if data.calc_method != GUARANTEED_METHOD or data.supplier_min_margin_pct is not None:
+            return
+        general = await self.general_supplier_minimum()
+        minimum = supplier_minimum(data.calc_method, None, general)
+        guaranteed = data.target_margin_pct
+        if minimum is not None and guaranteed is not None and guaranteed <= minimum:
+            raise FieldError(
+                f"El {_label('target_margin_pct').lower()} ({guaranteed * 100:.2f} %) debe ser "
+                f"mayor que el «Mínimo apoyado por proveedor» del Ajuste de criterios "
+                f"({minimum * 100:.2f} %), o escribe un «{_label('supplier_min_margin_pct')}» "
+                "menor para este apoyo",
+                "supplier_value",
+            )
 
     @staticmethod
     def _check_class(data: SupportData) -> None:
@@ -822,10 +867,11 @@ class SupplierSupportService:
 
     async def _views(self, rows: Sequence[SupportRow]) -> list[SupportView]:
         today = self.calendar.today()
-        return [self._view(row, today) for row in rows]
+        general = await self.general_supplier_minimum() if rows else None
+        return [self._view(row, today, general) for row in rows]
 
     @staticmethod
-    def _view(row: SupportRow, today: date) -> SupportView:
+    def _view(row: SupportRow, today: date, general: Decimal | None = None) -> SupportView:
         data = row.support.data
         validity = validity_on(data.valid_from, data.valid_to, today)
         voided = data.status == "anulado"
@@ -845,6 +891,7 @@ class SupplierSupportService:
                 row.dwh_cost.unit_cost if row.dwh_cost else None,
                 row.product_margin,
                 row.product_pack_factor,
+                general,
             ),
             conflicts=row.conflicts,
             attachment_count=row.attachment_count,
@@ -1084,13 +1131,25 @@ class SupplierSupportService:
         return filters.catalog()
 
     async def catalogs(self) -> dict[str, Any]:
-        """Closed vocabularies plus the scope values already in use.
+        """Closed vocabularies plus the scope values of the masters.
 
         ``active_kinds`` are the classes that can be created (rules v2) and
         ``methods_by_kind`` the types each one admits; ``kinds`` keeps every stored class.
+
+        ``regionals``, ``business_units`` and ``channels`` are the values of the active
+        customers in the customer master (the ones a support is matched against: C.O. of
+        billing, business unit and channel) plus any a stored support already uses, so an old
+        value is still offered (2026-12-10; before, only the values already in use).
+        ``warehouses`` are the warehouses of the master (``{code, name, co}``).
+        ``supplier_minimum`` is the general «Mínimo apoyado por proveedor».
         """
 
         values = await self.repository.scope_values()
+        options = await self.scope_options.scope_options() if self.scope_options else {}
+        for name in _ARRAY_FIELDS:
+            values[name] = sorted({*values.get(name, ()), *options.get(name, ())})
+        values["warehouses"] = list(options.get("warehouses", ()))
+        values["supplier_minimum"] = await self.general_supplier_minimum()
         return {
             "active_kinds": list(vocabulary.ACTIVE_KINDS),
             "kind_labels": dict(vocabulary.KIND_LABELS),
@@ -1385,7 +1444,7 @@ class SupplierSupportService:
             customer_margin_field=field,
             customer_business_group=group,
         )
-        return self._view(row, self.calendar.today())
+        return self._view(row, self.calendar.today(), await self.general_supplier_minimum())
 
     async def group_members(self, groups: Sequence[str]) -> dict[str, list[tuple]]:
         """Active customers ``(nit, name)`` of each business group (by its name)."""
@@ -1479,6 +1538,10 @@ class SupplierSupportService:
             exception = values.get("calc_method", current.data.calc_method) == "margen_minimo"
             if exception:
                 values["supported_margin_pct"] = values["min_margin_pct"]
+        if "target_margin_pct" in values and "supplier_value" not in values:
+            # A % Margen Garantizado edited by its old field: the value follows (_normalize).
+            if values.get("calc_method", current.data.calc_method) == GUARANTEED_METHOD:
+                values["supplier_value"] = values["target_margin_pct"]
         merged = replace(current.data, **values)
         prepared = await self._prepare(
             merged, supplier_code=supplier_code, strict=True, previous=current.data
