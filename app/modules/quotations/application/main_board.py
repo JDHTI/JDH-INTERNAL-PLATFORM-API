@@ -31,11 +31,13 @@ from app.modules.quotations.application.list_review import ListReviewService
 from app.modules.quotations.application.service import LineChange, QuotationService, Skipped
 from app.modules.quotations.domain import board, pricing, vocabulary
 from app.modules.quotations.domain.board import (
+    BoardFacets,
     BoardFilter,
     BoardKey,
     BoardList,
     BoardPage,
     BoardRow,
+    FacetValue,
     WarehouseStock,
 )
 from app.modules.quotations.domain.entities import (
@@ -88,6 +90,10 @@ class BoardRepository(Protocol):
     ) -> tuple[list[BoardRow], int, dict[str, int]]: ...
 
     async def keys(self, quotation_ids: Sequence[UUID], board: BoardFilter) -> list[BoardKey]: ...
+
+    async def facets(
+        self, quotation_ids: Sequence[UUID], board: BoardFilter
+    ) -> tuple[list[tuple[str, int]], list[tuple[str, int]]]: ...
 
     async def list_counts(self, quotation_ids: Sequence[UUID]) -> dict[UUID, dict[str, int]]: ...
 
@@ -529,6 +535,20 @@ class MainBoardService:
         current = await self._current()
         return await self.repository.keys(
             [item.id for item in current.values()], await self._checked(filters)
+        )
+
+    async def facets(self, principal: Principal, filters: BoardFilter) -> BoardFacets:
+        """The suppliers and categories of the filter's rows with their counts (2026-12-11,
+        chained filters): each counted under every filter but its own field's."""
+
+        await self._require(principal)
+        current = await self._current()
+        suppliers, categories = await self.repository.facets(
+            [item.id for item in current.values()], await self._checked(filters)
+        )
+        return BoardFacets(
+            tuple(FacetValue(value, count) for value, count in suppliers),
+            tuple(FacetValue(value, count) for value, count in categories),
         )
 
     async def _groups(self, keys: Sequence[BoardKey]) -> dict[UUID, list[str]]:

@@ -252,8 +252,12 @@ def _filter(
     in_stock: bool = True,
     warehouses: list[str] | None = None,
     not_listed: bool = False,
+    exclude_suppliers: list[str] | None = None,
+    exclude_categories: list[str] | None = None,
 ) -> BoardFilter:
     return BoardFilter(
+        exclude_suppliers=tuple(exclude_suppliers or ())[:200],
+        exclude_categories=tuple(exclude_categories or ())[:200],
         warehouses=tuple(
             dict.fromkeys(code.strip().upper() for code in warehouses or () if code.strip())
         )[:30],
@@ -384,6 +388,8 @@ async def rows(
     desc: bool = False,
     page: int = Query(default=1, ge=1),
     size: int = Query(default=100, ge=1, le=MAX_PAGE_SIZE),
+    exclude_suppliers: TextsQuery = None,
+    exclude_categories: TextsQuery = None,
     principal: Principal = _principal,
     service: MainBoardService = _service,
 ) -> BoardPageResponse:
@@ -413,7 +419,11 @@ async def rows(
 
     ``warehouses`` (2026-11-26, the warehouses of ``GET /main``): only the lists that have
     one of them and, with ``in_stock``, the rows with stock in one of them; the stock shown
-    (and sorted by ``existencia``) is theirs. ``stock_by_warehouse`` breaks down every row."""
+    (and sorted by ``existencia``) is theirs. ``stock_by_warehouse`` breaks down every row.
+
+    ``exclude_suppliers`` and ``exclude_categories`` (2026-12-11, «todos menos»): leave those
+    out; a row without a supplier or a category stays. With ``suppliers`` (or ``categories``)
+    both apply."""
 
     result = await service.rows(
         principal,
@@ -430,6 +440,8 @@ async def rows(
             in_stock,
             warehouses,
             not_listed,
+            exclude_suppliers,
+            exclude_categories,
         ),
         page,
         size,
@@ -465,12 +477,14 @@ async def keys(
     not_listed: bool = False,
     in_stock: bool = True,
     warehouses: TextsQuery = None,
+    exclude_suppliers: TextsQuery = None,
+    exclude_categories: TextsQuery = None,
     principal: Principal = _principal,
     service: MainBoardService = _service,
 ) -> list[BoardKeyModel]:
     """At most 10,000, for a bulk action on every row of the filter (``trend``,
-    ``without_list_price``, ``not_listed``, ``in_stock`` and ``warehouses`` as in
-    ``/main/rows``)."""
+    ``without_list_price``, ``not_listed``, ``in_stock``, ``warehouses`` and the exclusions
+    as in ``/main/rows``)."""
 
     found = await service.keys(
         principal,
@@ -487,9 +501,77 @@ async def keys(
             in_stock,
             warehouses,
             not_listed,
+            exclude_suppliers,
+            exclude_categories,
         ),
     )
     return [BoardKeyModel(quotation_id=item.quotation_id, sku=item.sku) for item in found]
+
+
+class FacetValueResponse(BaseModel):
+    value: str
+    count: int
+
+
+class BoardFacetsResponse(BaseModel):
+    """Each option with the rows it would show, under every filter but its own field's."""
+
+    suppliers: list[FacetValueResponse]
+    categories: list[FacetValueResponse]
+
+
+@router.get(
+    "/main/facets",
+    dependencies=[_GATE],
+    response_model=BoardFacetsResponse,
+    summary="The suppliers and categories of a filter of the board",
+)
+@inject
+async def facets(
+    lists: ListsQuery = None,
+    q: str | None = Query(default=None, max_length=120),
+    suppliers: TextsQuery = None,
+    exclude_suppliers: TextsQuery = None,
+    categories: TextsQuery = None,
+    exclude_categories: TextsQuery = None,
+    chip: Chip | None = None,
+    trend: Trend | None = None,
+    without_list_price: bool = False,
+    not_listed: bool = False,
+    in_stock: bool = True,
+    warehouses: TextsQuery = None,
+    principal: Principal = _principal,
+    service: MainBoardService = _service,
+) -> BoardFacetsResponse:
+    """Chained filters (2026-12-11): the suppliers (not null) of the rows under every filter
+    of ``/main/rows`` but ``suppliers`` and ``exclude_suppliers``, and the categories (not
+    null nor empty) under every filter but ``categories`` and ``exclude_categories``. Each
+    ``count`` is the rows (SKU × list) as ``/main/rows`` counts ``total``; only values with
+    rows, sorted by value."""
+
+    result = await service.facets(
+        principal,
+        _filter(
+            lists,
+            q,
+            suppliers,
+            categories,
+            chip,
+            "lista",
+            False,
+            trend,
+            without_list_price,
+            in_stock,
+            warehouses,
+            not_listed,
+            exclude_suppliers,
+            exclude_categories,
+        ),
+    )
+    return BoardFacetsResponse(
+        suppliers=[FacetValueResponse(value=i.value, count=i.count) for i in result.suppliers],
+        categories=[FacetValueResponse(value=i.value, count=i.count) for i in result.categories],
+    )
 
 
 @router.put(

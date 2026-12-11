@@ -177,6 +177,17 @@ class FakeBoardRepository:
     async def keys(self, ids, board):
         return [BoardKey(row.quotation_id, row.line.sku) for row in self._matching(ids, board)]
 
+    async def facets(self, ids, board):
+        self.facet_filters = [*getattr(self, "facet_filters", []), board]
+        suppliers: dict[str, int] = {}
+        categories: dict[str, int] = {}
+        for row in self._matching(ids, board):
+            if row.line.supplier_name:
+                suppliers[row.line.supplier_name] = suppliers.get(row.line.supplier_name, 0) + 1
+            if row.line.category:
+                categories[row.line.category] = categories.get(row.line.category, 0) + 1
+        return sorted(suppliers.items()), sorted(categories.items())
+
     async def list_counts(self, ids):
         result = {}
         for quotation_id in ids:
@@ -261,6 +272,23 @@ async def test_the_board_reads_the_variation_threshold_of_the_settings(board, co
     await board.rows(collaborator, BoardFilter(trend="sube"), 1, 50)
     await board.keys(collaborator, BoardFilter(trend="baja"))
     assert seen == [Decimal("0.02"), Decimal("0.02")]
+
+
+async def test_the_facets_count_the_rows_of_the_filter(board, collaborator) -> None:
+    """Chained filters (2026-12-11): the suppliers and categories of the filter's rows, with
+    the exclusions and the threshold passed to the repository."""
+
+    await board.build(collaborator, "002")
+    found = await board.facets(
+        collaborator, BoardFilter(lists=("002",), exclude_suppliers=("OTRO",))
+    )
+
+    assert sum(item.count for item in found.suppliers) >= 1
+    assert all(item.count > 0 for item in (*found.suppliers, *found.categories))
+    seen = board.repository.facet_filters[-1]
+    assert seen.exclude_suppliers == ("OTRO",) and seen.variation == Decimal("0.01")
+    with pytest.raises(ForbiddenError):
+        await board.facets(person("otro@jdh.com.co"), BoardFilter())
 
 
 async def test_every_main_list_is_on_the_board_and_built_one_by_one(board, collaborator) -> None:

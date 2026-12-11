@@ -185,6 +185,19 @@ async def test_the_trend_and_the_rows_without_a_list_price(
         assert (await skus(trend="sube", variation=Decimal(0)))[0] == ["2537"]
         assert (await skus(trend="baja", variation=Decimal(0)))[0] == ["90002"]
         assert (await skus(trend="estable", variation=Decimal(0)))[0] == ["90001"]
+        # Chained filters (2026-12-11): each facet's count is the rows /main/rows shows with
+        # it, and «todos menos» leaves exactly those out.
+        suppliers, categories = await board.facets([quotation_id], BoardFilter())
+        assert suppliers and all(count > 0 for _, count in (*suppliers, *categories))
+        _, every = await skus()
+        for value, count in suppliers:
+            assert len((await skus(suppliers=(value,)))[0]) == count
+            assert len((await skus(exclude_suppliers=(value,)))[0]) == every["todos"] - count
+        for value, count in categories:
+            assert len((await skus(categories=(value,)))[0]) == count
+        first = suppliers[0][0]
+        # The supplier facet ignores the supplier filters; the category one follows them.
+        assert (await board.facets([quotation_id], BoardFilter(suppliers=(first,))))[0] == suppliers
         # «Con existencia» (on by default) leaves out what the sync read at 0; off, it shows.
         await board.set_stock(quotation_id, {"2537": (Decimal(5), Decimal(5))})
         assert (await skus())[0] == ["2537"]

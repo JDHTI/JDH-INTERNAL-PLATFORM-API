@@ -98,6 +98,44 @@ async def test_the_board_hides_rows_without_stock_and_small_rises_are_no_alza() 
     assert gap in page
 
 
+async def test_all_but_some_suppliers_and_categories_keep_the_rows_without_them() -> None:
+    """«Todos menos» (2026-12-11): NOT IN, and a row without supplier or category stays."""
+
+    database = _Database()
+    board = BoardFilter(exclude_suppliers=("ALPINA",), exclude_categories=("LÁCTEOS",))
+
+    await SqlAlchemyBoardRepository(database).rows([uuid4()], board, 1, 9)
+    await SqlAlchemyBoardRepository(database).keys([uuid4()], board)
+
+    for statement, _ in database.statements:
+        sql = _sql(statement)
+        assert (
+            "quotation_lines.supplier_name IS NULL OR (quotation_lines.supplier_name NOT IN" in sql
+        )
+        assert "quotation_lines.category IS NULL OR quotation_lines.category =" in sql
+        assert "(quotation_lines.category NOT IN" in sql
+
+
+async def test_each_facet_leaves_out_its_own_field() -> None:
+    """Chained filters (2026-12-11): the suppliers are counted without the supplier filters
+    and with the category ones; the categories, the other way round."""
+
+    database = _Database()
+    board = BoardFilter(
+        suppliers=("ALPINA",), exclude_categories=("LÁCTEOS",), chip="alza", in_stock=True
+    )
+
+    assert await SqlAlchemyBoardRepository(database).facets([uuid4()], board) == ([], [])
+
+    suppliers, categories = (_sql(statement) for statement, _ in database.statements)
+    assert "GROUP BY quotation_lines.supplier_name" in suppliers
+    assert "supplier_name IN" not in suppliers and "category NOT IN" in suppliers
+    assert "GROUP BY quotation_lines.category" in categories
+    assert "supplier_name IN" in categories and "category NOT IN" not in categories
+    # The same filters as the page: the chip and the stock.
+    assert all("min_price" in sql and "stock_on_hand" in sql for sql in (suppliers, categories))
+
+
 async def test_the_trends_take_the_threshold_of_the_filter() -> None:
     """The threshold BI sets reaches the SQL of «sube» and «baja» as a bound value."""
 
