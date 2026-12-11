@@ -203,3 +203,21 @@ def test_the_cell_readers() -> None:
     assert cells.percent(cells.PercentCell(1.0)) == Decimal("1")
     with pytest.raises(ValueError, match="margen fuera de rango"):
         cells.margin(100)
+
+
+@pytest.mark.parametrize(
+    "options",
+    [{}, {"full": True}, {"full": True, "groups": True, "validation": True}],
+)
+def test_every_check_of_the_template_fits_excel(options) -> None:
+    # Excel drops a data validation whose message passes 255 characters (title, 32) and asks to
+    # «repair» the file (carga-apoyos, 2026-12-11: the supplier's minimum said 267).
+    book = openpyxl.load_workbook(io.BytesIO(template_workbook(**options)))
+    sheet = book.worksheets[0]
+    checks = sheet.data_validations.dataValidation
+
+    assert checks
+    for check in checks:
+        assert len(check.error or "") <= 255 and len(check.errorTitle or "") <= 32
+        assert len(check.prompt or "") <= 255 and len(check.promptTitle or "") <= 32
+        assert len(check.formula1 or "") <= 255

@@ -239,6 +239,23 @@ _MARGIN_NOTES = {
     "por proveedor del Ajuste de criterios (13 % hoy). En puntos, entre -99,99 y 99,99: 0,5 = "
     "0,5 %, -5 = -5 %. Puede ser 0 o negativo y debe ser menor que el Valor apoyo.",
 }
+# The error a margin check shows. Excel refuses a data validation whose message passes 255
+# characters (its title, 32) and «repairs» the file by dropping it (2026-12-11, the supplier's
+# minimum note grew to 267), so the long explanation stays in the header's comment.
+_MARGIN_ERRORS = {
+    "supported_margin_pct": "En puntos, entre 0 y 99,99: 15 = 15 %.",
+    "target_margin_pct": "En puntos, entre 0 y 99,99: 18 = 18 %.",
+    "supplier_min_margin_pct": "En puntos, entre -99,99 y 99,99: 0,5 = 0,5 %, -5 = -5 %. Debe "
+    "ser menor que el Valor apoyo.",
+}
+_EXCEL_MESSAGE = 255
+_EXCEL_TITLE = 32
+
+
+def _excel_text(text: str, limit: int) -> str:
+    """A data validation's text cut to what Excel accepts."""
+
+    return text if len(text) <= limit else text[: limit - 1].rstrip() + "…"
 
 
 def template_headers(
@@ -611,10 +628,12 @@ def _add_checks(
                 allow_blank=True,
                 showErrorMessage=True,
                 errorTitle="Margen no válido",
-                error=f"{_MARGIN_NOTES[name]} La celda tiene formato de porcentaje.",
+                error=f"{_MARGIN_ERRORS[name]} La celda tiene formato de porcentaje.",
             )
         else:
             continue
+        check.error = _excel_text(check.error or "", _EXCEL_MESSAGE) or None
+        check.errorTitle = _excel_text(check.errorTitle or "", _EXCEL_TITLE) or None
         sheet.add_data_validation(check)
         check.add(target)
 
