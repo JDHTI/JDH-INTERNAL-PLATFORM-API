@@ -94,15 +94,16 @@ async def test_the_trend_and_the_rows_without_a_list_price(
         )
         # The rule of 2026-11-26: cost 820 at an 18 % minimum margin is a minimum price of 1000;
         # a current price under it goes up (the new price does not decide). 2026-12-09: at or
-        # over it, «baja» only over the target (20 % + half a point), else «estable».
+        # over it, «baja» only over the target (20 % + half a point), else «estable». 2026-12-11:
+        # each needs a change of at least 1 % of the current price (the optimal is 1025).
         async with database.session_factory() as session, session.begin():
             await session.execute(
                 text(
                     "update quotation_lines set cost = 820, min_margin_pct = 0.18,"
-                    " target_margin_pct = 0.20, min_price = 1000,"
-                    " last_price = case sku when '2537' then 999"
+                    " target_margin_pct = 0.20, min_price = 1000, optimal_price = 1025,"
+                    " last_price = case sku when '2537' then 900"
                     " when '90001' then 1000 when '90002' then 1500 else last_price end,"
-                    " current_margin_with_support_pct = case sku when '2537' then 0.179"
+                    " current_margin_with_support_pct = case sku when '2537' then 0.0889"
                     " when '90001' then 0.18 when '90002' then 0.4533"
                     " else current_margin_with_support_pct end"
                     " where quotation_id = :id"
@@ -116,7 +117,7 @@ async def test_the_trend_and_the_rows_without_a_list_price(
         assert (await skus(chip="alza"))[0] == ["2537"]
 
         # 2026-12-02: the floor is the minimum price, net of the supplier's support. With a
-        # support that leaves it at 950, 999 covers it: down, though cost / (1 − 18 %) is 1000.
+        # support that leaves it at 890, 900 covers it, though cost / (1 − 18 %) is 1000.
         async def minimum(value: int) -> None:
             async with database.session_factory() as session, session.begin():
                 await session.execute(
@@ -127,7 +128,7 @@ async def test_the_trend_and_the_rows_without_a_list_price(
                     {"id": quotation_id, "value": value},
                 )
 
-        await minimum(950)
+        await minimum(890)
         assert (await skus(trend="sube"))[0] == []
         assert (await skus(trend="baja"))[0] == ["90002"]
         assert (await skus(trend="estable"))[0] == ["2537", "90001"]
@@ -165,6 +166,25 @@ async def test_the_trend_and_the_rows_without_a_list_price(
         assert (await skus(chip="sin_marcar", trend="baja"))[0] == ["90002"]
         keys = await board.keys([quotation_id], BoardFilter(trend="sube"))
         assert [key.sku for key in keys] == ["2537"]
+        # The threshold (2026-12-11): 995 under a minimum of 1000 (0,5 %) and 1500 over an
+        # optimal of 1495 (0,3 %) are «estable» at 1 %; at 0 they go up and down again.
+        async with database.session_factory() as session, session.begin():
+            await session.execute(
+                text(
+                    "update quotation_lines set"
+                    " last_price = case sku when '2537' then 995 else last_price end,"
+                    " optimal_price = case sku when '90002' then 1495 else optimal_price end"
+                    " where quotation_id = :id"
+                ),
+                {"id": quotation_id},
+            )
+        found, counts = await skus(trend="estable")
+        assert found == ["2537", "90001", "90002"]
+        assert (counts["sube"], counts["baja"], counts["estable"]) == (0, 0, 3)
+        assert (await skus(chip="alza"))[0] == []
+        assert (await skus(trend="sube", variation=Decimal(0)))[0] == ["2537"]
+        assert (await skus(trend="baja", variation=Decimal(0)))[0] == ["90002"]
+        assert (await skus(trend="estable", variation=Decimal(0)))[0] == ["90001"]
         # «Con existencia» (on by default) leaves out what the sync read at 0; off, it shows.
         await board.set_stock(quotation_id, {"2537": (Decimal(5), Decimal(5))})
         assert (await skus())[0] == ["2537"]

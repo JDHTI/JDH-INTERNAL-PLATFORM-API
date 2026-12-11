@@ -38,6 +38,11 @@ THRESHOLD = "umbral_negociacion"
 # margin in the quoter, the order release and the list updates.
 SUPPLIER_MINIMUM = "minimo_apoyado_proveedor"
 SUPPLIER_MINIMUM_DEFAULT = Decimal("0.13")
+# The least change of the current price that makes a row of Listas principales «sube» or
+# «baja» (BI, 2026-11-23: 1 %; configurable since 2026-12-11). A price that would move less,
+# either way, is «estable»: nobody updates a SKU for a 0,3 % difference.
+LIST_VARIATION = "umbral_variacion_listas"
+LIST_VARIATION_DEFAULT = Decimal("0.01")
 # Former names, kept for the callers.
 FACTOR_GENERAL = INCREMENT_GENERAL
 FACTOR_WHOLESALE = INCREMENT_WHOLESALE
@@ -112,6 +117,16 @@ PARAMETERS: tuple[ParameterSpec, ...] = (
         "margen",
         Decimal("0"),
         Decimal("0.5"),
+    ),
+    ParameterSpec(
+        LIST_VARIATION,
+        "Umbral de variación de listas",
+        "Variación mínima del precio actual para que una referencia de Listas principales "
+        "suba o baje (0,01 es 1 %): si el precio mínimo está a menos de eso por encima, o el "
+        "óptimo a menos de eso por debajo, queda estable.",
+        "margen",
+        Decimal("0"),
+        Decimal("0.1"),
     ),
 )
 PARAMETER_SPECS = {spec.key: spec for spec in PARAMETERS}
@@ -242,6 +257,8 @@ __all__ = [
     "INCREMENT_GENERAL",
     "INCREMENT_MARKET",
     "INCREMENT_WHOLESALE",
+    "LIST_VARIATION",
+    "LIST_VARIATION_DEFAULT",
     "PARAMETER",
     "PARAMETERS",
     "PARAMETER_SPECS",

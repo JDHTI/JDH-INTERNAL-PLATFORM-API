@@ -22,6 +22,8 @@ from app.core.errors import ForbiddenError, InvalidInputError, NotFoundError
 from app.modules.cost_settings.domain.entities import (
     BRANCH_RULE,
     INCREMENT_GENERAL,
+    LIST_VARIATION,
+    LIST_VARIATION_DEFAULT,
     PARAMETER,
     PARAMETER_SPECS,
     PARAMETERS,
@@ -68,6 +70,7 @@ def default_values(threshold: Decimal) -> dict[str, Decimal]:
     }
     values[THRESHOLD] = threshold
     values[SUPPLIER_MINIMUM] = SUPPLIER_MINIMUM_DEFAULT
+    values[LIST_VARIATION] = LIST_VARIATION_DEFAULT
     return values
 
 
@@ -167,6 +170,12 @@ class CostSettingsService:
         without its own minimum from the next quotation, order or list update."""
 
         return (await self.current()).value(SUPPLIER_MINIMUM)
+
+    async def list_variation(self) -> Decimal:
+        """The least change of the current price that makes a row of Listas principales
+        «sube» or «baja» (0.01 until BI changes it, 2026-12-11)."""
+
+        return (await self.current()).value(LIST_VARIATION)
 
     # ------------------------------------------------------------ the screen
 

@@ -67,7 +67,6 @@ _JUDGED = and_(L.last_price.is_not(None), _MARGIN.is_not(None), _TARGET.is_not(N
 # is exactly «the current margin with support under the minimum».
 _FLOOR = L.min_price
 _FLOORED = and_(L.last_price.is_not(None), L.min_price.is_not(None))
-_UP = and_(_FLOORED, L.last_price < _FLOOR)
 # «En transición» (2026-12-04; 2026-12-09 the inventory over the quotation, an old dearer lot):
 # the suggestion keeps the current price. It is not «baja»: the price waits for the old lot to
 # sell, and goes down once.
@@ -76,36 +75,88 @@ _TRANSITION = and_(_FLOORED, L.last_price >= _FLOOR, L.cost_transition)
 # the «encima» chip. The rest at or over the minimum, not in transition, is «estable».
 _OVER_TARGET = and_(_JUDGED, _MARGIN > _TARGET + TARGET_TOLERANCE)
 _HELD_OR_ABOVE = and_(_FLOORED, L.last_price >= _FLOOR, ~L.cost_transition)
-_DOWN = and_(_HELD_OR_ABOVE, _OVER_TARGET)
-_STABLE = and_(
-    _HELD_OR_ABOVE,
-    or_(_MARGIN.is_(None), _TARGET.is_(None), _MARGIN <= _TARGET + TARGET_TOLERANCE),
-)
-_CHIP_CONDITIONS = {
-    "sin_marcar": and_(L.review_status == UNMARKED, L.load_id.is_(None)),
-    "por_validar": and_(L.review_status == TO_VALIDATE, L.load_id.is_(None)),
-    "validada": and_(L.review_status == VALIDATED, L.load_id.is_(None)),
-    "cargada": L.load_id.is_not(None),
-    # The same rule as «sube» (2026-11-26).
-    "alza": _UP,
-    # The three margin chips split the rows that can be judged: under the floor («alza»),
-    # covering it up to half a point over the target («objetivo», under the target too) and
-    # more than that («encima»).
-    "objetivo": and_(_JUDGED, ~_UP, _MARGIN <= _TARGET + TARGET_TOLERANCE),
-    "encima": and_(_JUDGED, ~_UP, _MARGIN > _TARGET + TARGET_TOLERANCE),
-    "alerta": and_(
-        L.is_active,
-        or_(L.below_target, L.cost.is_(None), L.problems.contains(["precio_marcador"])),
-    ),
-}
-# Without a current price a row is in none of them: it is «sin precio»; without a cost or a
-# minimum margin it cannot be judged either.
-_TREND_CONDITIONS = {
-    "sube": _UP,
-    "baja": _DOWN,
-    "estable": _STABLE,
-    "transicion": _TRANSITION,
-}
+_UNDER_FLOOR = and_(_FLOORED, L.last_price < _FLOOR)
+
+
+def _up(variation: Decimal) -> ColumnElement[bool]:
+    """«Sube»: the minimum price at least ``variation`` of the current one over it (BI,
+    2026-12-11: a SKU is not raised for 0,3 %)."""
+
+    return and_(_UNDER_FLOOR, _FLOOR - L.last_price >= L.last_price * variation)
+
+
+def _down(variation: Decimal) -> ColumnElement[bool]:
+    """«Baja»: over the target and the optimal price at least ``variation`` of the current
+    one under it. A row over the target without an optimal price stays «baja», as before."""
+
+    return and_(
+        _HELD_OR_ABOVE,
+        _OVER_TARGET,
+        or_(
+            L.optimal_price.is_(None),
+            L.last_price - L.optimal_price >= L.last_price * variation,
+        ),
+    )
+
+
+def _stable(variation: Decimal) -> ColumnElement[bool]:
+    """«Estable»: under the minimum price by less than ``variation``; or at or over it, not in
+    transition and either within half a point of the target or with an optimal price less
+    than ``variation`` under the current one. With :func:`_up`, :func:`_down` and
+    ``_TRANSITION`` it splits every row with a current and a minimum price."""
+
+    return or_(
+        and_(_UNDER_FLOOR, _FLOOR - L.last_price < L.last_price * variation),
+        and_(
+            _HELD_OR_ABOVE,
+            or_(
+                _MARGIN.is_(None),
+                _TARGET.is_(None),
+                _MARGIN <= _TARGET + TARGET_TOLERANCE,
+                and_(
+                    L.optimal_price.is_not(None),
+                    L.last_price - L.optimal_price < L.last_price * variation,
+                ),
+            ),
+        ),
+    )
+
+
+def _chip_conditions(variation: Decimal) -> dict[str, ColumnElement[bool]]:
+    up = _up(variation)
+    return {
+        "sin_marcar": and_(L.review_status == UNMARKED, L.load_id.is_(None)),
+        "por_validar": and_(L.review_status == TO_VALIDATE, L.load_id.is_(None)),
+        "validada": and_(L.review_status == VALIDATED, L.load_id.is_(None)),
+        "cargada": L.load_id.is_not(None),
+        # The same rule as «sube» (2026-11-26).
+        "alza": up,
+        # The three margin chips split the rows that can be judged: under the floor by the
+        # threshold or more («alza»), covering it up to half a point over the target
+        # («objetivo», under the target too) and more than that («encima»).
+        "objetivo": and_(_JUDGED, ~up, _MARGIN <= _TARGET + TARGET_TOLERANCE),
+        "encima": and_(_JUDGED, ~up, _MARGIN > _TARGET + TARGET_TOLERANCE),
+        "alerta": and_(
+            L.is_active,
+            or_(L.below_target, L.cost.is_(None), L.problems.contains(["precio_marcador"])),
+        ),
+    }
+
+
+def _trend_conditions(variation: Decimal) -> dict[str, ColumnElement[bool]]:
+    """Without a current price a row is in none of them: it is «sin precio»; without a cost
+    or a minimum margin it cannot be judged either."""
+
+    return {
+        "sube": _up(variation),
+        "baja": _down(variation),
+        "estable": _stable(variation),
+        "transicion": _TRANSITION,
+    }
+
+
+_CHIP_NAMES = tuple(_chip_conditions(Decimal(0)))
+_TREND_NAMES = tuple(_trend_conditions(Decimal(0)))
 # «Por asignar» (2026-12-02): a SKU the list should carry and does not, an added line. It has
 # no list price either, but it is not «sin precio»: that one is on the list without a price.
 _NOT_LISTED = L.origin == ADDED
@@ -198,16 +249,16 @@ def _facets(board: BoardFilter) -> tuple[ColumnElement[bool], ...]:
     else:
         group = true()
     return (
-        _CHIP_CONDITIONS[board.chip] if board.chip else true(),
-        _TREND_CONDITIONS[board.trend] if board.trend else true(),
+        _chip_conditions(board.variation)[board.chip] if board.chip else true(),
+        _trend_conditions(board.variation)[board.trend] if board.trend else true(),
         group,
     )
 
 
 def _zero_counts() -> dict[str, int]:
     return {
-        **{chip: 0 for chip in _CHIP_CONDITIONS},
-        **{trend: 0 for trend in _TREND_CONDITIONS},
+        **{chip: 0 for chip in _CHIP_NAMES},
+        **{trend: 0 for trend in _TREND_NAMES},
         NO_LIST_PRICE: 0,
         NOT_LISTED: 0,
         "todos": 0,
@@ -311,13 +362,13 @@ class SqlAlchemyBoardRepository:
                         func.count().filter(and_(trend, unpriced)).label("todos"),
                         *(
                             func.count().filter(and_(condition, trend, unpriced)).label(name)
-                            for name, condition in _CHIP_CONDITIONS.items()
+                            for name, condition in _chip_conditions(board.variation).items()
                         ),
                         # The trends and «sin precio» are one group of options: counted
                         # under the chip and the rest, not under any of them.
                         *(
                             func.count().filter(and_(condition, chip)).label(name)
-                            for name, condition in _TREND_CONDITIONS.items()
+                            for name, condition in _trend_conditions(board.variation).items()
                         ),
                         func.count().filter(and_(_NO_LIST_PRICE, chip)).label(NO_LIST_PRICE),
                         func.count().filter(and_(_NOT_LISTED, chip)).label(NOT_LISTED),

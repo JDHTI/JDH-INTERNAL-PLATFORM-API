@@ -34,8 +34,10 @@ NO_LIST_PRICE = "sin_precio"
 NOT_LISTED = "por_asignar"
 # Half a point of room either way around the target (decided 2026-11-12).
 TARGET_TOLERANCE = Decimal("0.005")
-# Least increase that makes a row an «alza»: under 1 % of the current price it is on target
-# (2026-11-23). The board only shows rows in stock.
+# Least change of the current price that makes a row «sube» or «baja» (2026-11-23; read since
+# 2026-12-11, when BI found rows to raise by 0,3 %): the minimum price less than this over the
+# current one, or the optimal one less than this under it, is «estable». BI sets it in the
+# Ajuste de criterios (``umbral_variacion_listas``); this is its default.
 MIN_INCREASE = Decimal("0.01")
 SORTS = (
     "lista",
@@ -73,6 +75,9 @@ class BoardFilter:
     # Warehouses (2026-11-26): only the lists that have one of them; with ``in_stock``, only
     # the rows with stock in one of them. The stock shown and sorted is theirs.
     warehouses: tuple[str, ...] = ()
+    # The least change that makes a row «sube» or «baja» (:data:`MIN_INCREASE`); the service
+    # puts the Ajuste de criterios' value.
+    variation: Decimal = MIN_INCREASE
 
 
 @dataclass(frozen=True)

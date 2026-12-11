@@ -54,6 +54,7 @@ negocio.
   - Las actualizaciones de lista siguen con la familia de su lista.
 | `umbral_negociacion` | Puntos de margen bajo el objetivo que un precio puede bajar y pasar sin alerta (fracción: 0,01 = 1 punto) | `QUOTATIONS_MAX_POINTS_BELOW_TARGET` / 100 (1 punto) | 0 a 0,1 |
 | `minimo_apoyado_proveedor` | Mínimo apoyado por proveedor (2026-12-10): el margen mínimo de un % Margen Garantizado que no trae el suyo (fracción: 0,13 = 13 %) | 0,13 | 0 a 0,5 |
+| `umbral_variacion_listas` | Umbral de variación de listas (2026-12-11): variación mínima del precio actual para que una fila de Listas principales salga en «sube» o «baja» (fracción: 0,01 = 1 %) | 0,01 | 0 a 0,1 |
 
 - **Mínimo apoyado por proveedor** (BI, 2026-12-10): fija el precio apoyado de un % Margen
   Garantizado sin «Margen mínimo garantizado proveedor» propio. Es su margen mínimo en
@@ -64,6 +65,12 @@ negocio.
     refrescarse, y los meses de liquidación cerrados tampoco.
   - Lo cambia quien gestiona este módulo (BI). Ver
     [apoyos-proveedores.md](apoyos-proveedores.md).
+- **Umbral de variación de listas** (2026-12-11): en el tablero de Listas principales, una fila
+  solo sube si el precio mínimo está al menos este porcentaje por encima del precio actual, y
+  solo baja si el precio óptimo está al menos este porcentaje por debajo. Lo demás queda
+  `estable`. Existía en el código desde el 2026-11-23 (1 %), pero no se aplicaba: BI tenía que
+  actualizar referencias por 0,3 %. Se lee en vivo, sin reconstruir las listas. Ver
+  [listas-principales.md](listas-principales.md).
 
 - **Valor por defecto:** mientras BI no fija un valor, el parámetro toma su valor por defecto. Por
   eso la migración no cambia nada.

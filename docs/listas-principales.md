@@ -47,18 +47,29 @@ salen su costo, sus apoyos, su staging y sus archivos. Cada lista se arma o refr
       filtro de suben pero me aparecen referencias que en realidad bajan». En producción, 401
       filas con apoyo cuyo margen ya cubría el mínimo salían en «sube» (1.402 contra 1.001). Con
       el precio mínimo, «sube» es exactamente «margen actual con apoyo bajo el mínimo».
-  - `sube`: el precio actual de la lista está **por debajo** del piso.
+  - **Umbral de variación** (2026-12-11, `umbral_variacion_listas` del
+    [Ajuste de criterios](ajuste-costos.md), 1 % por defecto): `sube` y `baja` piden un cambio
+    de al menos ese porcentaje del precio actual. Si el precio mínimo está a menos de eso por
+    encima, o el óptimo a menos de eso por debajo, la fila es `estable`.
+    - El 1 % estaba en el código desde el 2026-11-23 (`MIN_INCREASE`), pero ninguna consulta lo
+      usaba. En producción, el 2026-12-11, 21 filas salían en `sube` y 236 en `baja` por menos de
+      1 %.
+    - `GET /main` lo devuelve en `variation_threshold`.
+  - `sube`: el precio actual de la lista está **por debajo** del piso, al menos el umbral.
   - `transicion` (2026-12-04): está en el piso o por encima, pero el costo de inventario sigue
     más de 2 % por encima de la cotización (un lote viejo más caro, regla del 2026-12-09). La
     sugerencia (`optimal_price`) mantiene el precio actual y la fila trae
     `cost_transition: true`. Baja una sola vez, cuando se venda el lote (regla «Costo en
     transición» en [cotizador.md](cotizador.md)).
-  - `baja` (Daniel, 2026-12-09): está en el piso o por encima, no está en transición y su margen
-    con apoyo pasa de 0,5 puntos sobre el objetivo (la misma regla del chip `encima`).
+  - `baja` (Daniel, 2026-12-09): está en el piso o por encima, no está en transición, su margen
+    con apoyo pasa de 0,5 puntos sobre el objetivo (la misma regla del chip `encima`) y el precio
+    óptimo está al menos el umbral por debajo del actual.
   - `estable` (2026-12-09): está en el piso o por encima, no está en transición y su margen no
-    pasa de 0,5 puntos sobre el objetivo. Antes toda fila en el piso o por encima contaba en
+    pasa de 0,5 puntos sobre el objetivo, o el óptimo está a menos del umbral. También una fila
+    bajo el piso por menos del umbral. Antes toda fila en el piso o por encima contaba en
     `baja`, aunque estuviera en el objetivo.
-  - El chip `alza` es la misma regla que `sube`.
+  - El chip `alza` es la misma regla que `sube`. Una fila bajo el piso por menos del umbral cae
+    en `objetivo`.
   - Los tres chips de margen reparten las filas que se pueden juzgar:
     - `alza`: bajo el piso;
     - `objetivo`: cubre el piso y su margen no pasa de 0,5 puntos sobre el objetivo; incluye las

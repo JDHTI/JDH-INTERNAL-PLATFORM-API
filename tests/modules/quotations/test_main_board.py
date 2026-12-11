@@ -233,6 +233,36 @@ def analyst():
     return person(MAIN_APPROVER)
 
 
+async def test_the_board_reads_the_variation_threshold_of_the_settings(board, collaborator) -> None:
+    """2026-12-11: «sube» and «baja» need the threshold of the Ajuste de criterios (1 % by
+    default); the overview says it and every read of rows or keys carries it."""
+
+    assert (await board.overview(collaborator)).variation == Decimal("0.01")
+
+    class Settings:
+        async def list_variation(self) -> Decimal:
+            return Decimal("0.02")
+
+    board.variation = Settings()
+    seen: list[Decimal] = []
+    rows, keys = board.repository.rows, board.repository.keys
+
+    async def read_rows(ids, filters, page, size):
+        seen.append(filters.variation)
+        return await rows(ids, filters, page, size)
+
+    async def read_keys(ids, filters):
+        seen.append(filters.variation)
+        return await keys(ids, filters)
+
+    board.repository.rows, board.repository.keys = read_rows, read_keys
+
+    assert (await board.overview(collaborator)).variation == Decimal("0.02")
+    await board.rows(collaborator, BoardFilter(trend="sube"), 1, 50)
+    await board.keys(collaborator, BoardFilter(trend="baja"))
+    assert seen == [Decimal("0.02"), Decimal("0.02")]
+
+
 async def test_every_main_list_is_on_the_board_and_built_one_by_one(board, collaborator) -> None:
     before = await board.overview(collaborator)
 

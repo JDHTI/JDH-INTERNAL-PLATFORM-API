@@ -1624,6 +1624,7 @@ class V1Container(containers.DeclarativeContainer):
         runs=job_run_repository,
         jobs_enabled=config.jobs.enabled,
         request_run=job_request.provided.set,
+        variation=cost_settings_service,
     )
     job_handlers = providers.Singleton(
         build_job_handlers,
