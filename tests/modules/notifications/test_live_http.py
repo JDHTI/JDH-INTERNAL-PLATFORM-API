@@ -93,7 +93,7 @@ def test_hello_then_the_changes_of_the_bell(client, world) -> None:
         client.portal.call(_notify, world, "alza:2")
         created = ws.receive_json()
         assert created["type"] == "notification.created"
-        assert created["notification"]["href"] == "/comercial/maestros/productos"
+        assert created["notification"]["href"] == "/comercial/maestros/productos?vista=alzas"
         feed = client.get(BASE, params={"ambito": "workspace"}).json()
         assert feed["items"][0] == created["notification"] | {
             "creada_en": feed["items"][0]["creada_en"]

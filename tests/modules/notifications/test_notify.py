@@ -54,10 +54,10 @@ async def test_the_default_areas_receive_it_with_the_page_of_their_module(world)
     assert result.recipients == 1 and result.duplicate is False
     assert result.area_slugs == ("comercial",)
     # The type's links, in order, are the modules whose readers receive it.
-    assert world.areas.calls == [("comercial", ("productos-alzas", "acumulado-alzas"))]
+    assert world.areas.calls == [("comercial", ("acumulado-alzas", "productos-alzas"))]
     feed = await world.service.feed(director, scope=Scope.WORKSPACE)
     item = feed.items[0]
-    assert item.href == "/comercial/maestros/productos"
+    assert item.href == "/comercial/maestros/productos?vista=alzas"
     assert item.notification.source is Source.PLATAFORMA
     assert item.notification.type_key == ALZA and item.notification.data == {"productos": 3}
     assert item.notification.audience_type is AudienceType.USUARIOS
@@ -98,7 +98,7 @@ async def test_one_notice_per_person_never_to_who_raised_it(world) -> None:
     assert result.recipients == 1 and result.area_slugs == ("comercial",)
     assert (await world.service.feed(jefe)).total == 0
     feed = await world.service.feed(ana)
-    assert feed.total == 1 and feed.items[0].href == "/comercial/maestros/productos"
+    assert feed.total == 1 and feed.items[0].href == "/comercial/maestros/productos?vista=alzas"
     notice = feed.items[0].notification
     assert notice.actor_user_id == jefe.user_id and notice.created_by == jefe.email
 
@@ -161,7 +161,7 @@ async def test_push_opens_the_page_of_each_person(world) -> None:
     await _notify(world)
 
     assert sorted((endpoint, payload["href"]) for endpoint, payload in world.push.sent) == [
-        ("https://push/ana", "/comercial/maestros/productos"),
+        ("https://push/ana", "/comercial/maestros/productos?vista=alzas"),
         ("https://push/luis", "/abastecimiento/acumulado-alzas"),
     ]
 

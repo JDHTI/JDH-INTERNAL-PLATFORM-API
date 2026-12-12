@@ -52,10 +52,11 @@ class NotificationType:
 
 
 TYPES: tuple[NotificationType, ...] = (
-    # Abastecimiento approves a supplier's increase (2026-12-11): Comercial's directors and
-    # coordinators see it in the products master (``productos-alzas``); its advisors do not
-    # hold that key, so they are left out. Whoever reads the increases of Abastecimiento
-    # (``acumulado-alzas``) opens the accumulated view instead.
+    # Abastecimiento approves a supplier's increase (2026-12-11). Whoever reads the increases
+    # of Abastecimiento (``acumulado-alzas``) opens the accumulated view; the rest, the
+    # history of increases in the products master (``productos-alzas``; without
+    # ``?vista=alzas`` that page opens the catalog). Comercial's directors and coordinators
+    # hold ``productos-alzas``; its advisors do not, so they are left out.
     NotificationType(
         key="costos.alza-aprobada",
         label="Alza de proveedor aprobada",
@@ -63,8 +64,8 @@ TYPES: tuple[NotificationType, ...] = (
         origin="alzas-proveedor",
         default_area_slugs=("comercial",),
         links=(
-            Link("productos-alzas", "/{area}/maestros/productos"),
             Link("acumulado-alzas", "/{area}/acumulado-alzas"),
+            Link("productos-alzas", "/{area}/maestros/productos?vista=alzas"),
         ),
     ),
 )

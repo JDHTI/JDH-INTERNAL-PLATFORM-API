@@ -33,7 +33,7 @@ async def test_a_new_notice_reaches_each_person_with_their_own_page(world) -> No
     assert to_ana["type"] == "notification.created"
     notice = to_ana["notification"]
     assert notice["id"] == str(result.id) and notice["leida"] is False
-    assert notice["href"] == "/comercial/maestros/productos"
+    assert notice["href"] == "/comercial/maestros/productos?vista=alzas"
     assert (notice["fuente"], notice["tipo"], notice["datos"]) == ("PLATAFORMA", ALZA, {"n": 3})
     assert to_luis["notification"]["href"] == "/abastecimiento/acumulado-alzas"
     # The event carries what the feed shows.

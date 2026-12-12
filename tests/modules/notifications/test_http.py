@@ -117,7 +117,8 @@ def test_the_workspace_bell_shows_platform_notices_and_removes_them(client) -> N
     assert workspace["total"] == 1
     item = workspace["items"][0]
     assert item["fuente"] == "PLATAFORMA" and item["tipo"] == "costos.alza-aprobada"
-    assert item["href"] == "/comercial/maestros/productos" and item["datos"] == {"productos": 2}
+    assert item["href"] == "/comercial/maestros/productos?vista=alzas"
+    assert item["datos"] == {"productos": 2}
     assert test_client.get(f"{BASE}/count", params={"ambito": "general"}).json() == {"no_leidas": 1}
     assert test_client.get(BASE, params={"ambito": "otro"}).status_code == 422
 
