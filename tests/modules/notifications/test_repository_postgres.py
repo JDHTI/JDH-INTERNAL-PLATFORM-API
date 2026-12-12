@@ -143,7 +143,10 @@ async def test_both_bells_by_user_or_employee_and_removal(world) -> None:
     guest_items, guest_total, _ = await repository.feed(guest, None, False, 0, 10)
     assert guest_total == 1 and guest_items[0].href == "/comercial/acumulado-alzas"
 
+    assert await repository.unread_by_source(ana) == {Source.PLATAFORMA: 1, Source.NOTICIA: 1}
+    assert await repository.unread_by_source(guest) == {Source.PLATAFORMA: 1}
     await repository.mark_read(ana, None, WORKSPACE, NOW)
+    assert await repository.unread_by_source(ana) == {Source.NOTICIA: 1}
     assert (await repository.feed(ana, None, True, 0, 10))[1] == 1
     assert await repository.dismiss(ana, None, None, NOW) == 1
     assert await repository.dismiss(guest, news.id, None, NOW) == 0

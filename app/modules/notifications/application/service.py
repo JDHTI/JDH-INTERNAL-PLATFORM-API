@@ -33,6 +33,7 @@ from zoneinfo import ZoneInfo
 
 from app.core.errors import ConflictError, InvalidInputError
 from app.modules.identity.domain.principal import Principal
+from app.modules.notifications.application.live import NotificationLive
 from app.modules.notifications.domain.catalog import path_for, require_type
 from app.modules.notifications.domain.entities import (
     SCOPE_SOURCES,
@@ -65,6 +66,34 @@ PUSH_BATCH = 25
 REMINDER_HOUR = time(8, 0)
 
 
+def item_json(
+    notification: Notification, href: str | None, read: bool, received_at: datetime
+) -> dict[str, Any]:
+    """A notification as the bell shows it (the feed and the live channel share it).
+
+    Args:
+        notification (Notification): The notification.
+        href (str | None): The page it opens for this person; ``None``, the notification's.
+        read (bool): Whether the person read it.
+        received_at (datetime): When it reached the person.
+
+    Returns:
+        dict[str, Any]: The intranet's fields.
+    """
+
+    return {
+        "id": str(notification.id),
+        "titulo": notification.title,
+        "resumen": notification.summary,
+        "href": href or notification.href,
+        "fuente": notification.source.value,
+        "tipo": notification.type_key,
+        "datos": notification.data,
+        "leida": read,
+        "creada_en": received_at.isoformat(),
+    }
+
+
 class NotificationService:
     """The bells, the ingestion from Strapi and the notices of the platform's modules."""
 
@@ -74,6 +103,7 @@ class NotificationService:
         directory: Directory,
         push: PushSender,
         areas: Areas | None = None,
+        live: NotificationLive | None = None,
         timezone: str = "America/Bogota",
         clock: Callable[[], datetime] | None = None,
     ) -> None:
@@ -84,6 +114,7 @@ class NotificationService:
             directory (Directory): Employees and audiences.
             push (PushSender): Web Push.
             areas (Areas | None): Who in an area may open a module (for ``notify``).
+            live (NotificationLive | None): Tells the open sockets; ``None``, nobody.
             timezone (str): Zone of the reminders' 08:00.
             clock (Callable[[], datetime] | None): Current instant, for tests.
         """
@@ -92,6 +123,7 @@ class NotificationService:
         self.directory = directory
         self.push = push
         self.areas = areas
+        self.live = live
         self.zone = ZoneInfo(timezone)
         self.clock = clock or (lambda: datetime.now(UTC))
 
@@ -145,10 +177,26 @@ class NotificationService:
 
         return (await self.feed(principal, 1, 1, scope=scope)).unread
 
+    async def unread_counts(self, principal: Principal) -> dict[Scope, int]:
+        """How many notifications the caller has not read, per bell, in one query.
+
+        Args:
+            principal (Principal): The caller.
+
+        Returns:
+            dict[Scope, int]: Unread count of each bell.
+        """
+
+        by_source = await self.repository.unread_by_source(await self._person(principal))
+        return {
+            scope: sum(by_source.get(source, 0) for source in sources)
+            for scope, sources in SCOPE_SOURCES.items()
+        }
+
     async def mark_read(
         self, principal: Principal, notification_id: UUID | None, scope: Scope | None = None
     ) -> None:
-        """Mark one notification, or all of them, as read for the caller.
+        """Mark one notification, or all of them, as read for the caller (and their tabs).
 
         Args:
             principal (Principal): The caller.
@@ -162,6 +210,20 @@ class NotificationService:
             SCOPE_SOURCES[scope] if scope else None,
             self.clock(),
         )
+        await self._tell_tabs(principal, "notification.read", notification_id, scope)
+
+    async def _tell_tabs(
+        self, principal: Principal, kind: str, notification_id: UUID | None, scope: Scope | None
+    ) -> None:
+        """Keep the caller's other tabs in step with a change made in one."""
+
+        if self.live is not None:
+            event = {
+                "type": kind,
+                "id": str(notification_id) if notification_id else None,
+                "ambito": scope.value if scope else None,
+            }
+            await self.live.publish([principal.user_id], event)
 
     async def dismiss(
         self, principal: Principal, notification_id: UUID | None, scope: Scope | None = None
@@ -177,12 +239,15 @@ class NotificationService:
             int: How many were removed (0 when it was not the caller's).
         """
 
-        return await self.repository.dismiss(
+        removed = await self.repository.dismiss(
             await self._person(principal),
             notification_id,
             SCOPE_SOURCES[scope] if scope else None,
             self.clock(),
         )
+        if removed:
+            await self._tell_tabs(principal, "notification.dismissed", notification_id, scope)
+        return removed
 
     # ------------------------------------------------------------------ push
 
@@ -452,6 +517,19 @@ class NotificationService:
             for user_id, (area_id, href) in recipients.items()
         ]
         added = await self.repository.add_user_recipients(notification.id, rows)
+        if self.live is not None:
+            # After the rows are stored: a client that refetches on this event finds them.
+            await self.live.publish_each(
+                {
+                    row.user_id: {
+                        "type": "notification.created",
+                        "notification": item_json(
+                            notification, row.href, False, notification.sent_at or self.clock()
+                        ),
+                    }
+                    for row in rows
+                }
+            )
         try:
             await self._push(
                 notification,

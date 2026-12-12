@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import asyncio
+import contextlib
 import uuid
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime
@@ -10,6 +12,7 @@ from types import SimpleNamespace
 import pytest
 
 from app.core.errors import ConflictError, InvalidInputError
+from app.modules.notifications.application.live import NotificationLive
 from app.modules.notifications.application.service import NotificationService
 from app.modules.notifications.domain.entities import FeedItem, PushSubscription, Routing, Status
 
@@ -255,6 +258,14 @@ class FakeRepository:
     async def routing(self, type_key):
         return self.routes.get(type_key)
 
+    async def unread_by_source(self, person):
+        counts: dict = {}
+        for row in self._open(person, None):
+            if row.read_at is None:
+                source = self.notifications[row.notification_id].source
+                counts[source] = counts.get(source, 0) + 1
+        return counts
+
     async def save_subscription(self, employee_id, endpoint, p256dh, auth, expires_at, user_agent):
         current = self.subs.get(endpoint)
         self.subs[endpoint] = PushSubscription(
@@ -276,15 +287,58 @@ class FakeRepository:
                 del self.subs[endpoint]
 
 
+class FakeSubscription:
+    def __init__(self) -> None:
+        self.queue: asyncio.Queue = asyncio.Queue()
+
+    async def get(self):
+        return await self.queue.get()
+
+
+class FakeChannel:
+    """Topics of a single process (the Redis broker's publish/subscribe)."""
+
+    def __init__(self) -> None:
+        self.published: list[tuple[str, dict]] = []
+        self.subscribers: dict[str, list[FakeSubscription]] = {}
+        self.failing: set[str] = set()
+
+    async def publish(self, topic, message):
+        if topic in self.failing:
+            raise ConnectionError("redis down")
+        self.published.append((topic, message))
+        for subscription in self.subscribers.get(topic, []):
+            subscription.queue.put_nowait(message)
+
+    @contextlib.asynccontextmanager
+    async def subscribe(self, topic):
+        subscription = FakeSubscription()
+        self.subscribers.setdefault(topic, []).append(subscription)
+        try:
+            yield subscription
+        finally:
+            self.subscribers[topic].remove(subscription)
+
+    def to(self, user_id) -> list[dict]:
+        return [m for t, m in self.published if t == f"notifications:user:{user_id}"]
+
+
 class World:
     def __init__(self) -> None:
         self.directory = FakeDirectory()
         self.repository = FakeRepository()
         self.push = FakePush()
         self.areas = FakeAreas()
+        self.channel = FakeChannel()
+        self.live = NotificationLive(self.channel, max_per_user=2)
         self.now = NOW
         self.service = NotificationService(
-            self.repository, self.directory, self.push, self.areas, clock=lambda: self.now
+            self.repository,
+            self.directory,
+            self.push,
+            self.areas,
+            self.live,
+            clock=lambda: self.now,
         )
 
 

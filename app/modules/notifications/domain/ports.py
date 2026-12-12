@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Sequence
+from contextlib import AbstractAsyncContextManager
 from datetime import datetime
 from typing import Any, Protocol
 from uuid import UUID
@@ -60,6 +61,9 @@ class NotificationRepository(Protocol):
         limit: int,
     ) -> tuple[list[FeedItem], int, int]:
         """A page of a person's notifications (not dismissed), the total and the unread count."""
+
+    async def unread_by_source(self, person: Person) -> dict[Source, int]:
+        """How many open notifications a person has not read, per source."""
 
     async def mark_read(
         self,
@@ -132,6 +136,23 @@ class Areas(Protocol):
 
     async def module_audience(self, slug: str, modules: Sequence[str]) -> AreaAudience | None:
         """Active people of the area who may read one of the modules, each with the first."""
+
+
+class LiveSubscription(Protocol):
+    """Messages of one topic for one connection."""
+
+    async def get(self) -> dict[str, Any]:
+        """Wait for the next message of the topic."""
+
+
+class LiveChannel(Protocol):
+    """Cross-process topics (implemented by ``RealtimeBroker`` over Redis pub/sub)."""
+
+    async def publish(self, topic: str, message: dict[str, Any]) -> None:
+        """Send a message to every subscriber of the topic, in every process."""
+
+    def subscribe(self, topic: str) -> AbstractAsyncContextManager[LiveSubscription]:
+        """Receive the topic's messages while the context is open."""
 
 
 class PushSender(Protocol):

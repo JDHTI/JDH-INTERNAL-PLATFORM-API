@@ -333,6 +333,26 @@ class SqlAlchemyNotificationRepository:
             ]
             return items, int(total or 0), int(unread or 0)
 
+    async def unread_by_source(self, person: Person) -> dict[Source, int]:
+        """How many open notifications a person has not read, per source, in one query.
+
+        Args:
+            person (Person): The person.
+
+        Returns:
+            dict[Source, int]: Unread count per source (sources without any left out).
+        """
+
+        async with self.database.session_factory() as session:
+            rows = await session.execute(
+                select(_N.source, func.count())
+                .select_from(_R)
+                .join(_N, _N.id == _R.notification_id)
+                .where(*self._mine(person, None), _R.read_at.is_(None))
+                .group_by(_N.source)
+            )
+            return {Source(source): int(count) for source, count in rows.all()}
+
     async def mark_read(
         self,
         person: Person,
