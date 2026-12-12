@@ -7,23 +7,57 @@
 
 from __future__ import annotations
 
+import asyncio
+import contextlib
 import hmac
 from datetime import date, datetime
 from typing import Any, Literal
 from uuid import UUID
 
 from dependency_injector.wiring import Provide, inject
-from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request, Response, status
+from fastapi import (
+    APIRouter,
+    Depends,
+    Header,
+    HTTPException,
+    Query,
+    Request,
+    Response,
+    WebSocket,
+    WebSocketDisconnect,
+    status,
+)
 from pydantic import BaseModel, Field
 
 from app.app_container import ApplicationContainer
+from app.core.logging import logger
+from app.modules.identity.application.service import IdentityService
 from app.modules.identity.domain.principal import Principal
-from app.modules.identity.presentation.principal import get_current_principal
-from app.modules.notifications.application.service import MAX_PAGE_SIZE, NotificationService
-from app.modules.notifications.domain.entities import AudienceType, IngestCommand, Source
+from app.modules.identity.presentation.principal import (
+    get_current_principal,
+    websocket_origin_allowed,
+    websocket_principal,
+)
+from app.modules.notifications.application.live import NotificationLive, TooManyConnections
+from app.modules.notifications.application.service import (
+    MAX_PAGE_SIZE,
+    NotificationService,
+    item_json,
+)
+from app.modules.notifications.domain.entities import AudienceType, IngestCommand, Scope, Source
+from app.modules.notifications.domain.ports import LiveSubscription
 
 _service = Depends(Provide[ApplicationContainer.v1_container.notification_service])
+_live = Depends(Provide[ApplicationContainer.v1_container.notification_live])
+_identity = Depends(Provide[ApplicationContainer.v1_container.identity_service])
 _principal = Depends(get_current_principal)
+
+# Close codes of the live channel (the UI tells them apart).
+WS_UNAUTHENTICATED = 4401
+WS_FORBIDDEN = 4403
+WS_IDLE = 4408
+WS_TOO_MANY = 4429
+WS_DISABLED = 4503
 
 
 async def require_ingest_secret(
@@ -55,7 +89,10 @@ class NotificationResponse(BaseModel):
     titulo: str
     resumen: str | None
     href: str
-    fuente: Literal["NOTICIA", "EVENTO", "CERTIFICADO", "PQRSF"]
+    fuente: Literal["NOTICIA", "EVENTO", "CERTIFICADO", "PQRSF", "PLATAFORMA"]
+    # A platform notice: its type of the catalog and the values the module attached.
+    tipo: str | None = None
+    datos: dict[str, Any] | None = None
     leida: bool
     creada_en: datetime
 
@@ -115,29 +152,29 @@ class IngestResponse(BaseModel):
 # --- The bell ---
 
 
+_scope = Query(
+    None,
+    alias="ambito",
+    description="Una sola campana: `workspace` (avisos de los módulos) o `general` (Strapi)",
+)
+
+
 @router.get("", response_model=FeedResponse)
 @inject
 async def feed(
     page: int = Query(1, ge=1),
     page_size: int = Query(10, ge=1, le=MAX_PAGE_SIZE, alias="pageSize"),
     unread_only: bool = Query(False, alias="soloNoLeidas"),
+    scope: Scope | None = _scope,
     principal: Principal = _principal,
     service: NotificationService = _service,
 ) -> dict[str, Any]:
-    """Notificaciones de quien llama, de la más reciente a la más antigua."""
+    """Notificaciones de quien llama, de la más reciente a la más antigua (sin las eliminadas)."""
 
-    result = await service.feed(principal, page, page_size, unread_only)
+    result = await service.feed(principal, page, page_size, unread_only, scope)
     return {
         "items": [
-            {
-                "id": item.notification.id,
-                "titulo": item.notification.title,
-                "resumen": item.notification.summary,
-                "href": item.notification.href,
-                "fuente": item.notification.source.value,
-                "leida": item.read,
-                "creada_en": item.received_at,
-            }
+            item_json(item.notification, item.recipient_href, item.read, item.received_at)
             for item in result.items
         ],
         "total": result.total,
@@ -150,21 +187,51 @@ async def feed(
 @router.get("/count", response_model=CountResponse)
 @inject
 async def count(
-    principal: Principal = _principal, service: NotificationService = _service
+    scope: Scope | None = _scope,
+    principal: Principal = _principal,
+    service: NotificationService = _service,
 ) -> dict[str, int]:
     """Cuántas notificaciones no ha leído quien llama (el número de la campana)."""
 
-    return {"no_leidas": await service.unread_count(principal)}
+    return {"no_leidas": await service.unread_count(principal, scope)}
 
 
 @router.patch("/read", status_code=status.HTTP_204_NO_CONTENT)
 @inject
 async def read_all(
-    principal: Principal = _principal, service: NotificationService = _service
+    scope: Scope | None = _scope,
+    principal: Principal = _principal,
+    service: NotificationService = _service,
 ) -> Response:
-    """Marca todas como leídas."""
+    """Marca todas como leídas (las de una campana con `ambito`)."""
 
-    await service.mark_read(principal, None)
+    await service.mark_read(principal, None, scope)
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
+@router.delete("", status_code=status.HTTP_204_NO_CONTENT)
+@inject
+async def dismiss_read(
+    scope: Scope | None = _scope,
+    principal: Principal = _principal,
+    service: NotificationService = _service,
+) -> Response:
+    """Elimina de la campana todas las ya leídas (las de una campana con `ambito`)."""
+
+    await service.dismiss(principal, None, scope)
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
+@router.delete("/{notification_id}", status_code=status.HTTP_204_NO_CONTENT)
+@inject
+async def dismiss_one(
+    notification_id: UUID,
+    principal: Principal = _principal,
+    service: NotificationService = _service,
+) -> Response:
+    """Elimina una de la campana de quien llama (sin efecto si no es suya)."""
+
+    await service.dismiss(principal, notification_id)
     return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 
@@ -179,6 +246,113 @@ async def read_one(
 
     await service.mark_read(principal, notification_id)
     return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
+# --- Live channel ---
+
+
+async def _pump(websocket: WebSocket, subscription: LiveSubscription, lock: asyncio.Lock) -> None:
+    while True:
+        message = await subscription.get()
+        async with lock:
+            await websocket.send_json(message)
+
+
+async def _read_client(websocket: WebSocket, lock: asyncio.Lock, idle_seconds: int) -> None:
+    while True:
+        try:
+            message: Any = await asyncio.wait_for(websocket.receive_json(), idle_seconds)
+        except TimeoutError:
+            await websocket.close(code=WS_IDLE, reason="Sin actividad")
+            return
+        except ValueError:
+            continue  # not JSON; ignore rather than drop the connection
+        if isinstance(message, dict) and message.get("type") == "ping":
+            # Neither Redis nor the database: an idle socket costs nothing but this reply.
+            async with lock:
+                await websocket.send_json({"type": "pong"})
+
+
+async def _serve(
+    websocket: WebSocket,
+    service: NotificationService,
+    channel: NotificationLive,
+    principal: Principal,
+    subscription: LiveSubscription,
+) -> None:
+    lock = asyncio.Lock()
+    # Subscribed before counting: nothing raised in between is missed.
+    async with channel.handshake():
+        counts = await service.unread_counts(principal)
+    async with lock:
+        await websocket.send_json(
+            {
+                "type": "hello",
+                "no_leidas": {scope.value: count for scope, count in counts.items()},
+                "ping_every": channel.ping_seconds,
+            }
+        )
+    tasks = {
+        asyncio.create_task(_pump(websocket, subscription, lock)),
+        asyncio.create_task(_read_client(websocket, lock, channel.idle_seconds)),
+    }
+    done, pending = await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
+    for task in pending:
+        task.cancel()
+    for task in pending:
+        with contextlib.suppress(asyncio.CancelledError, Exception):
+            await task
+    for task in done:
+        exc = task.exception()
+        if exc is not None and not isinstance(exc, WebSocketDisconnect):
+            raise exc
+
+
+@router.websocket("/live")
+@inject
+async def live(
+    websocket: WebSocket,
+    service: NotificationService = _service,
+    channel: NotificationLive = _live,
+    identity: IdentityService = _identity,
+) -> None:
+    """Campanas en tiempo real de quien se conecta (un socket por pestaña, para ambas campanas).
+
+    Servidor → cliente: ``hello`` (no leídas por campana y cada cuánto hacer ping),
+    ``notification.created`` (la notificación, como en el feed), ``notification.read`` y
+    ``notification.dismissed`` (otra pestaña la leyó o la eliminó; ``id`` nulo = todas, con
+    su ``ambito``), ``sync.required`` (volver a pedir el feed) y ``pong``.
+    Cliente → servidor: ``{"type": "ping"}`` cada ``ping_every`` segundos.
+    Cierres: 4401 sin sesión, 4403 origen no permitido, 4408 sin actividad, 4429 demasiadas
+    pestañas, 4503 tiempo real apagado.
+    """
+
+    if not websocket_origin_allowed(websocket, identity.settings.cors_origins):
+        await websocket.close(code=WS_FORBIDDEN, reason="Origen no permitido")
+        return
+    # Accept before refusing: a close sent during the handshake reaches the browser as a
+    # bare 1006, and the UI needs the code to tell why.
+    await websocket.accept()
+    if not channel.enabled:
+        await websocket.close(code=WS_DISABLED, reason="Tiempo real desactivado")
+        return
+    try:
+        async with channel.handshake():
+            principal = await websocket_principal(websocket, identity)
+        if principal is None:
+            await websocket.close(code=WS_UNAUTHENTICATED, reason="Autenticación requerida")
+            return
+        try:
+            async with channel.connect(principal.user_id) as subscription:
+                await _serve(websocket, service, channel, principal, subscription)
+        except TooManyConnections:
+            await websocket.close(code=WS_TOO_MANY, reason="Demasiadas pestañas abiertas")
+    except WebSocketDisconnect:
+        pass
+    except Exception as exc:  # noqa: BLE001 - one broken socket must not bubble up
+        logger.error("Live bell connection ended: %s", exc)
+        with contextlib.suppress(Exception):
+            await websocket.close(code=status.WS_1011_INTERNAL_ERROR)
 
 
 # --- Push ---

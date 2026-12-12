@@ -157,6 +157,10 @@ class FakeRepository:
         wanted = set(user_ids)
         return {e.user_id: e.hire_date for e in self.employees.values() if e.user_id in wanted}
 
+    async def employee_ids_by_user(self, user_ids):
+        wanted = set(user_ids)
+        return {e.user_id: e.id for e in self.employees.values() if e.user_id in wanted}
+
     async def get_employee_by_oid(self, object_id):
         return next((e for e in self.employees.values() if e.entra_object_id == object_id), None)
 

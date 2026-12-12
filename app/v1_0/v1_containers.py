@@ -145,6 +145,7 @@ from app.modules.masters_refresh.infrastructure.repository import (
     JobFollowUp,
     SqlAlchemyRefreshRepository,
 )
+from app.modules.notifications.application.live import NotificationLive
 from app.modules.notifications.application.service import (
     NotificationService as BellNotificationService,
 )
@@ -448,14 +449,6 @@ class V1Container(containers.DeclarativeContainer):
         timezone=config.directory.timezone,
         request_sync=directory_sync_trigger.provided.set,
     )
-    notification_service = providers.Factory(
-        BellNotificationService,
-        repository=notification_repository,
-        directory=directory_service,
-        push=notification_push,
-        timezone=config.notifications.timezone,
-    )
-
     # --- Areas ---
     area_repository = providers.Factory(
         SqlAlchemyAreaRepository,
@@ -469,6 +462,27 @@ class V1Container(containers.DeclarativeContainer):
         AreaService,
         repository=area_repository,
         users=user_directory,
+    )
+    # One per process: it counts the sockets of each user and holds the handshake slots.
+    notification_live = providers.Singleton(
+        NotificationLive,
+        channel=realtime,
+        enabled=config.notifications.live_enabled,
+        max_per_user=config.notifications.live_max_per_user,
+        idle_seconds=config.notifications.live_idle_seconds,
+        ping_seconds=config.notifications.live_ping_seconds,
+        handshakes=config.notifications.live_handshakes,
+    )
+    # The bells; ``areas`` resolves who in an area receives a module's notice (``notify``),
+    # ``live`` tells the open sockets.
+    notification_service = providers.Factory(
+        BellNotificationService,
+        repository=notification_repository,
+        directory=directory_service,
+        push=notification_push,
+        areas=area_service,
+        live=notification_live,
+        timezone=config.notifications.timezone,
     )
     identity_service = providers.Factory(
         IdentityService,

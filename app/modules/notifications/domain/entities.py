@@ -1,10 +1,12 @@
-"""Notifications of the general view: what Strapi publishes reaches each employee."""
+"""Notifications: what Strapi publishes reaches each employee, and the platform's modules
+tell the people of other areas what they did (an approved increase, a PQRSF case)."""
 
 from __future__ import annotations
 
 from dataclasses import dataclass, field
 from datetime import date, datetime
 from enum import StrEnum
+from typing import Any
 from uuid import UUID
 
 
@@ -16,6 +18,23 @@ class Source(StrEnum):
     CERTIFICADO = "CERTIFICADO"
     # Raised by the platform itself (never by Strapi): news on a PQRSF case.
     PQRSF = "PQRSF"
+    # Raised by a module of the workspace through ``notify`` (a type of the catalog).
+    PLATAFORMA = "PLATAFORMA"
+
+
+class Scope(StrEnum):
+    """Which bell a notification belongs to."""
+
+    # The workspace's bell: what the modules raise.
+    WORKSPACE = "workspace"
+    # The general view's bell: what Strapi publishes.
+    GENERAL = "general"
+
+
+SCOPE_SOURCES: dict[Scope, tuple[Source, ...]] = {
+    Scope.WORKSPACE: (Source.PLATAFORMA, Source.PQRSF),
+    Scope.GENERAL: (Source.NOTICIA, Source.EVENTO, Source.CERTIFICADO),
+}
 
 
 class AudienceType(StrEnum):
@@ -25,6 +44,8 @@ class AudienceType(StrEnum):
     SEDE = "SEDE"
     AREA = "AREA"
     EMPLEADOS = "EMPLEADOS"
+    # Platform users, fixed when the notice is raised (``notify``, ``ring``).
+    USUARIOS = "USUARIOS"
 
 
 class Trigger(StrEnum):
@@ -63,6 +84,10 @@ class Notification:
     created_by: str | None = None
     failure_reason: str | None = None
     created_at: datetime | None = None
+    # A platform notice: its type of the catalog, its values and who raised it.
+    type_key: str | None = None
+    data: dict[str, Any] | None = None
+    actor_user_id: UUID | None = None
 
     @property
     def href(self) -> str:
@@ -78,6 +103,53 @@ class FeedItem:
     notification: Notification
     read: bool
     received_at: datetime
+    # A platform notice opens a page of the area it reached the person through.
+    recipient_href: str | None = None
+
+    @property
+    def href(self) -> str:
+        """Where the notification takes this person."""
+
+        return self.recipient_href or self.notification.href
+
+
+@dataclass(frozen=True)
+class Person:
+    """Whose bell: a platform user, and their employee when the directory has one.
+
+    Strapi's notices reach the employee; the platform's, the user. A bell shows both.
+    """
+
+    user_id: UUID
+    employee_id: UUID | None = None
+
+
+@dataclass(frozen=True)
+class Recipient:
+    """A platform user who receives a notice, through one area and to one page."""
+
+    user_id: UUID
+    employee_id: UUID | None = None
+    area_id: UUID | None = None
+    href: str | None = None
+
+
+@dataclass(frozen=True)
+class Routing:
+    """Where a type of notice goes, as TI configured it."""
+
+    is_enabled: bool
+    area_slugs: tuple[str, ...]
+
+
+@dataclass(frozen=True)
+class NotifyResult:
+    """What ``notify`` did."""
+
+    id: UUID | None
+    duplicate: bool
+    recipients: int
+    area_slugs: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -146,7 +218,7 @@ def href_for(source: Source, slug: str | None) -> str:
         return f"/noticias/{slug}" if slug else "/noticias"
     if source is Source.EVENTO:
         return f"/eventos/{slug}" if slug else "/eventos"
-    if source is Source.PQRSF:
-        # The slug is the path of the case in the UI.
+    if source in (Source.PQRSF, Source.PLATAFORMA):
+        # The slug is the path of the page in the UI.
         return slug or "/"
     return "/perfil"
