@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import uuid
-from dataclasses import replace
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from types import SimpleNamespace
 
@@ -11,7 +11,7 @@ import pytest
 
 from app.core.errors import ConflictError, InvalidInputError
 from app.modules.notifications.application.service import NotificationService
-from app.modules.notifications.domain.entities import FeedItem, PushSubscription, Status
+from app.modules.notifications.domain.entities import FeedItem, PushSubscription, Routing, Status
 
 NOW = datetime(2026, 11, 4, 15, 0, tzinfo=UTC)
 
@@ -37,8 +37,8 @@ class FakeDirectory:
     async def employee_id_of(self, principal):
         return self.by_user.get(principal.user_id)
 
-    async def employee_ids_of_users(self, user_ids):
-        return [self.by_user[u] for u in dict.fromkeys(user_ids) if u in self.by_user]
+    async def employees_of_users(self, user_ids):
+        return {u: self.by_user[u] for u in user_ids if u in self.by_user}
 
     async def audience(self, kind, values):
         if kind == "TODOS":
@@ -77,13 +77,62 @@ class FakePush:
         return self.answers.get(subscription.endpoint)
 
 
+@dataclass
+class Row:
+    notification_id: uuid.UUID
+    employee_id: uuid.UUID | None
+    user_id: uuid.UUID | None
+    created_at: datetime
+    area_id: uuid.UUID | None = None
+    href: str | None = None
+    read_at: datetime | None = None
+    dismissed_at: datetime | None = None
+
+    def of(self, person) -> bool:
+        return (self.user_id is not None and self.user_id == person.user_id) or (
+            person.employee_id is not None and self.employee_id == person.employee_id
+        )
+
+
+class FakeAreas:
+    """``AreaService.module_audience``: area slug -> (area id, [(user, module or None)])."""
+
+    def __init__(self) -> None:
+        self.audiences: dict[str, tuple[uuid.UUID, list[tuple[uuid.UUID, str | None]]]] = {}
+        self.calls: list[tuple[str, tuple[str, ...]]] = []
+
+    def area(self, slug: str, *members: tuple[uuid.UUID, str | None]) -> uuid.UUID:
+        area_id = uuid.uuid4()
+        self.audiences[slug] = (area_id, list(members))
+        return area_id
+
+    async def module_audience(self, slug, modules):
+        self.calls.append((slug, tuple(modules)))
+        if slug not in self.audiences:
+            return None
+        area_id, members = self.audiences[slug]
+        return SimpleNamespace(area_id=area_id, slug=slug, members=list(members))
+
+
 class FakeRepository:
     def __init__(self) -> None:
         self.notifications: dict[uuid.UUID, object] = {}
-        self.rows: dict[tuple[uuid.UUID, uuid.UUID], datetime | None] = {}
-        self.received_at: dict[tuple[uuid.UUID, uuid.UUID], datetime] = {}
+        self.rows: list[Row] = []
         self.subs: dict[str, PushSubscription] = {}
         self.dropped: list[uuid.UUID] = []
+        self.routes: dict[str, Routing] = {}
+
+    def _received(self) -> datetime:
+        return NOW.replace(microsecond=len(self.rows))
+
+    def _open(self, person, sources):
+        return [
+            row
+            for row in self.rows
+            if row.of(person)
+            and row.dismissed_at is None
+            and (sources is None or self.notifications[row.notification_id].source in sources)
+        ]
 
     async def find_by_key(self, source, source_id, idempotency_key):
         return next(
@@ -107,16 +156,47 @@ class FakeRepository:
 
     async def add_recipients(self, notification_id, employee_ids):
         added = 0
-        for index, employee_id in enumerate(employee_ids):
-            key = (notification_id, employee_id)
-            if key not in self.rows:
-                self.rows[key] = None
-                self.received_at[key] = NOW.replace(microsecond=len(self.received_at) + index)
-                added += 1
+        for employee_id in employee_ids:
+            if any(
+                r.notification_id == notification_id and r.employee_id == employee_id
+                for r in self.rows
+            ):
+                continue
+            self.rows.append(Row(notification_id, employee_id, None, self._received()))
+            added += 1
+        return added
+
+    async def add_user_recipients(self, notification_id, recipients):
+        added = 0
+        for r in recipients:
+            if any(
+                row.notification_id == notification_id
+                and (
+                    row.user_id == r.user_id
+                    or (r.employee_id is not None and row.employee_id == r.employee_id)
+                )
+                for row in self.rows
+            ):
+                continue
+            self.rows.append(
+                Row(
+                    notification_id,
+                    r.employee_id,
+                    r.user_id,
+                    self._received(),
+                    area_id=r.area_id,
+                    href=r.href,
+                )
+            )
+            added += 1
         return added
 
     async def recipients(self, notification_id):
-        return [e for (n, e) in self.rows if n == notification_id]
+        return [
+            r.employee_id
+            for r in self.rows
+            if r.notification_id == notification_id and r.employee_id is not None
+        ]
 
     async def due(self, now, limit):
         rows = [
@@ -137,25 +217,43 @@ class FakeRepository:
         current = self.notifications[notification_id]
         self.notifications[notification_id] = replace(current, status=status, failure_reason=reason)
 
-    async def feed(self, employee_id, unread_only, offset, limit):
-        mine = [
-            (n, read)
-            for (n, e), read in self.rows.items()
-            if e == employee_id and (not unread_only or read is None)
-        ]
-        mine.sort(key=lambda pair: self.received_at[(pair[0], employee_id)], reverse=True)
+    async def feed(self, person, sources, unread_only, offset, limit):
+        mine = self._open(person, sources)
+        unread = sum(1 for row in mine if row.read_at is None)
+        if unread_only:
+            mine = [row for row in mine if row.read_at is None]
+        mine.sort(key=lambda row: row.created_at, reverse=True)
         items = [
-            FeedItem(self.notifications[n], read is not None, self.received_at[(n, employee_id)])
-            for n, read in mine[offset : offset + limit]
+            FeedItem(
+                self.notifications[row.notification_id],
+                row.read_at is not None,
+                row.created_at,
+                row.href,
+            )
+            for row in mine[offset : offset + limit]
         ]
-        unread = sum(1 for (n, e), read in self.rows.items() if e == employee_id and read is None)
         return items, len(mine), unread
 
-    async def mark_read(self, employee_id, notification_id, now):
-        for key, read in list(self.rows.items()):
-            n, e = key
-            if e == employee_id and read is None and notification_id in (None, n):
-                self.rows[key] = now
+    async def mark_read(self, person, notification_id, sources, now):
+        for row in self._open(person, sources):
+            if row.read_at is None and notification_id in (None, row.notification_id):
+                row.read_at = now
+
+    async def dismiss(self, person, notification_id, sources, now):
+        removed = 0
+        for row in self._open(person, sources):
+            wanted = (
+                row.read_at is not None
+                if notification_id is None
+                else row.notification_id == notification_id
+            )
+            if wanted:
+                row.dismissed_at = now
+                removed += 1
+        return removed
+
+    async def routing(self, type_key):
+        return self.routes.get(type_key)
 
     async def save_subscription(self, employee_id, endpoint, p256dh, auth, expires_at, user_agent):
         current = self.subs.get(endpoint)
@@ -183,9 +281,10 @@ class World:
         self.directory = FakeDirectory()
         self.repository = FakeRepository()
         self.push = FakePush()
+        self.areas = FakeAreas()
         self.now = NOW
         self.service = NotificationService(
-            self.repository, self.directory, self.push, clock=lambda: self.now
+            self.repository, self.directory, self.push, self.areas, clock=lambda: self.now
         )
 
 

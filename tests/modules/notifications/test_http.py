@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import asyncio
+
 import pytest
 from fastapi.testclient import TestClient
 
@@ -95,6 +97,36 @@ def test_a_publication_reaches_the_bell(client) -> None:
     assert test_client.patch(f"{BASE}/read").status_code == 204
     catalog = test_client.get(f"{BASE}/ingest/audiences", headers=headers).json()
     assert catalog["areas"] == [{"nombre": "BI", "empleados": 3}]
+
+
+async def _alza(world) -> None:
+    world.areas.area("comercial", (ANA.user_id, "productos-alzas"))
+    await world.service.notify(
+        "costos.alza-aprobada", key="alza:1", title="Alza de precios", data={"productos": 2}
+    )
+
+
+def test_the_workspace_bell_shows_platform_notices_and_removes_them(client) -> None:
+    test_client, world = client
+    # The fakes hold no loop-bound resource: a loop of its own raises the notice.
+    asyncio.run(_alza(world))
+    headers = {"X-Jdh-Ingest-Secret": SECRET}
+    test_client.post(f"{BASE}/ingest", json=_publication(), headers=headers)
+
+    workspace = test_client.get(BASE, params={"ambito": "workspace"}).json()
+    assert workspace["total"] == 1
+    item = workspace["items"][0]
+    assert item["fuente"] == "PLATAFORMA" and item["tipo"] == "costos.alza-aprobada"
+    assert item["href"] == "/comercial/maestros/productos" and item["datos"] == {"productos": 2}
+    assert test_client.get(f"{BASE}/count", params={"ambito": "general"}).json() == {"no_leidas": 1}
+    assert test_client.get(BASE, params={"ambito": "otro"}).status_code == 422
+
+    assert test_client.patch(f"{BASE}/read", params={"ambito": "workspace"}).status_code == 204
+    assert test_client.delete(BASE, params={"ambito": "workspace"}).status_code == 204
+    assert test_client.get(BASE, params={"ambito": "workspace"}).json()["total"] == 0
+    general = test_client.get(BASE, params={"ambito": "general"}).json()["items"][0]
+    assert test_client.delete(f"{BASE}/{general['id']}").status_code == 204
+    assert test_client.get(BASE).json()["total"] == 0
 
 
 def test_push_subscriptions(client) -> None:

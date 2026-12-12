@@ -448,14 +448,6 @@ class V1Container(containers.DeclarativeContainer):
         timezone=config.directory.timezone,
         request_sync=directory_sync_trigger.provided.set,
     )
-    notification_service = providers.Factory(
-        BellNotificationService,
-        repository=notification_repository,
-        directory=directory_service,
-        push=notification_push,
-        timezone=config.notifications.timezone,
-    )
-
     # --- Areas ---
     area_repository = providers.Factory(
         SqlAlchemyAreaRepository,
@@ -469,6 +461,15 @@ class V1Container(containers.DeclarativeContainer):
         AreaService,
         repository=area_repository,
         users=user_directory,
+    )
+    # The bells; ``areas`` resolves who in an area receives a module's notice (``notify``).
+    notification_service = providers.Factory(
+        BellNotificationService,
+        repository=notification_repository,
+        directory=directory_service,
+        push=notification_push,
+        areas=area_service,
+        timezone=config.notifications.timezone,
     )
     identity_service = providers.Factory(
         IdentityService,

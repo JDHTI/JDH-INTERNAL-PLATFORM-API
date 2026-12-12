@@ -1,0 +1,120 @@
+"""Types of notice the platform's modules raise, declared in code.
+
+A module calls ``NotificationService.notify(type_key, ...)``; the type says what the notice
+is, which areas get it when TI has not configured it (``default_area_slugs``) and which
+pages it opens (``links``). TI chooses the areas in its panel (``notification_routes``);
+adding a type needs no migration.
+
+Who in an area receives it: the active people who may read the module of one of its
+links there (the responsible and the leader always, the rest by their role), and each one
+opens the first link they can read. A type without links reaches the whole area.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Mapping
+from dataclasses import dataclass
+from string import Formatter
+from typing import Any
+
+from app.core.errors import InvalidInputError
+
+
+@dataclass(frozen=True)
+class Link:
+    """A page a notice opens, guarded by a module of the areas catalog.
+
+    ``path`` is a UI path; ``{area}`` is the slug of the area the person received it
+    through, and the other fields come from the ``params`` of ``notify``.
+    """
+
+    module: str
+    path: str
+
+
+@dataclass(frozen=True)
+class NotificationType:
+    """One kind of notice a module raises."""
+
+    key: str
+    label: str
+    description: str
+    # The module that raises it (shown in TI's panel).
+    origin: str
+    default_area_slugs: tuple[str, ...] = ()
+    links: tuple[Link, ...] = ()
+
+    @property
+    def modules(self) -> tuple[str, ...]:
+        """The modules whose readers receive it, in the order the links prefer them."""
+
+        return tuple(dict.fromkeys(link.module for link in self.links))
+
+
+TYPES: tuple[NotificationType, ...] = (
+    # Abastecimiento approves a supplier's increase (2026-12-11): Comercial's directors and
+    # coordinators see it in the products master (``productos-alzas``); its advisors do not
+    # hold that key, so they are left out. Whoever reads the increases of Abastecimiento
+    # (``acumulado-alzas``) opens the accumulated view instead.
+    NotificationType(
+        key="costos.alza-aprobada",
+        label="Alza de proveedor aprobada",
+        description="Abastecimiento aprobó el alza de costo de uno o más productos.",
+        origin="alzas-proveedor",
+        default_area_slugs=("comercial",),
+        links=(
+            Link("productos-alzas", "/{area}/maestros/productos"),
+            Link("acumulado-alzas", "/{area}/acumulado-alzas"),
+        ),
+    ),
+)
+_BY_KEY = {item.key: item for item in TYPES}
+
+
+def get_type(key: str) -> NotificationType | None:
+    """The type with this key."""
+
+    return _BY_KEY.get(key)
+
+
+def require_type(key: str) -> NotificationType:
+    """The type with this key.
+
+    Raises:
+        InvalidInputError: When no type has it.
+    """
+
+    found = _BY_KEY.get(key)
+    if found is None:
+        raise InvalidInputError(f"El tipo de notificación {key} no existe")
+    return found
+
+
+def path_for(
+    kind: NotificationType, module: str | None, area_slug: str, params: Mapping[str, Any]
+) -> str:
+    """The page a person opens: the link of their module, or the area's home without links.
+
+    Args:
+        kind (NotificationType): The type.
+        module (str | None): The module the person reads (``None`` without links).
+        area_slug (str): The area the person received it through.
+        params (Mapping[str, Any]): Values for the path.
+
+    Returns:
+        str: A UI path.
+
+    Raises:
+        InvalidInputError: When the path needs a value that ``params`` lacks.
+    """
+
+    link = next((link for link in kind.links if link.module == module), None)
+    if link is None:
+        return f"/{area_slug}"
+    values = {"area": area_slug, **params}
+    missing = [
+        name for _, name, _, _ in Formatter().parse(link.path) if name and name not in values
+    ]
+    if missing:
+        raise InvalidInputError(f"Falta {', '.join(missing)} para el enlace de {kind.key}")
+    return link.path.format_map(values)

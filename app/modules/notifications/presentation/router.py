@@ -20,7 +20,7 @@ from app.app_container import ApplicationContainer
 from app.modules.identity.domain.principal import Principal
 from app.modules.identity.presentation.principal import get_current_principal
 from app.modules.notifications.application.service import MAX_PAGE_SIZE, NotificationService
-from app.modules.notifications.domain.entities import AudienceType, IngestCommand, Source
+from app.modules.notifications.domain.entities import AudienceType, IngestCommand, Scope, Source
 
 _service = Depends(Provide[ApplicationContainer.v1_container.notification_service])
 _principal = Depends(get_current_principal)
@@ -55,7 +55,10 @@ class NotificationResponse(BaseModel):
     titulo: str
     resumen: str | None
     href: str
-    fuente: Literal["NOTICIA", "EVENTO", "CERTIFICADO", "PQRSF"]
+    fuente: Literal["NOTICIA", "EVENTO", "CERTIFICADO", "PQRSF", "PLATAFORMA"]
+    # A platform notice: its type of the catalog and the values the module attached.
+    tipo: str | None = None
+    datos: dict[str, Any] | None = None
     leida: bool
     creada_en: datetime
 
@@ -115,26 +118,36 @@ class IngestResponse(BaseModel):
 # --- The bell ---
 
 
+_scope = Query(
+    None,
+    alias="ambito",
+    description="Una sola campana: `workspace` (avisos de los módulos) o `general` (Strapi)",
+)
+
+
 @router.get("", response_model=FeedResponse)
 @inject
 async def feed(
     page: int = Query(1, ge=1),
     page_size: int = Query(10, ge=1, le=MAX_PAGE_SIZE, alias="pageSize"),
     unread_only: bool = Query(False, alias="soloNoLeidas"),
+    scope: Scope | None = _scope,
     principal: Principal = _principal,
     service: NotificationService = _service,
 ) -> dict[str, Any]:
-    """Notificaciones de quien llama, de la más reciente a la más antigua."""
+    """Notificaciones de quien llama, de la más reciente a la más antigua (sin las eliminadas)."""
 
-    result = await service.feed(principal, page, page_size, unread_only)
+    result = await service.feed(principal, page, page_size, unread_only, scope)
     return {
         "items": [
             {
                 "id": item.notification.id,
                 "titulo": item.notification.title,
                 "resumen": item.notification.summary,
-                "href": item.notification.href,
+                "href": item.href,
                 "fuente": item.notification.source.value,
+                "tipo": item.notification.type_key,
+                "datos": item.notification.data,
                 "leida": item.read,
                 "creada_en": item.received_at,
             }
@@ -150,21 +163,51 @@ async def feed(
 @router.get("/count", response_model=CountResponse)
 @inject
 async def count(
-    principal: Principal = _principal, service: NotificationService = _service
+    scope: Scope | None = _scope,
+    principal: Principal = _principal,
+    service: NotificationService = _service,
 ) -> dict[str, int]:
     """Cuántas notificaciones no ha leído quien llama (el número de la campana)."""
 
-    return {"no_leidas": await service.unread_count(principal)}
+    return {"no_leidas": await service.unread_count(principal, scope)}
 
 
 @router.patch("/read", status_code=status.HTTP_204_NO_CONTENT)
 @inject
 async def read_all(
-    principal: Principal = _principal, service: NotificationService = _service
+    scope: Scope | None = _scope,
+    principal: Principal = _principal,
+    service: NotificationService = _service,
 ) -> Response:
-    """Marca todas como leídas."""
+    """Marca todas como leídas (las de una campana con `ambito`)."""
 
-    await service.mark_read(principal, None)
+    await service.mark_read(principal, None, scope)
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
+@router.delete("", status_code=status.HTTP_204_NO_CONTENT)
+@inject
+async def dismiss_read(
+    scope: Scope | None = _scope,
+    principal: Principal = _principal,
+    service: NotificationService = _service,
+) -> Response:
+    """Elimina de la campana todas las ya leídas (las de una campana con `ambito`)."""
+
+    await service.dismiss(principal, None, scope)
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
+@router.delete("/{notification_id}", status_code=status.HTTP_204_NO_CONTENT)
+@inject
+async def dismiss_one(
+    notification_id: UUID,
+    principal: Principal = _principal,
+    service: NotificationService = _service,
+) -> Response:
+    """Elimina una de la campana de quien llama (sin efecto si no es suya)."""
+
+    await service.dismiss(principal, notification_id)
     return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 
