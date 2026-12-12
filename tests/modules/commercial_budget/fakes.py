@@ -19,6 +19,7 @@ from app.modules.commercial_budget.domain.entities import (
     BudgetChange,
     BudgetPeriod,
     CustomerMonth,
+    HiddenRep,
     MonthLoad,
     RepMonth,
     RepRow,
@@ -105,6 +106,7 @@ class FakeRepository:
         self.change_list: list[BudgetChange] = []
         self.snapshots: dict[str, Snapshot] = {}
         self.snapshot_customers: dict[str, dict[str, Assignment | None]] = {}
+        self.hidden_map: dict[str, HiddenRep] = {}
 
     def assign(self, customer: str, code: str | None, name: str | None = None) -> None:
         self.assignment_map[customer] = Assignment(customer, code, name)
@@ -226,6 +228,15 @@ class FakeRepository:
     async def snapshot(self, period) -> list[RepRow]:
         found = self.snapshots.get(period)
         return list(found.rows) if found else []
+
+    async def hidden(self) -> dict[str, HiddenRep]:
+        return dict(self.hidden_map)
+
+    async def hide(self, code, actor, note, now) -> HiddenRep:
+        return self.hidden_map.setdefault(code, HiddenRep(code, actor, now, note))
+
+    async def unhide(self, code) -> bool:
+        return self.hidden_map.pop(code, None) is not None
 
 
 __all__ = [

@@ -9,6 +9,7 @@
   is its history.
 - ``sales_budget_snapshot_reps`` and ``sales_budget_snapshot_customers``: the frozen picture
   of a closed month (every row, and who had which customer).
+- ``sales_budget_hidden_reps``: reps hidden from the board (migration 0119).
 - ``vendor_master_uploads``: every upload of the rep master to the warehouse (never the file:
   it carries personal data).
 """
@@ -184,6 +185,18 @@ class SalesBudgetSnapshotCustomerModel(Base):
     net: Mapped[Decimal] = mapped_column(_MONEY, nullable=False)
     cost: Mapped[Decimal] = mapped_column(_MONEY, nullable=False)
     lines: Mapped[int] = mapped_column(Integer, nullable=False)
+
+
+class SalesBudgetHiddenRepModel(Base):
+    """A rep hidden from the board (migration ``0119_sales_budget_hidden_reps``): one list for
+    everyone, for every month, until someone shows them again."""
+
+    __tablename__ = "sales_budget_hidden_reps"
+
+    code: Mapped[str] = mapped_column(Text, primary_key=True)
+    hidden_by: Mapped[str] = mapped_column(String(320), nullable=False)
+    hidden_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    note: Mapped[str | None] = mapped_column(Text)
 
 
 class VendorMasterUploadModel(Base):

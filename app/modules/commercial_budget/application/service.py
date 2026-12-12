@@ -17,14 +17,20 @@ from __future__ import annotations
 import logging
 import unicodedata
 from collections.abc import Callable, Mapping, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import UTC, date, datetime
 from decimal import Decimal, InvalidOperation
 from typing import Any, Protocol
 from uuid import UUID
 from zoneinfo import ZoneInfo
 
-from app.core.errors import ConflictError, ForbiddenError, InvalidInputError, PayloadTooLargeError
+from app.core.errors import (
+    ConflictError,
+    ForbiddenError,
+    InvalidInputError,
+    NotFoundError,
+    PayloadTooLargeError,
+)
 from app.modules.commercial_budget.domain import periods, rules
 from app.modules.commercial_budget.domain.entities import (
     BUDGET_FIELDS,
@@ -36,6 +42,7 @@ from app.modules.commercial_budget.domain.entities import (
     BudgetChange,
     BudgetFileRow,
     BudgetPeriod,
+    HiddenRep,
     MonthLoad,
     RepRow,
     Snapshot,
@@ -109,7 +116,10 @@ class BoardView:
     # The months behind each cut.
     previous: tuple[str, str, str]
     last_year: str
+    # The rows of the table and totals: a hidden rep that moved in the month is here, marked.
     rows: list[RepRow]
+    # Hidden reps with no sale and no budget in the month: out of the table, totals and close.
+    hidden_rows: list[RepRow]
     totals: Totals
     groups: Mapping[str, list[tuple[str | None, Totals]]]
     # Subtotals per regional and team, for the regional → team → rep table.
@@ -264,17 +274,22 @@ class BudgetService:
     # --- the board ---
 
     async def live_rows(self, period: str) -> list[RepRow]:
-        """Every rep of an open month, unscoped, with today's assignment of customers."""
+        """Every rep of an open month, unscoped, with today's assignment of customers; the
+        hidden ones carry who hid them (:func:`rules.is_parked` tells which are left out)."""
 
         months = await self.repository.rep_months(periods.window(period))
         reps = await self.repository.reps()
         budgets = await self.repository.budgets(period)
+        hidden = await self.repository.hidden()
         roster = [
             code for code, rep in reps.items() if rep.is_active and rep.business_unit is not None
         ]
-        return rules.build_rows(
+        rows = rules.build_rows(
             period, months=months, reps=reps, budgets=budgets, roster_codes=roster
         )
+        return [
+            replace(row, hidden=hidden[row.code]) if row.code in hidden else row for row in rows
+        ]
 
     async def _scoped_rows(
         self, principal: Principal, period: str
@@ -299,11 +314,12 @@ class BudgetService:
         await self._require_read(principal)
         period = self._check_period(period)
         filters = filters or Filters()
-        stored, scoped, loads = await self._scoped_rows(principal, period)
-        rows = [
-            row
-            for row in scoped
-            if rules.matches(
+        stored, everyone, loads = await self._scoped_rows(principal, period)
+        scoped = [row for row in everyone if not rules.is_parked(row)]
+        parked = [row for row in everyone if rules.is_parked(row)]
+
+        def passes(row: RepRow) -> bool:
+            return rules.matches(
                 row,
                 regionals=filters.regionals,
                 business_units=filters.business_units,
@@ -311,7 +327,8 @@ class BudgetService:
                 salespeople=filters.salespeople,
                 query=filters.query,
             )
-        ]
+
+        rows = [row for row in scoped if passes(row)]
         today = self._today()
         window = periods.window(period)
         reachable = [month for month in window if month <= periods.period_of(today)]
@@ -323,6 +340,7 @@ class BudgetService:
             previous=periods.previous_three(period),
             last_year=periods.last_year(period),
             rows=rows,
+            hidden_rows=[row for row in parked if passes(row)],
             totals=rules.totals(rows),
             groups={by: rules.group(rows, by) for by in ("regional", "business_unit", "team")},
             team_groups=rules.group_teams(rows),
@@ -417,7 +435,7 @@ class BudgetService:
             raise InvalidInputError("La plantilla no está disponible")
         period = self._check_period(period)
         _, rows, _ = await self._scoped_rows(principal, period)
-        rows = [row for row in rows if row.code != NO_REP]
+        rows = [row for row in rows if row.code != NO_REP and not rules.is_parked(row)]
         return ExportFile(
             self.template_writer(period, rows), f"presupuesto-comercial-{period}-plantilla.xlsx"
         )
@@ -547,9 +565,10 @@ class BudgetService:
             raise InvalidInputError(
                 f"Las ventas de {period} no se han copiado del DWH; sincroniza antes de cerrar"
             )
+        rows = [row for row in await self.live_rows(period) if not rules.is_parked(row)]
         return await self.repository.close(
             period,
-            Snapshot(rows=await self.live_rows(period)),
+            Snapshot(rows=rows),
             stored.version,
             principal.email,
             datetime.now(UTC),
@@ -562,6 +581,40 @@ class BudgetService:
         return await self.repository.reopen(
             self._check_period(period), principal.email, datetime.now(UTC)
         )
+
+    # --- reps hidden from the board ---
+
+    async def _hideable(self, principal: Principal, code: str) -> str:
+        await self._require_manage(principal)
+        code = (code or "").strip()
+        if not code or code == NO_REP:
+            raise InvalidInputError("Falta el código del vendedor")
+        if code not in await self.repository.reps():
+            raise InvalidInputError(f"El vendedor {code} no está en el maestro de vendedores")
+        if not (await self.scopes.scope_for(principal)).allows(code):
+            raise ForbiddenError(f"El vendedor {code} no está en tu alcance")
+        return code
+
+    async def hide(self, principal: Principal, code: str, note: str | None = None) -> HiddenRep:
+        """Hide a rep from the board of every open month (one list for everyone).
+
+        While hidden and with no sale and no budget in a month, the rep is out of that month's
+        table, totals, template and close; a sale or a budget brings them back, marked.
+        """
+
+        code = await self._hideable(principal, code)
+        return await self.repository.hide(code, principal.email, _note(note), datetime.now(UTC))
+
+    async def unhide(self, principal: Principal, code: str) -> None:
+        """Show a hidden rep again.
+
+        Raises:
+            NotFoundError: The rep is not hidden.
+        """
+
+        code = await self._hideable(principal, code)
+        if not await self.repository.unhide(code):
+            raise NotFoundError(f"El vendedor {code} no está oculto")
 
     # --- export ---
 

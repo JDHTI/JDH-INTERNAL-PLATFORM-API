@@ -24,6 +24,7 @@ from app.modules.commercial_budget.domain.entities import (
     BudgetPeriod,
     CustomerMonth,
     Figures,
+    HiddenRep,
     MonthLoad,
     RepMonth,
     RepRow,
@@ -33,6 +34,7 @@ from app.modules.commercial_budget.domain.entities import (
 from app.modules.commercial_budget.domain.rules import sort_rows
 from app.modules.commercial_budget.infrastructure.models import (
     SalesBudgetChangeModel,
+    SalesBudgetHiddenRepModel,
     SalesBudgetModel,
     SalesBudgetPeriodModel,
     SalesBudgetSnapshotCustomerModel,
@@ -44,6 +46,7 @@ from app.modules.commercial_budget.infrastructure.models import (
 
 P = SalesBudgetPeriodModel
 B = SalesBudgetModel
+H = SalesBudgetHiddenRepModel
 ZERO = Decimal(0)
 _CHUNK = 2000
 
@@ -495,6 +498,36 @@ class SqlAlchemyBudgetRepository:
             return int(
                 (await session.execute(select(func.count()).where(S.period == period))).scalar_one()
             )
+
+    # --- reps hidden from the board ---
+
+    async def hidden(self) -> dict[str, HiddenRep]:
+        async with self.database.session_factory() as session:
+            models = (await session.execute(select(H))).scalars().all()
+        return {model.code: _hidden(model) for model in models}
+
+    async def hide(self, code: str, actor: str, note: str | None, now: datetime) -> HiddenRep:
+        """Hide a rep; hiding one already hidden keeps who hid it first."""
+
+        async with self.database.session_factory() as session, session.begin():
+            await session.execute(
+                pg_insert(H)
+                .values(code=code, hidden_by=actor, hidden_at=now, note=note)
+                .on_conflict_do_nothing(index_elements=[H.code])
+            )
+            model = (await session.execute(select(H).where(H.code == code))).scalar_one()
+            return _hidden(model)
+
+    async def unhide(self, code: str) -> bool:
+        """Show a rep again; ``False`` when it was not hidden."""
+
+        async with self.database.session_factory() as session, session.begin():
+            result = await session.execute(delete(H).where(H.code == code))
+        return bool(result.rowcount)
+
+
+def _hidden(model: SalesBudgetHiddenRepModel) -> HiddenRep:
+    return HiddenRep(model.code, model.hidden_by, model.hidden_at, model.note)
 
 
 async def _drop_snapshot(session: AsyncSession, period: str) -> None:

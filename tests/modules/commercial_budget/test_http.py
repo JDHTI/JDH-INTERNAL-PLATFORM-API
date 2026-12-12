@@ -193,6 +193,29 @@ def test_the_budget_workbook_simulates_then_applies(client, world) -> None:
     assert changes[0]["source"] == "archivo" and changes[0]["salesperson_code"] == "101"
 
 
+def test_a_manager_hides_a_rep_and_shows_them_again(client, world) -> None:
+    world.service.warehouse.rep_list.append(rep("102", "Zuluaga Sin Venta"))
+    asyncio.run(world.service.refresh())
+    world.caller = world.member("bi", "lector@jdh.com.co", [("presupuesto-comercial", "read")])
+    assert client.put(f"{BASE}/hidden/102").status_code == 403
+    world.caller = world.member(
+        "comercial", "analista@jdh.com.co", [("presupuesto-comercial", "manage")]
+    )
+
+    hidden = client.put(f"{BASE}/hidden/102", json={"note": "Quedó en el maestro"})
+    board = client.get(f"{BASE}/2026-09").json()
+
+    assert hidden.status_code == 200
+    assert hidden.json()["hidden_by"] == "analista@jdh.com.co"
+    assert [row["salesperson_code"] for row in board["rows"]] == ["101"]
+    assert board["hidden_rows"][0]["salesperson_code"] == "102"
+    assert board["hidden_rows"][0]["hidden"] is True
+    assert board["rows"][0]["hidden"] is False and board["totals"]["rows"] == 1
+    assert client.delete(f"{BASE}/hidden/102").status_code == 204
+    assert client.delete(f"{BASE}/hidden/102").status_code == 404
+    assert client.get(f"{BASE}/2026-09").json()["hidden_rows"] == []
+
+
 def test_bi_uploads_the_rep_master(client, world) -> None:
     world.caller = world.member("bi", "maestro@jdh.com.co", [("maestro-vendedores", "manage")])
 

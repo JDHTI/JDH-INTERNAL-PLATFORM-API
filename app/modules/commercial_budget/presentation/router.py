@@ -109,6 +109,24 @@ class RowResponse(BaseModel):
     last_year: FiguresResponse
     budget: BudgetResponse | None
     derived: DerivedResponse
+    # Hidden from the board (one list for everyone). A hidden rep in ``rows`` moved in the
+    # month (a sale or a budget) and counts; in ``hidden_rows`` it did not and is left out.
+    hidden: bool = False
+    hidden_by: str | None = None
+    hidden_at: datetime | None = None
+
+
+class HiddenRepResponse(BaseModel):
+    salesperson_code: str
+    hidden_by: str
+    hidden_at: datetime
+    note: str | None
+
+
+class HideRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    note: str | None = Field(default=None, max_length=500)
 
 
 class TotalsResponse(BaseModel):
@@ -158,6 +176,9 @@ class BoardResponse(BaseModel):
     window: WindowResponse
     totals: TotalsResponse
     rows: list[RowResponse]
+    # Hidden reps with no sale and no budget in the month (an open month): out of ``rows``,
+    # the totals, the groups and the close. They follow the filters.
+    hidden_rows: list[RowResponse]
     # Totals per regional, business unit and team (the team across regionals).
     groups: dict[str, list[GroupResponse]]
     # Subtotals per regional and team, for the regional → team → rep table.
@@ -290,6 +311,9 @@ def _row(row: RepRow) -> RowResponse:
             budget.budget_margin if budget else None,
             budget.budget_customers if budget else None,
         ),
+        hidden=row.hidden is not None,
+        hidden_by=row.hidden.hidden_by if row.hidden else None,
+        hidden_at=row.hidden.hidden_at if row.hidden else None,
     )
 
 
@@ -322,6 +346,7 @@ def _board(view: BoardView) -> BoardResponse:
         ),
         totals=TotalsResponse(**_totals(view.totals)),
         rows=[_row(row) for row in view.rows],
+        hidden_rows=[_row(row) for row in view.hidden_rows],
         groups={
             by: [GroupResponse(key=key, **_totals(totals)) for key, totals in items]
             for by, items in view.groups.items()
@@ -473,6 +498,55 @@ async def latest_sync(
     principal: Principal = _principal, service: BudgetService = _service
 ) -> SyncResponse | None:
     return _sync(await service.latest_sync(principal))
+
+
+_CODE = Path(min_length=1, max_length=40, description="The rep's code")
+
+
+@router.put(
+    "/hidden/{salesperson_code}",
+    response_model=HiddenRepResponse,
+    dependencies=[_GATE],
+    summary="Hide a rep from the board (one list for everyone, every month)",
+)
+@inject
+async def hide_rep(
+    body: HideRequest | None = None,
+    salesperson_code: str = _CODE,
+    principal: Principal = _principal,
+    service: BudgetService = _service,
+) -> HiddenRepResponse:
+    """``manage``. While hidden and with no sale and no budget in a month, the rep is out of
+    that month's table, totals, template and close (``hidden_rows`` of the board); a sale or a
+    budget brings them back to ``rows`` marked ``hidden``. Hiding twice keeps the first. 403
+    out of the caller's scope; 400 for a code not in the rep master."""
+
+    item = await service.hide(principal, salesperson_code, body.note if body else None)
+    return HiddenRepResponse(
+        salesperson_code=item.code,
+        hidden_by=item.hidden_by,
+        hidden_at=item.hidden_at,
+        note=item.note,
+    )
+
+
+@router.delete(
+    "/hidden/{salesperson_code}",
+    status_code=status.HTTP_204_NO_CONTENT,
+    dependencies=[_GATE],
+    summary="Show a hidden rep again",
+    response_class=Response,
+)
+@inject
+async def unhide_rep(
+    salesperson_code: str = _CODE,
+    principal: Principal = _principal,
+    service: BudgetService = _service,
+) -> Response:
+    """``manage``. 404 when the rep is not hidden."""
+
+    await service.unhide(principal, salesperson_code)
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 
 @router.get(

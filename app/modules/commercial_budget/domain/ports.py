@@ -11,6 +11,7 @@ from app.modules.commercial_budget.domain.entities import (
     BudgetChange,
     BudgetPeriod,
     CustomerMonth,
+    HiddenRep,
     MonthLoad,
     RepMonth,
     RepRow,
@@ -108,6 +109,13 @@ class BudgetRepository(Protocol):
     async def reopen(self, period: str, actor: str, now: datetime) -> BudgetPeriod: ...
 
     async def snapshot(self, period: str) -> list[RepRow]: ...
+
+    # reps hidden from the board
+    async def hidden(self) -> dict[str, HiddenRep]: ...
+
+    async def hide(self, code: str, actor: str, note: str | None, now: datetime) -> HiddenRep: ...
+
+    async def unhide(self, code: str) -> bool: ...
 
 
 __all__ = [
