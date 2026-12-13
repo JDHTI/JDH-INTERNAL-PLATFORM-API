@@ -1,6 +1,7 @@
-"""Use cases of the notifications: the bell, read marks, Web Push and Strapi's ingestion.
+"""Use cases of the notifications: the bell, read marks, Web Push, Strapi's ingestion and
+the notices the platform's modules raise.
 
-Rules (the intranet's, kept as they were):
+Rules of Strapi's publications (the intranet's, kept as they were):
 - Strapi sends one ingestion per publication. The key ``(source, source_id,
   idempotency_key)`` makes a retry harmless; republishing with a new key notifies again.
 - Without ``programadaPara`` the notification goes out at once: recipients are fixed then
@@ -8,7 +9,15 @@ Rules (the intranet's, kept as they were):
   sends it when its time comes; more than 24 hours late it is cancelled, never sent late.
 - An event with ``recordatorioDiasAntes`` also schedules a reminder at 08:00 (local time)
   that many days before ``fechaEvento``, unless that moment already passed.
-- A person without an employee (a guest, the dev user) has an empty bell.
+- They reach employees: a person without one (a guest, the dev user) does not get them.
+
+Rules of the platform's notices (``notify``, ``ring``):
+- They reach platform users, with or without an employee; recipients are fixed when the
+  notice is raised. ``notify`` takes its areas from TI's routing (or the type's default)
+  and, in each, the active people who may read one of the type's modules; a person in two
+  areas gets it once, through the first; whoever raised it does not get it.
+- The key makes a repeated call harmless.
+- A notice stays in the bell until the person removes it; nothing expires.
 """
 
 from __future__ import annotations
@@ -16,7 +25,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import uuid
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from datetime import UTC, datetime, time, timedelta
 from typing import Any
 from uuid import UUID
@@ -24,17 +33,29 @@ from zoneinfo import ZoneInfo
 
 from app.core.errors import ConflictError, InvalidInputError
 from app.modules.identity.domain.principal import Principal
+from app.modules.notifications.application.live import NotificationLive
+from app.modules.notifications.domain.catalog import path_for, require_type
 from app.modules.notifications.domain.entities import (
+    SCOPE_SOURCES,
     AudienceType,
     Feed,
     IngestCommand,
     IngestResult,
     Notification,
+    NotifyResult,
+    Person,
+    Recipient,
+    Scope,
     Source,
     Status,
     Trigger,
 )
-from app.modules.notifications.domain.ports import Directory, NotificationRepository, PushSender
+from app.modules.notifications.domain.ports import (
+    Areas,
+    Directory,
+    NotificationRepository,
+    PushSender,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -45,14 +66,44 @@ PUSH_BATCH = 25
 REMINDER_HOUR = time(8, 0)
 
 
+def item_json(
+    notification: Notification, href: str | None, read: bool, received_at: datetime
+) -> dict[str, Any]:
+    """A notification as the bell shows it (the feed and the live channel share it).
+
+    Args:
+        notification (Notification): The notification.
+        href (str | None): The page it opens for this person; ``None``, the notification's.
+        read (bool): Whether the person read it.
+        received_at (datetime): When it reached the person.
+
+    Returns:
+        dict[str, Any]: The intranet's fields.
+    """
+
+    return {
+        "id": str(notification.id),
+        "titulo": notification.title,
+        "resumen": notification.summary,
+        "href": href or notification.href,
+        "fuente": notification.source.value,
+        "tipo": notification.type_key,
+        "datos": notification.data,
+        "leida": read,
+        "creada_en": received_at.isoformat(),
+    }
+
+
 class NotificationService:
-    """The bell of the general view and the ingestion from Strapi."""
+    """The bells, the ingestion from Strapi and the notices of the platform's modules."""
 
     def __init__(
         self,
         repository: NotificationRepository,
         directory: Directory,
         push: PushSender,
+        areas: Areas | None = None,
+        live: NotificationLive | None = None,
         timezone: str = "America/Bogota",
         clock: Callable[[], datetime] | None = None,
     ) -> None:
@@ -62,6 +113,8 @@ class NotificationService:
             repository (NotificationRepository): Notifications and subscriptions.
             directory (Directory): Employees and audiences.
             push (PushSender): Web Push.
+            areas (Areas | None): Who in an area may open a module (for ``notify``).
+            live (NotificationLive | None): Tells the open sockets; ``None``, nobody.
             timezone (str): Zone of the reminders' 08:00.
             clock (Callable[[], datetime] | None): Current instant, for tests.
         """
@@ -69,21 +122,32 @@ class NotificationService:
         self.repository = repository
         self.directory = directory
         self.push = push
+        self.areas = areas
+        self.live = live
         self.zone = ZoneInfo(timezone)
         self.clock = clock or (lambda: datetime.now(UTC))
 
     # ------------------------------------------------------------------ the bell
 
+    async def _person(self, principal: Principal) -> Person:
+        return Person(principal.user_id, await self.directory.employee_id_of(principal))
+
     async def feed(
-        self, principal: Principal, page: int = 1, page_size: int = 10, unread_only: bool = False
+        self,
+        principal: Principal,
+        page: int = 1,
+        page_size: int = 10,
+        unread_only: bool = False,
+        scope: Scope | None = None,
     ) -> Feed:
-        """A page of the caller's notifications, newest first.
+        """A page of the caller's notifications, newest first, without the removed ones.
 
         Args:
             principal (Principal): The caller.
             page (int): From 1.
             page_size (int): 1 to ``MAX_PAGE_SIZE``.
             unread_only (bool): Only the unread ones.
+            scope (Scope | None): Only one bell's (workspace or general); ``None``, both.
 
         Returns:
             Feed: The page, the total and how many are unread.
@@ -91,37 +155,99 @@ class NotificationService:
 
         if page < 1 or not 1 <= page_size <= MAX_PAGE_SIZE:
             raise InvalidInputError(f"Página desde 1 y tamaño entre 1 y {MAX_PAGE_SIZE}")
-        employee_id = await self.directory.employee_id_of(principal)
-        if employee_id is None:
-            return Feed([], 0, page, page_size, 0)
         items, total, unread = await self.repository.feed(
-            employee_id, unread_only, (page - 1) * page_size, page_size
+            await self._person(principal),
+            SCOPE_SOURCES[scope] if scope else None,
+            unread_only,
+            (page - 1) * page_size,
+            page_size,
         )
         return Feed(items, total, page, page_size, unread)
 
-    async def unread_count(self, principal: Principal) -> int:
+    async def unread_count(self, principal: Principal, scope: Scope | None = None) -> int:
         """How many notifications the caller has not read.
 
         Args:
             principal (Principal): The caller.
+            scope (Scope | None): Only one bell's; ``None``, both.
 
         Returns:
             int: The count.
         """
 
-        return (await self.feed(principal, 1, 1)).unread
+        return (await self.feed(principal, 1, 1, scope=scope)).unread
 
-    async def mark_read(self, principal: Principal, notification_id: UUID | None) -> None:
-        """Mark one notification, or all of them, as read for the caller.
+    async def unread_counts(self, principal: Principal) -> dict[Scope, int]:
+        """How many notifications the caller has not read, per bell, in one query.
+
+        Args:
+            principal (Principal): The caller.
+
+        Returns:
+            dict[Scope, int]: Unread count of each bell.
+        """
+
+        by_source = await self.repository.unread_by_source(await self._person(principal))
+        return {
+            scope: sum(by_source.get(source, 0) for source in sources)
+            for scope, sources in SCOPE_SOURCES.items()
+        }
+
+    async def mark_read(
+        self, principal: Principal, notification_id: UUID | None, scope: Scope | None = None
+    ) -> None:
+        """Mark one notification, or all of them, as read for the caller (and their tabs).
 
         Args:
             principal (Principal): The caller.
             notification_id (UUID | None): The notification; ``None`` for all.
+            scope (Scope | None): With ``None`` as the notification, only one bell's.
         """
 
-        employee_id = await self.directory.employee_id_of(principal)
-        if employee_id is not None:
-            await self.repository.mark_read(employee_id, notification_id, self.clock())
+        await self.repository.mark_read(
+            await self._person(principal),
+            notification_id,
+            SCOPE_SOURCES[scope] if scope else None,
+            self.clock(),
+        )
+        await self._tell_tabs(principal, "notification.read", notification_id, scope)
+
+    async def _tell_tabs(
+        self, principal: Principal, kind: str, notification_id: UUID | None, scope: Scope | None
+    ) -> None:
+        """Keep the caller's other tabs in step with a change made in one."""
+
+        if self.live is not None:
+            event = {
+                "type": kind,
+                "id": str(notification_id) if notification_id else None,
+                "ambito": scope.value if scope else None,
+            }
+            await self.live.publish([principal.user_id], event)
+
+    async def dismiss(
+        self, principal: Principal, notification_id: UUID | None, scope: Scope | None = None
+    ) -> int:
+        """Remove one notification, or every read one, from the caller's bell.
+
+        Args:
+            principal (Principal): The caller.
+            notification_id (UUID | None): The notification; ``None`` for every read one.
+            scope (Scope | None): Only one bell's; ``None``, both.
+
+        Returns:
+            int: How many were removed (0 when it was not the caller's).
+        """
+
+        removed = await self.repository.dismiss(
+            await self._person(principal),
+            notification_id,
+            SCOPE_SOURCES[scope] if scope else None,
+            self.clock(),
+        )
+        if removed:
+            await self._tell_tabs(principal, "notification.dismissed", notification_id, scope)
+        return removed
 
     # ------------------------------------------------------------------ push
 
@@ -251,8 +377,8 @@ class NotificationService:
     ) -> None:
         """Put a notice from a platform module in these users' bells, with Web Push.
 
-        Used by PQRSF for news on a case. Users without an employee (not synced, a
-        guest) are skipped; the key makes a repeated call harmless.
+        Used by PQRSF and the action plans for news on a case: the module already knows
+        who to tell. The key makes a repeated call harmless.
 
         Args:
             user_ids (list[UUID]): Platform users to tell.
@@ -262,21 +388,157 @@ class NotificationService:
             path (str): UI path the notice opens.
         """
 
-        employees = await self.directory.employee_ids_of_users(user_ids)
-        if not employees:
+        users = list(dict.fromkeys(user_ids))
+        if not users:
             return
-        await self.ingest(
-            IngestCommand(
-                source=Source.PQRSF,
-                source_id=path[:255],
-                title=title[:200],
-                idempotency_key=key[:255],
-                audience_type=AudienceType.EMPLEADOS,
-                audience_values=[str(employee) for employee in employees],
-                slug=path[:255],
-                summary=summary[:500],
-            )
+        notification = self._platform_notice(
+            Source.PQRSF, path[:255], key, title, summary, path[:255], [str(u) for u in users]
         )
+        await self._send_to_users(notification, {user: (None, None) for user in users})
+
+    async def notify(
+        self,
+        type_key: str,
+        *,
+        key: str,
+        title: str,
+        summary: str | None = None,
+        params: Mapping[str, Any] | None = None,
+        data: Mapping[str, Any] | None = None,
+        actor: Principal | None = None,
+    ) -> NotifyResult:
+        """Tell the areas TI routes this type to what a module just did.
+
+        Call it after the business action is stored, and never let its failure undo it.
+
+        Args:
+            type_key (str): A type of ``domain.catalog``.
+            key (str): Idempotency key of this notice (e.g. ``alza:{id}:aprobada``).
+            title (str): Headline (up to 200 characters).
+            summary (str | None): One line (up to 500 characters).
+            params (Mapping[str, Any] | None): Values of the type's link paths.
+            data (Mapping[str, Any] | None): Values the UI may show with the notice.
+            actor (Principal | None): Who did it; they are not told.
+
+        Returns:
+            NotifyResult: The notification (``None`` when nobody had to receive it),
+                whether it was a repeat, how many received it and through which areas.
+
+        Raises:
+            InvalidInputError: An unknown type, or a link that needs a missing param.
+        """
+
+        kind = require_type(type_key)
+        if self.areas is None:
+            raise RuntimeError("NotificationService.notify needs the areas port")
+        routing = await self.repository.routing(type_key)
+        if routing is not None and not routing.is_enabled:
+            return NotifyResult(None, False, 0)
+        slugs = routing.area_slugs if routing is not None else kind.default_area_slugs
+        params = dict(params or {})
+        recipients: dict[UUID, tuple[UUID | None, str | None]] = {}
+        reached: list[str] = []
+        for slug in slugs:
+            audience = await self.areas.module_audience(slug, kind.modules)
+            if audience is None:
+                logger.warning("Notice %s routed to a missing area %s", type_key, slug)
+                continue
+            for user_id, module in audience.members:
+                if user_id in recipients or (actor is not None and user_id == actor.user_id):
+                    continue
+                recipients[user_id] = (
+                    audience.area_id,
+                    path_for(kind, module, audience.slug, params),
+                )
+                if audience.slug not in reached:
+                    reached.append(audience.slug)
+        if not recipients:
+            return NotifyResult(None, False, 0)
+        notification = self._platform_notice(
+            Source.PLATAFORMA, type_key, key, title, summary, None, list(reached)
+        )
+        notification.type_key = type_key
+        notification.data = dict(data) if data else None
+        notification.actor_user_id = actor.user_id if actor else None
+        if actor is not None:
+            notification.created_by = actor.email
+        return await self._send_to_users(notification, recipients, tuple(reached))
+
+    def _platform_notice(
+        self,
+        source: Source,
+        source_id: str,
+        key: str,
+        title: str,
+        summary: str | None,
+        slug: str | None,
+        audience: list[str],
+    ) -> Notification:
+        return Notification(
+            id=uuid.uuid4(),
+            source=source,
+            source_id=source_id,
+            source_slug=slug,
+            title=title[:200],
+            summary=summary[:500] if summary else None,
+            idempotency_key=key[:255],
+            audience_type=AudienceType.USUARIOS,
+            audience_values=audience,
+            trigger=Trigger.PUBLICACION,
+            status=Status.ENVIADA,
+            sent_at=self.clock(),
+        )
+
+    async def _send_to_users(
+        self,
+        notification: Notification,
+        recipients: Mapping[UUID, tuple[UUID | None, str | None]],
+        area_slugs: tuple[str, ...] = (),
+    ) -> NotifyResult:
+        """Store a platform notice with its recipients (user -> area, page) and push it."""
+
+        existing = await self.repository.find_by_key(
+            notification.source.value, notification.source_id, notification.idempotency_key
+        )
+        if existing is not None:
+            return NotifyResult(existing.id, True, 0, area_slugs)
+        try:
+            notification = await self.repository.create(notification)
+        except ConflictError:
+            winner = await self.repository.find_by_key(
+                notification.source.value, notification.source_id, notification.idempotency_key
+            )
+            if winner is None:
+                raise
+            return NotifyResult(winner.id, True, 0, area_slugs)
+        employees = await self.directory.employees_of_users(list(recipients))
+        rows = [
+            Recipient(user_id, employees.get(user_id), area_id, href)
+            for user_id, (area_id, href) in recipients.items()
+        ]
+        added = await self.repository.add_user_recipients(notification.id, rows)
+        if self.live is not None:
+            # After the rows are stored: a client that refetches on this event finds them.
+            await self.live.publish_each(
+                {
+                    row.user_id: {
+                        "type": "notification.created",
+                        "notification": item_json(
+                            notification, row.href, False, notification.sent_at or self.clock()
+                        ),
+                    }
+                    for row in rows
+                }
+            )
+        try:
+            await self._push(
+                notification,
+                [row.employee_id for row in rows if row.employee_id is not None],
+                {row.employee_id: row.href for row in rows if row.employee_id and row.href},
+            )
+        except Exception:
+            logger.warning("Push of notification %s failed", notification.id, exc_info=True)
+        return NotifyResult(notification.id, False, added, area_slugs)
 
     # ------------------------------------------------------------------ dispatch
 
@@ -314,7 +576,12 @@ class NotificationService:
             logger.warning("Push of notification %s failed", notification.id, exc_info=True)
         return added
 
-    async def _push(self, notification: Notification, employees: list[UUID]) -> None:
+    async def _push(
+        self,
+        notification: Notification,
+        employees: list[UUID],
+        hrefs: Mapping[UUID, str] | None = None,
+    ) -> None:
         if self.push.public_key is None or not employees:
             return
         subscriptions = await self.repository.subscriptions(employees)
@@ -325,9 +592,17 @@ class NotificationService:
             "href": notification.href,
             "icono": "/icons/jdh-192.png",
         }
+        hrefs = hrefs or {}
+
+        def payload_for(employee_id: UUID) -> dict[str, Any]:
+            href = hrefs.get(employee_id)
+            return {**payload, "href": href} if href else payload
+
         for start in range(0, len(subscriptions), PUSH_BATCH):
             batch = subscriptions[start : start + PUSH_BATCH]
-            statuses = await asyncio.gather(*(self.push.send(sub, payload) for sub in batch))
+            statuses = await asyncio.gather(
+                *(self.push.send(sub, payload_for(sub.employee_id)) for sub in batch)
+            )
             for subscription, status in zip(batch, statuses, strict=True):
                 if status in (404, 410):
                     await self.repository.drop_subscription(subscription.id)

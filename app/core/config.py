@@ -501,6 +501,15 @@ class Settings(BaseSettings):
     NOTIFICATIONS_DISPATCH_ENABLED: bool = False
     NOTIFICATIONS_DISPATCH_INTERVAL_SECONDS: int = 60
     NOTIFICATIONS_TIMEZONE: str = "America/Bogota"
+    # Live bells (WS /notifications/live): off refuses the sockets (the UI falls back to
+    # polling the count); a socket per tab, at most MAX_PER_USER per user and process, closed
+    # after IDLE_SECONDS without a ping (the client pings every PING_SECONDS). HANDSHAKES caps
+    # the sockets that query the database at once (the pool is 5 + 10).
+    NOTIFICATIONS_LIVE_ENABLED: bool = True
+    NOTIFICATIONS_LIVE_MAX_PER_USER: int = 8
+    NOTIFICATIONS_LIVE_IDLE_SECONDS: int = 60
+    NOTIFICATIONS_LIVE_PING_SECONDS: int = 25
+    NOTIFICATIONS_LIVE_HANDSHAKES: int = 10
     # Web Push (VAPID). Off while any of the three is empty.
     PUSH_VAPID_PUBLIC_KEY: str = ""
     PUSH_VAPID_PRIVATE_KEY: SecretStr = SecretStr("")
@@ -1023,6 +1032,11 @@ class Settings(BaseSettings):
                 "vapid_public_key": self.PUSH_VAPID_PUBLIC_KEY,
                 "vapid_private_key": self.PUSH_VAPID_PRIVATE_KEY.get_secret_value(),
                 "vapid_subject": self.PUSH_VAPID_SUBJECT,
+                "live_enabled": self.NOTIFICATIONS_LIVE_ENABLED,
+                "live_max_per_user": self.NOTIFICATIONS_LIVE_MAX_PER_USER,
+                "live_idle_seconds": self.NOTIFICATIONS_LIVE_IDLE_SECONDS,
+                "live_ping_seconds": self.NOTIFICATIONS_LIVE_PING_SECONDS,
+                "live_handshakes": self.NOTIFICATIONS_LIVE_HANDSHAKES,
             },
             "directory": {
                 "tenant_id": self.DIRECTORY_GRAPH_TENANT_ID or self.ENTRA_TENANT_ID,

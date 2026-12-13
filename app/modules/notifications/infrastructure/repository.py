@@ -5,17 +5,21 @@ from __future__ import annotations
 from datetime import datetime
 from uuid import UUID
 
-from sqlalchemy import delete, func, select, update
+from sqlalchemy import ColumnElement, delete, func, or_, select, update
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.exc import IntegrityError
 
 from app.core.errors import ConflictError
 from app.infrastructure.database import Database
+from app.modules.identity.infrastructure.models import AreaModel
 from app.modules.notifications.domain.entities import (
     AudienceType,
     FeedItem,
     Notification,
+    Person,
     PushSubscription,
+    Recipient,
+    Routing,
     Source,
     Status,
     Trigger,
@@ -23,12 +27,16 @@ from app.modules.notifications.domain.entities import (
 from app.modules.notifications.infrastructure.models import (
     NotificationModel,
     NotificationRecipientModel,
+    NotificationRouteModel,
+    NotificationTypeSettingModel,
     PushSubscriptionModel,
 )
 
 _N = NotificationModel
 _R = NotificationRecipientModel
 _P = PushSubscriptionModel
+_S = NotificationTypeSettingModel
+_T = NotificationRouteModel
 
 
 def _notification(model: NotificationModel) -> Notification:
@@ -49,6 +57,9 @@ def _notification(model: NotificationModel) -> Notification:
         created_by=model.created_by,
         failure_reason=model.failure_reason,
         created_at=model.created_at,
+        type_key=model.type_key,
+        data=model.data,
+        actor_user_id=model.actor_user_id,
     )
 
 
@@ -116,6 +127,9 @@ class SqlAlchemyNotificationRepository:
             scheduled_for=notification.scheduled_for,
             sent_at=notification.sent_at,
             created_by=notification.created_by,
+            type_key=notification.type_key,
+            data=notification.data,
+            actor_user_id=notification.actor_user_id,
         )
         async with self.database.session_factory() as session:
             session.add(model)
@@ -163,7 +177,9 @@ class SqlAlchemyNotificationRepository:
         async with self.database.session_factory() as session:
             return list(
                 await session.scalars(
-                    select(_R.employee_id).where(_R.notification_id == notification_id)
+                    select(_R.employee_id).where(
+                        _R.notification_id == notification_id, _R.employee_id.is_not(None)
+                    )
                 )
             )
 
@@ -226,13 +242,63 @@ class SqlAlchemyNotificationRepository:
             )
             await session.commit()
 
-    async def feed(
-        self, employee_id: UUID, unread_only: bool, offset: int, limit: int
-    ) -> tuple[list[FeedItem], int, int]:
-        """A page of a person's notifications.
+    async def add_user_recipients(self, notification_id: UUID, recipients: list[Recipient]) -> int:
+        """Give the notification to these platform users.
 
         Args:
-            employee_id (UUID): The person.
+            notification_id (UUID): The notification.
+            recipients (list[Recipient]): Each user, their employee, area and page.
+
+        Returns:
+            int: How many were new.
+        """
+
+        if not recipients:
+            return 0
+        rows = [
+            {
+                "notification_id": notification_id,
+                "user_id": r.user_id,
+                "employee_id": r.employee_id,
+                "area_id": r.area_id,
+                "href": r.href,
+            }
+            for r in recipients
+        ]
+        async with self.database.session_factory() as session:
+            result = await session.execute(insert(_R).values(rows).on_conflict_do_nothing())
+            await session.commit()
+            return int(result.rowcount or 0)
+
+    @staticmethod
+    def _mine(person: Person, sources: tuple[Source, ...] | None) -> list[ColumnElement[bool]]:
+        """The open rows of a person's bell (theirs as a user or as an employee)."""
+
+        owner = _R.user_id == person.user_id
+        if person.employee_id is not None:
+            owner = or_(owner, _R.employee_id == person.employee_id)
+        conditions: list[ColumnElement[bool]] = [owner, _R.dismissed_at.is_(None)]
+        if sources is not None:
+            conditions.append(
+                _R.notification_id.in_(
+                    select(_N.id).where(_N.source.in_([source.value for source in sources]))
+                )
+            )
+        return conditions
+
+    async def feed(
+        self,
+        person: Person,
+        sources: tuple[Source, ...] | None,
+        unread_only: bool,
+        offset: int,
+        limit: int,
+    ) -> tuple[list[FeedItem], int, int]:
+        """A page of a person's notifications, without the ones they removed.
+
+        Args:
+            person (Person): The person.
+            sources (tuple[Source, ...] | None): Only these sources (one bell); ``None``, all.
             unread_only (bool): Only the unread ones.
             offset (int): Rows to skip.
             limit (int): Rows to return.
@@ -241,15 +307,12 @@ class SqlAlchemyNotificationRepository:
             tuple[list[FeedItem], int, int]: The page, the total and the unread count.
         """
 
-        conditions = [_R.employee_id == employee_id]
-        if unread_only:
-            conditions.append(_R.read_at.is_(None))
+        mine = self._mine(person, sources)
+        conditions = [*mine, _R.read_at.is_(None)] if unread_only else mine
         async with self.database.session_factory() as session:
             total = await session.scalar(select(func.count()).select_from(_R).where(*conditions))
             unread = await session.scalar(
-                select(func.count())
-                .select_from(_R)
-                .where(_R.employee_id == employee_id, _R.read_at.is_(None))
+                select(func.count()).select_from(_R).where(*mine, _R.read_at.is_(None))
             )
             rows = await session.execute(
                 select(_R, _N)
@@ -261,29 +324,110 @@ class SqlAlchemyNotificationRepository:
             )
             items = [
                 FeedItem(
-                    _notification(notification), recipient.read_at is not None, recipient.created_at
+                    _notification(notification),
+                    recipient.read_at is not None,
+                    recipient.created_at,
+                    recipient.href,
                 )
                 for recipient, notification in rows
             ]
             return items, int(total or 0), int(unread or 0)
 
+    async def unread_by_source(self, person: Person) -> dict[Source, int]:
+        """How many open notifications a person has not read, per source, in one query.
+
+        Args:
+            person (Person): The person.
+
+        Returns:
+            dict[Source, int]: Unread count per source (sources without any left out).
+        """
+
+        async with self.database.session_factory() as session:
+            rows = await session.execute(
+                select(_N.source, func.count())
+                .select_from(_R)
+                .join(_N, _N.id == _R.notification_id)
+                .where(*self._mine(person, None), _R.read_at.is_(None))
+                .group_by(_N.source)
+            )
+            return {Source(source): int(count) for source, count in rows.all()}
+
     async def mark_read(
-        self, employee_id: UUID, notification_id: UUID | None, now: datetime
+        self,
+        person: Person,
+        notification_id: UUID | None,
+        sources: tuple[Source, ...] | None,
+        now: datetime,
     ) -> None:
         """Mark one notification (or all) as read for a person.
 
         Args:
-            employee_id (UUID): The person.
+            person (Person): The person.
             notification_id (UUID | None): The notification; ``None`` for all.
+            sources (tuple[Source, ...] | None): With ``None`` as the notification, only
+                these sources (one bell).
             now (datetime): Reading instant.
         """
 
-        conditions = [_R.employee_id == employee_id, _R.read_at.is_(None)]
+        conditions = [*self._mine(person, sources), _R.read_at.is_(None)]
         if notification_id is not None:
             conditions.append(_R.notification_id == notification_id)
         async with self.database.session_factory() as session:
             await session.execute(update(_R).where(*conditions).values(read_at=now))
             await session.commit()
+
+    async def dismiss(
+        self,
+        person: Person,
+        notification_id: UUID | None,
+        sources: tuple[Source, ...] | None,
+        now: datetime,
+    ) -> int:
+        """Take one notification, or every read one, out of a person's bell.
+
+        Args:
+            person (Person): The person.
+            notification_id (UUID | None): The notification; ``None`` for every read one.
+            sources (tuple[Source, ...] | None): Only these sources (one bell).
+            now (datetime): Removal instant.
+
+        Returns:
+            int: How many were removed.
+        """
+
+        conditions = self._mine(person, sources)
+        if notification_id is None:
+            conditions.append(_R.read_at.is_not(None))
+        else:
+            conditions.append(_R.notification_id == notification_id)
+        async with self.database.session_factory() as session:
+            result = await session.execute(update(_R).where(*conditions).values(dismissed_at=now))
+            await session.commit()
+            return int(result.rowcount or 0)
+
+    async def routing(self, type_key: str) -> Routing | None:
+        """Where TI sends a type of notice.
+
+        Args:
+            type_key (str): The type.
+
+        Returns:
+            Routing | None: Whether it is on and its areas (navigation order); ``None``
+                when TI kept the catalog default.
+        """
+
+        async with self.database.session_factory() as session:
+            setting = await session.get(_S, type_key)
+            if setting is None:
+                return None
+            slugs = await session.scalars(
+                select(AreaModel.slug)
+                .join(_T, _T.area_id == AreaModel.id)
+                .where(_T.type_key == type_key)
+                .order_by(AreaModel.sort_order, AreaModel.name)
+            )
+            return Routing(setting.is_enabled, tuple(slugs))
 
     async def save_subscription(
         self,

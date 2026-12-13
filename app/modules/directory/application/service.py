@@ -220,22 +220,17 @@ class DirectoryService:
         employee = await self.repository.get_employee_by_user(principal.user_id)
         return employee.id if employee else None
 
-    async def employee_ids_of_users(self, user_ids: list[UUID]) -> list[UUID]:
-        """The employees of these platform users; a user without one is left out.
+    async def employees_of_users(self, user_ids: list[UUID]) -> dict[UUID, UUID]:
+        """The employee of each of these platform users; a user without one is left out.
 
         Args:
             user_ids (list[UUID]): Platform users.
 
         Returns:
-            list[UUID]: Their employee identifiers, without repeats.
+            dict[UUID, UUID]: User -> their employee identifier.
         """
 
-        found: list[UUID] = []
-        for user_id in dict.fromkeys(user_ids):
-            employee = await self.repository.get_employee_by_user(user_id)
-            if employee is not None and employee.id not in found:
-                found.append(employee.id)
-        return found
+        return await self.repository.employee_ids_by_user(user_ids)
 
     async def hire_dates_of_users(self, user_ids: list[UUID]) -> dict[UUID, date | None]:
         """The hire date of these platform users (the training report narrows to new hires).

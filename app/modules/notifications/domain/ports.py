@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from collections.abc import Sequence
+from contextlib import AbstractAsyncContextManager
 from datetime import datetime
 from typing import Any, Protocol
 from uuid import UUID
@@ -10,7 +12,11 @@ from app.modules.identity.domain.principal import Principal
 from app.modules.notifications.domain.entities import (
     FeedItem,
     Notification,
+    Person,
     PushSubscription,
+    Recipient,
+    Routing,
+    Source,
     Status,
 )
 
@@ -43,15 +49,42 @@ class NotificationRepository(Protocol):
     ) -> None:
         """Change the status of a notification."""
 
+    async def add_user_recipients(self, notification_id: UUID, recipients: list[Recipient]) -> int:
+        """Give the notification to these platform users; returns how many were new."""
+
     async def feed(
-        self, employee_id: UUID, unread_only: bool, offset: int, limit: int
+        self,
+        person: Person,
+        sources: tuple[Source, ...] | None,
+        unread_only: bool,
+        offset: int,
+        limit: int,
     ) -> tuple[list[FeedItem], int, int]:
-        """A page of a person's notifications, the total and the unread count."""
+        """A page of a person's notifications (not dismissed), the total and the unread count."""
+
+    async def unread_by_source(self, person: Person) -> dict[Source, int]:
+        """How many open notifications a person has not read, per source."""
 
     async def mark_read(
-        self, employee_id: UUID, notification_id: UUID | None, now: datetime
+        self,
+        person: Person,
+        notification_id: UUID | None,
+        sources: tuple[Source, ...] | None,
+        now: datetime,
     ) -> None:
         """Mark one notification (or all with ``None``) as read for a person."""
+
+    async def dismiss(
+        self,
+        person: Person,
+        notification_id: UUID | None,
+        sources: tuple[Source, ...] | None,
+        now: datetime,
+    ) -> int:
+        """Take one notification (or, with ``None``, every read one) out of a person's bell."""
+
+    async def routing(self, type_key: str) -> Routing | None:
+        """Where TI sends a type of notice; ``None`` when it kept the catalog default."""
 
     async def save_subscription(
         self,
@@ -80,14 +113,46 @@ class Directory(Protocol):
     async def employee_id_of(self, principal: Principal) -> UUID | None:
         """The caller's employee."""
 
-    async def employee_ids_of_users(self, user_ids: list[UUID]) -> list[UUID]:
-        """The employees of these platform users (users without one are left out)."""
+    async def employees_of_users(self, user_ids: list[UUID]) -> dict[UUID, UUID]:
+        """The employee of each platform user (users without one are left out)."""
 
     async def audience(self, kind: str, values: list[str]) -> list[UUID]:
         """Active employees of an audience."""
 
     async def audience_catalog(self) -> tuple[list[Any], list[tuple[str, int]]]:
         """Sites and departments with their sizes."""
+
+
+class AreaAudience(Protocol):
+    """The part of ``areas.application.dto.AreaAudience`` this module reads."""
+
+    area_id: UUID
+    slug: str
+    members: list[tuple[UUID, str | None]]
+
+
+class Areas(Protocol):
+    """Who in an area may open a module (implemented by ``AreaService``)."""
+
+    async def module_audience(self, slug: str, modules: Sequence[str]) -> AreaAudience | None:
+        """Active people of the area who may read one of the modules, each with the first."""
+
+
+class LiveSubscription(Protocol):
+    """Messages of one topic for one connection."""
+
+    async def get(self) -> dict[str, Any]:
+        """Wait for the next message of the topic."""
+
+
+class LiveChannel(Protocol):
+    """Cross-process topics (implemented by ``RealtimeBroker`` over Redis pub/sub)."""
+
+    async def publish(self, topic: str, message: dict[str, Any]) -> None:
+        """Send a message to every subscriber of the topic, in every process."""
+
+    def subscribe(self, topic: str) -> AbstractAsyncContextManager[LiveSubscription]:
+        """Receive the topic's messages while the context is open."""
 
 
 class PushSender(Protocol):

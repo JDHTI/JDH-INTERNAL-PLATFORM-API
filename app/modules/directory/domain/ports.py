@@ -49,6 +49,9 @@ class DirectoryRepository(Protocol):
     async def hire_dates_by_user(self, user_ids: Iterable[UUID]) -> dict[UUID, date | None]:
         """The hire date of the employee of each platform user (users without one left out)."""
 
+    async def employee_ids_by_user(self, user_ids: Iterable[UUID]) -> dict[UUID, UUID]:
+        """The employee of each platform user (users without one left out)."""
+
     async def get_employee_by_oid(self, object_id: str) -> Employee | None:
         """The employee of an Entra object id."""
 

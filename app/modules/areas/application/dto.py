@@ -76,6 +76,20 @@ class AreaModulesView:
 
 
 @dataclass(frozen=True)
+class AreaAudience:
+    """Who in an area may open one of some modules, for a notice that links to them.
+
+    ``members`` pairs each active person with the first of the asked modules they can
+    read (``None`` when no module was asked: the whole area).
+    """
+
+    area_id: UUID
+    slug: str
+    name: str
+    members: list[tuple[UUID, str | None]] = field(default_factory=list)
+
+
+@dataclass(frozen=True)
 class MemberView:
     id: UUID
     user: UserRef

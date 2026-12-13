@@ -342,6 +342,7 @@ Agregar una `Rule` en `app/core/rate_policy.py` y regenerar la tabla de abajo co
 | `GET` | `/v1/masters/{slug}` | `read` |  |
 | `GET` | `/v1/masters/{slug}/records` | `read` |  |
 | `GET` | `/v1/monitoring/board` | `read` |  |
+| `DELETE` | `/v1/notifications` | `relaxed` |  |
 | `GET` | `/v1/notifications` | `read` |  |
 | `GET` | `/v1/notifications/count` | `read` |  |
 | `POST` | `/v1/notifications/ingest` | `relaxed` |  |
@@ -350,6 +351,7 @@ Agregar una `Rule` en `app/core/rate_policy.py` y regenerar la tabla de abajo co
 | `DELETE` | `/v1/notifications/push/subscriptions` | `relaxed` |  |
 | `POST` | `/v1/notifications/push/subscriptions` | `relaxed` |  |
 | `PATCH` | `/v1/notifications/read` | `relaxed` |  |
+| `DELETE` | `/v1/notifications/{notification_id}` | `relaxed` |  |
 | `PATCH` | `/v1/notifications/{notification_id}/read` | `relaxed` |  |
 | `GET` | `/v1/order-validations` | `read` |  |
 | `POST` | `/v1/order-validations` | `relaxed` |  |

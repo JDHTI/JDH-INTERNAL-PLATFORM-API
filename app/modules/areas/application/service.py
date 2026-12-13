@@ -13,12 +13,13 @@ Rules:
 
 from __future__ import annotations
 
-from collections.abc import Iterable
+from collections.abc import Iterable, Sequence
 from typing import Any
 from uuid import UUID
 
 from app.core.errors import ConflictError, ForbiddenError, InvalidInputError, NotFoundError
 from app.modules.areas.application.dto import (
+    AreaAudience,
     AreaGrantsView,
     AreaModulesView,
     AreaView,
@@ -38,6 +39,7 @@ from app.modules.areas.domain.catalog import (
     area_masters,
     clean_module_config,
     get_module,
+    implies,
     is_enabled,
     module_config,
     modules_for,
@@ -899,6 +901,64 @@ class AreaService:
 
         area = await self._get_area(slug)
         return [member.user_id for member in await self.repository.list_members(area.id)]
+
+    async def module_audience(self, slug: str, modules: Sequence[str]) -> AreaAudience | None:
+        """Active people of an area who may read one of these modules there (a notice's audience).
+
+        The responsible and the leader hold every module; the rest, by their role. A module
+        switched off in the area counts for nobody. Without modules, the whole area receives.
+        Global roles (admin, moderator) add nobody: they are not members.
+
+        Args:
+            slug (str): Area slug.
+            modules (Sequence[str]): Module keys, in the order the notice prefers them.
+
+        Returns:
+            AreaAudience | None: Each person with the first module they can read; ``None``
+                when the area does not exist.
+        """
+
+        area = await self.repository.get_by_slug(slug)
+        if area is None:
+            return None
+        overrides = await self.repository.list_module_overrides()
+        enabled = [module for module in modules if is_enabled(area.slug, module, overrides)]
+        if modules and not enabled:
+            return AreaAudience(area.id, area.slug, area.name)
+        members = await self.repository.list_members(area.id)
+        roles = {role.id: role for role in await self.repository.list_roles(area.id)}
+        grants = await self.repository.get_role_permissions(roles)
+        candidates: dict[UUID, str | None] = {}
+        if area.responsible_user_id is not None:
+            candidates[area.responsible_user_id] = enabled[0] if enabled else None
+        for member in members:
+            if member.user_id in candidates or member.role_id not in roles:
+                continue
+            role = roles[member.role_id]
+            held = AreaGrants(
+                area_id=area.id,
+                slug=area.slug,
+                role_id=role.id,
+                grants=grants.get(role.id, {}),
+                is_leader=role.is_leader,
+            )
+            if not modules:
+                candidates[member.user_id] = None
+                continue
+            module = next((m for m in enabled if implies(held.action_for(m), READ)), None)
+            if module is not None:
+                candidates[member.user_id] = module
+        users = await self.users.get_users(list(candidates))
+        return AreaAudience(
+            area.id,
+            area.slug,
+            area.name,
+            [
+                (user_id, module)
+                for user_id, module in candidates.items()
+                if user_id in users and users[user_id].is_active
+            ],
+        )
 
     async def list_members(self, slug: str, principal: Principal) -> list[MemberView]:
         """List the members of an area the principal can access.

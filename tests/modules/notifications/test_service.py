@@ -50,7 +50,9 @@ async def test_an_immediate_publication_reaches_everyone_once(world) -> None:
     assert item.notification.href == "/noticias/nueva-politica" and item.read is False
 
 
-async def test_a_platform_notice_rings_the_bell_of_the_users_with_an_employee(world) -> None:
+async def test_a_platform_notice_rings_the_bell_of_every_user_even_without_employee(
+    world,
+) -> None:
     ana = principal("ana@jdh.com.co")
     guest = principal("invitado@x.co")
     employee = world.directory.employee(user_id=ana.user_id)
@@ -66,15 +68,17 @@ async def test_a_platform_notice_rings_the_bell_of_the_users_with_an_employee(wo
 
     feed = await world.service.feed(ana)
     assert feed.total == 1 and feed.unread == 1
-    notice = feed.items[0].notification
-    assert notice.source is Source.PQRSF and notice.href == path
-    assert notice.title == "Novedad en el caso Q1"
+    item = feed.items[0]
+    assert item.notification.source is Source.PQRSF and item.href == path
+    assert item.notification.title == "Novedad en el caso Q1"
+    assert item.notification.audience_type is AudienceType.USUARIOS
     assert [payload["href"] for _, payload in world.push.sent] == [path]
-    assert (await world.service.feed(guest)).total == 0
+    # A guest has no employee (no push), but the notice is in their bell.
+    assert (await world.service.feed(guest)).total == 1
 
 
-async def test_a_platform_notice_without_employees_does_nothing(world) -> None:
-    await world.service.ring([uuid4()], "k", "t", "s", "/x")
+async def test_a_platform_notice_to_nobody_does_nothing(world) -> None:
+    await world.service.ring([], "k", "t", "s", "/x")
 
     assert world.repository.notifications == {}
 
