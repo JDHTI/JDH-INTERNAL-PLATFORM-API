@@ -480,6 +480,11 @@ class FakeSettingsStore:
 
         return []
 
+    async def settlement_suppliers(self):
+        """The suppliers that settle at full value (``ajuste-costos`` reads them too)."""
+
+        return []
+
 
 class FakeIncrement:
     def __init__(self, value: str = "0.004") -> None:
