@@ -42,7 +42,15 @@ _service = Depends(Provide[ApplicationContainer.v1_container.main_board_service]
 _principal = Depends(get_current_principal)
 
 Chip = Literal[
-    "sin_marcar", "por_validar", "validada", "cargada", "alza", "objetivo", "encima", "alerta"
+    "sin_marcar",
+    "por_validar",
+    "validada",
+    "cargada",
+    "alza",
+    "objetivo",
+    "encima",
+    "alerta",
+    "bajo_umbral",
 ]
 Trend = Literal["sube", "baja", "estable", "transicion"]
 Sort = Literal[
@@ -407,7 +415,9 @@ async def rows(
     the current one; else ``estable`` (a row under the floor by less than the threshold
     too). Each row brings ``increase``, the
     SKU's latest supplier price increase (date, costs, variation and reason).
-    ``without_list_price`` keeps only the rows on the list without a price. ``not_listed``
+    The ``bajo_umbral`` chip (2026-12-14) keeps the rows not loaded whose new price moves the
+    current one less than ``variation_threshold`` either way; they can still be validated and
+    loaded. ``without_list_price`` keeps only the rows on the list without a price. ``not_listed``
     (2026-12-02) keeps only the rows pending to be assigned to their list: active SKUs in
     stock in one of the list's warehouses that the list does not carry (added lines, priced
     and loaded like any other). ``in_stock`` (default ``true``) leaves out what the sync read

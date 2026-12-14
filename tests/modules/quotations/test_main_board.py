@@ -71,6 +71,12 @@ def _chip(line, chip: str) -> bool:
         "encima": judged and not up and margin > target + TOLERANCE,
         "alerta": line.is_active
         and (line.below_target or line.cost is None or "precio_marcador" in line.problems),
+        # 2026-12-14: a new price, not loaded, less than 1 % away from the current one.
+        "bajo_umbral": line.load_id is None
+        and line.new_price is not None
+        and line.last_price is not None
+        and line.last_price > 0
+        and abs(line.new_price - line.last_price) < line.last_price * Decimal("0.01"),
     }[chip]
 
 
@@ -169,6 +175,7 @@ class FakeBoardRepository:
                 "objetivo",
                 "encima",
                 "alerta",
+                "bajo_umbral",
             )
         }
         counts["todos"] = len(everything)
@@ -567,6 +574,29 @@ async def test_the_board_hides_what_is_out_of_stock_and_small_rises(
     )
     assert _chip(covers, "objetivo") and not _chip(covers, "alza")
     assert not _chip(covers, "encima")
+
+
+async def test_a_new_price_under_the_threshold_is_pointed_out(board, collaborator) -> None:
+    """BI, 2026-12-14 (SKU 10360 of list 002, validated at +0,38 %): a new price that moves
+    the current one less than the threshold, either way, is in the «bajo_umbral» chip until it
+    is loaded. The chip is a known filter of the board."""
+
+    await board.build(collaborator, "002")
+    line = replace(
+        (await board.rows(collaborator, BoardFilter(), 1, 50)).page.rows[0].line,
+        last_price=Decimal("188788"),
+        load_id=None,
+    )
+
+    assert _chip(replace(line, new_price=Decimal("189514")), "bajo_umbral")
+    assert _chip(replace(line, new_price=Decimal("187000")), "bajo_umbral")
+    # 1 % or more, no price, or already loaded: not pointed out.
+    assert not _chip(replace(line, new_price=Decimal("190676")), "bajo_umbral")
+    assert not _chip(replace(line, new_price=None), "bajo_umbral")
+    assert not _chip(replace(line, new_price=Decimal("189514"), load_id=uuid4()), "bajo_umbral")
+
+    result = await board.rows(collaborator, BoardFilter(chip="bajo_umbral"), 1, 50)
+    assert "bajo_umbral" in result.page.counts
 
 
 class FakeRuns:

@@ -185,6 +185,21 @@ async def test_the_trend_and_the_rows_without_a_list_price(
         assert (await skus(trend="sube", variation=Decimal(0)))[0] == ["2537"]
         assert (await skus(trend="baja", variation=Decimal(0)))[0] == ["90002"]
         assert (await skus(trend="estable", variation=Decimal(0)))[0] == ["90001"]
+        # 2026-12-14: a new price less than 1 % from the current one, either way, is
+        # «bajo_umbral»: 90001 at 1005 over 1000 (0,5 %) and 90002 at 1490 under 1500. 2537
+        # moves from 995 to 5000; 90003 has no new price.
+        async with database.session_factory() as session, session.begin():
+            await session.execute(
+                text(
+                    "update quotation_lines set new_price = case sku when '90001' then 1005"
+                    " when '90002' then 1490 else new_price end where quotation_id = :id"
+                ),
+                {"id": quotation_id},
+            )
+        found, counts = await skus(chip="bajo_umbral")
+        assert found == ["90001", "90002"] and counts["bajo_umbral"] == 2
+        # At 0,6 % only the 0,5 % change stays (1490 is 0,67 % under 1500).
+        assert (await skus(chip="bajo_umbral", variation=Decimal("0.006")))[0] == ["90001"]
         # Chained filters (2026-12-11): each facet's count is the rows /main/rows shows with
         # it, and «todos menos» leaves exactly those out.
         suppliers, categories = await board.facets([quotation_id], BoardFilter())
