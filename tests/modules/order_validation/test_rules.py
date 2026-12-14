@@ -355,6 +355,11 @@ def test_the_client_margin_list_comes_from_its_center_and_team() -> None:
 
     result = decide(product=product, customer=mass, channel="AUTOSERVICIO", margin_pct=D("0.25"))
     assert result.margin_basis == "masivo_food" and result.required_margin_pct == D("0.22")
+    # A wholesale branch of a Masivo food seller's client takes Mayoristas (2026-12-14).
+    wholesale = decide(
+        product=product, customer=mass, channel="MAYORISTAS Y DISTRIBUIDORES", margin_pct=D("0.13")
+    )
+    assert wholesale.margin_basis == "mayoristas" and wholesale.required_margin_pct == D("0.12")
     # Market Apartadó without a margin of its own falls back to Food service.
     fallback = decide(product=product, customer=market, channel=None, margin_pct=D("0.31"))
     assert fallback.margin_basis == "market" and fallback.required_margin_pct == D("0.30")
