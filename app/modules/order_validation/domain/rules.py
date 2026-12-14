@@ -74,6 +74,9 @@ _BASIS_LABEL = {
     "market": "margen Market Apartadó",
 }
 AMOUNT_METHODS = pricing.AMOUNT_METHODS
+# Supports SIESA carries as a discount at the foot of the invoice (BI, 2026-12-14): they count
+# only for the discount the order line carries, whatever the supplier.
+TEMPORARY_ACTIVITY = "actividad_temporal"
 
 
 def pct(value: Decimal | None) -> str:
@@ -410,6 +413,7 @@ def recognized_support(
     margin: Decimal,
     optimal: Decimal | None,
     full_support: bool,
+    temporary: bool = False,
 ) -> tuple[Decimal, str | None]:
     """The part of a support the order recomposes, as a fraction of the line's net price.
 
@@ -422,6 +426,11 @@ def recognized_support(
       ``d / (1 − d)``; the support over the net price is ``full``. And the supplier never pays
       past the product's optimal margin: a margin over it is left at it (or at the line's own
       margin when that is already higher).
+    - **Temporary activities** (``actividad_temporal``, same day): SIESA carries their discount
+      at the foot of the invoice, which is how they are told apart. So for every supplier,
+      the full-value ones too, only the discount the line carries counts (from 0 up to the
+      activity's value); a line without it gets nothing. The optimal-margin cap stays only
+      for the suppliers that do not settle at full value.
 
     Example: a support of $1.000 on a gross price of $10.000. An order at 6 % off recomposes
     $600 of it; at 12 % off, the whole $1.000; with no discount, nothing.
@@ -432,12 +441,13 @@ def recognized_support(
         margin (Decimal): The line's margin without the support.
         optimal (Decimal | None): The product's optimal margin for the customer.
         full_support (bool): Whether the supplier settles at full value.
+        temporary (bool): Whether the support is a temporary activity.
 
     Returns:
         tuple[Decimal, str | None]: The fraction recognized and why it is less than ``full``.
     """
 
-    if full_support or full <= ZERO:
+    if full <= ZERO or (full_support and not temporary):
         return full, None
     discount = line.discount_pct or ZERO
     given = discount / (ONE - discount) if discount < ONE else full
@@ -445,6 +455,10 @@ def recognized_support(
     why = None
     if recognized < full:
         why = f"el pedido trae {pct(discount)} de descuento: se reconoce {pct(recognized / full)}"
+    if temporary:
+        why = f"actividad temporal; {why}" if why else "actividad temporal con su descuento"
+    if full_support:
+        return recognized, why
     if optimal is not None and margin + recognized > optimal:
         capped = max(ZERO, optimal - margin)
         if capped < recognized:
@@ -529,16 +543,20 @@ def check(
             f"Apoyo de {how}, pero sin margen objetivo para comparar",
         )
     full = share * (ONE - margin)
-    recognized, why = recognized_support(full, line, margin, reference, full_support)
+    temporary = agreement.kind == TEMPORARY_ACTIVITY
+    recognized, why = recognized_support(
+        full, line, margin, reference, full_support, temporary=temporary
+    )
     effective = margin + recognized
     what = f"Margen con apoyo ({how}; {why})" if why else f"Margen con apoyo ({how})"
     result = _compare(agreement, effective, required, what, "objetivo")
     if full > ZERO and recognized <= ZERO and not line.discount_pct:
-        # The supplier pays only the discount the order carries, and this one carries none.
+        # Only the discount the order carries counts, and this one carries none.
+        missing = "de la actividad temporal" if temporary else "del apoyo"
         return replace(
             result,
             no_effect=True,
-            detail=f"Apoyo sin efecto: el pedido no trae el descuento del apoyo. {result.detail}",
+            detail=f"Apoyo sin efecto: el pedido no trae el descuento {missing}. {result.detail}",
         )
     if share <= ZERO and method != GUARANTEED_METHOD:
         # A supported cost above today's cost (or a zero value) brings no money: checked and

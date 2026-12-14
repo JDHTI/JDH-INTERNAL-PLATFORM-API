@@ -70,6 +70,39 @@ def test_the_supplier_never_pays_past_the_optimal_margin() -> None:
     assert full.effective_margin_pct == D("0.235000")
 
 
+TEMPORARY = agreement(
+    kind="actividad_temporal", supplier_value=D("0.05"), target_margin_pct=D("0.14")
+)
+
+
+def test_a_temporary_activity_needs_its_discount_even_for_full_value_suppliers() -> None:
+    without = decide(True, support=TEMPORARY)
+    partial = decide(True, support=TEMPORARY, discount_pct=D("0.02"))
+    whole = decide(True, support=TEMPORARY, discount_pct=D("0.10"))
+
+    assert without.effective_margin_pct == D("0.100000")
+    assert "no trae el descuento de la actividad temporal" in without.detail
+    assert without.checks[0].no_effect is True
+    # 2 % off: 10 % + 2 / 98 = 12,0408 %.
+    assert partial.effective_margin_pct == D("0.120408")
+    assert "actividad temporal; el pedido trae 2,00 %" in partial.detail
+    # A discount over the activity's value counts only the activity.
+    assert whole.effective_margin_pct == D("0.145000")
+
+
+def test_a_temporary_activity_of_another_supplier_is_capped_at_the_optimal() -> None:
+    big = agreement(
+        kind="actividad_temporal", supplier_value=D("0.15"), target_margin_pct=D("0.14")
+    )
+
+    capped = decide(False, support=big, discount_pct=D("0.20"))
+    full = decide(True, support=big, discount_pct=D("0.20"))
+
+    assert capped.effective_margin_pct == D("0.200000")
+    # A full-value supplier is not capped, but still needs the discount.
+    assert full.effective_margin_pct == D("0.235000")
+
+
 def test_recognized_support_keeps_a_margin_already_over_the_optimal() -> None:
     recognized, why = rules.recognized_support(
         D("0.05"), line(discount_pct=D("0.10")), D("0.25"), D("0.20"), False
