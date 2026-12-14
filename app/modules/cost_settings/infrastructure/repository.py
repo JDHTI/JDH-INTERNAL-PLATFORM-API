@@ -13,10 +13,12 @@ from sqlalchemy.exc import IntegrityError
 
 from app.core.errors import ConflictError, NotFoundError
 from app.infrastructure.database import Database
-from app.modules.cost_settings.domain.entities import BranchRule, Change
+from app.modules.commercial_masters.infrastructure.models import CommercialSupplierModel
+from app.modules.cost_settings.domain.entities import BranchRule, Change, SettlementSupplier
 from app.modules.cost_settings.infrastructure.models import (
     CostParameterModel,
     CostSettingsChangeModel,
+    SettlementSupplierModel,
     SupplierBranchRuleModel,
 )
 
@@ -168,6 +170,59 @@ class SqlAlchemyCostSettingsRepository:
             )
             for row in rows
         ]
+
+    async def settlement_suppliers(self) -> list[SettlementSupplier]:
+        async with self.database.session_factory() as session:
+            rows = (
+                await session.scalars(
+                    select(SettlementSupplierModel).order_by(
+                        SettlementSupplierModel.supplier_name, SettlementSupplierModel.supplier_code
+                    )
+                )
+            ).all()
+        return [
+            SettlementSupplier(
+                supplier_code=row.supplier_code,
+                supplier_name=row.supplier_name,
+                note=row.note,
+                created_by=row.created_by,
+                created_at=row.created_at,
+            )
+            for row in rows
+        ]
+
+    async def commercial_supplier_name(self, code: str) -> str | None:
+        async with self.database.session_factory() as session:
+            return await session.scalar(
+                select(CommercialSupplierModel.name).where(CommercialSupplierModel.code == code)
+            )
+
+    async def add_settlement_supplier(self, supplier: SettlementSupplier, change: Change) -> None:
+        async with self.database.session_factory() as session:
+            try:
+                async with session.begin():
+                    session.add(
+                        SettlementSupplierModel(
+                            supplier_code=supplier.supplier_code,
+                            supplier_name=supplier.supplier_name,
+                            note=supplier.note,
+                            created_by=supplier.created_by,
+                            created_at=supplier.created_at,
+                        )
+                    )
+                    session.add(_change_model(change))
+            except IntegrityError as exc:
+                raise ConflictError("El proveedor ya liquida por el valor total del apoyo") from exc
+
+    async def remove_settlement_supplier(self, code: str, change: Change) -> bool:
+        async with self.database.session_factory() as session, session.begin():
+            result = await session.execute(
+                delete(SettlementSupplierModel).where(SettlementSupplierModel.supplier_code == code)
+            )
+            if not result.rowcount:  # type: ignore[attr-defined]
+                return False
+            session.add(_change_model(change))
+            return True
 
 
 __all__ = ["SqlAlchemyCostSettingsRepository"]

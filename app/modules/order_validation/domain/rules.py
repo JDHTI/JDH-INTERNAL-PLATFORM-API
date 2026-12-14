@@ -78,6 +78,9 @@ _BASIS_LABEL = {
     "market": "margen Market Apartadó",
 }
 AMOUNT_METHODS = pricing.AMOUNT_METHODS
+# Supports SIESA carries as a discount at the foot of the invoice (BI, 2026-12-14): they count
+# only for the discount the order line carries, whatever the supplier.
+TEMPORARY_ACTIVITY = "actividad_temporal"
 
 
 def pct(value: Decimal | None) -> str:
@@ -411,10 +414,71 @@ def reference_margin(
     return margin_for(product.margins, field_name), basis
 
 
+def recognized_support(
+    full: Decimal,
+    line: OrderLine,
+    margin: Decimal,
+    optimal: Decimal | None,
+    full_support: bool,
+    temporary: bool = False,
+) -> tuple[Decimal, str | None]:
+    """The part of a support the order recomposes, as a fraction of the line's net price.
+
+    How each supplier settles (BI, 2026-12-14):
+
+    - **Full value** (Unilever, Familia, Kimberly: Ajuste de criterios): the whole support,
+      whether the order carries the discount or not.
+    - **Any other supplier**: only the discount the order carries, up to the support. The
+      discount of the line (``% Dcto``, on the gross price) over the net price is
+      ``d / (1 − d)``; the support over the net price is ``full``. And the supplier never pays
+      past the product's optimal margin: a margin over it is left at it (or at the line's own
+      margin when that is already higher).
+    - **Temporary activities** (``actividad_temporal``, same day): SIESA carries their discount
+      at the foot of the invoice, which is how they are told apart. So for every supplier,
+      the full-value ones too, only the discount the line carries counts (from 0 up to the
+      activity's value); a line without it gets nothing. The optimal-margin cap stays only
+      for the suppliers that do not settle at full value.
+
+    Example: a support of $1.000 on a gross price of $10.000. An order at 6 % off recomposes
+    $600 of it; at 12 % off, the whole $1.000; with no discount, nothing.
+
+    Args:
+        full (Decimal): The whole support over the net price, ``share × (1 − margin)``.
+        line (OrderLine): The order line, with its discount.
+        margin (Decimal): The line's margin without the support.
+        optimal (Decimal | None): The product's optimal margin for the customer.
+        full_support (bool): Whether the supplier settles at full value.
+        temporary (bool): Whether the support is a temporary activity.
+
+    Returns:
+        tuple[Decimal, str | None]: The fraction recognized and why it is less than ``full``.
+    """
+
+    if full <= ZERO or (full_support and not temporary):
+        return full, None
+    discount = line.discount_pct or ZERO
+    given = discount / (ONE - discount) if discount < ONE else full
+    recognized = min(full, max(ZERO, given))
+    why = None
+    if recognized < full:
+        why = f"el pedido trae {pct(discount)} de descuento: se reconoce {pct(recognized / full)}"
+    if temporary:
+        why = f"actividad temporal; {why}" if why else "actividad temporal con su descuento"
+    if full_support:
+        return recognized, why
+    if optimal is not None and margin + recognized > optimal:
+        capped = max(ZERO, optimal - margin)
+        if capped < recognized:
+            recognized = capped
+            why = f"se reconoce hasta el margen óptimo {pct(optimal)}"
+    return recognized, why
+
+
 def check(
     agreement: Agreement,
     line: OrderLine,
     reference: Decimal | None,
+    full_support: bool = True,
 ) -> AgreementCheck:
     """Check one applicable agreement against one line.
 
@@ -422,6 +486,8 @@ def check(
         agreement (Agreement): A support that covers the line on the order day.
         line (OrderLine): The order line; its margin and price are known.
         reference (Decimal | None): The product's margin for the channel of the order.
+        full_support (bool): Whether the line's supplier settles its supports at full value;
+            otherwise only the discount the order carries counts (:func:`recognized_support`).
 
     Returns:
         AgreementCheck: ``cumple``, ``no_cumple`` or ``no_evaluable`` with the margins.
@@ -483,8 +549,22 @@ def check(
             "no_evaluable",
             f"Apoyo de {how}, pero sin margen objetivo para comparar",
         )
-    effective = margin + share * (ONE - margin)
-    result = _compare(agreement, effective, required, f"Margen con apoyo ({how})", "objetivo")
+    full = share * (ONE - margin)
+    temporary = agreement.kind == TEMPORARY_ACTIVITY
+    recognized, why = recognized_support(
+        full, line, margin, reference, full_support, temporary=temporary
+    )
+    effective = margin + recognized
+    what = f"Margen con apoyo ({how}; {why})" if why else f"Margen con apoyo ({how})"
+    result = _compare(agreement, effective, required, what, "objetivo")
+    if full > ZERO and recognized <= ZERO and not line.discount_pct:
+        # Only the discount the order carries counts, and this one carries none.
+        missing = "de la actividad temporal" if temporary else "del apoyo"
+        return replace(
+            result,
+            no_effect=True,
+            detail=f"Apoyo sin efecto: el pedido no trae el descuento {missing}. {result.detail}",
+        )
     if share <= ZERO and method != GUARANTEED_METHOD:
         # A supported cost above today's cost (or a zero value) brings no money: checked and
         # listed, but never the reason a line is released (BI, 2026-11-18). A guaranteed margin
@@ -552,6 +632,7 @@ def decide(
     product: ProductInfo | None,
     today: date,
     inventory: InventoryInfo | None = None,
+    full_support: bool = True,
 ) -> LineResult:
     """Release decision for one line.
 
@@ -573,13 +654,16 @@ def decide(
         product (ProductInfo | None): The product in the master, if known.
         today (date): Day used when the file carries no order date.
         inventory (InventoryInfo | None): The product in the line's warehouse, if read.
+        full_support (bool): Whether the line's supplier settles its supports at full value
+            (Ajuste de criterios, 2026-12-14); otherwise a support counts only for the discount
+            the order carries (:func:`recognized_support`).
 
     Returns:
         LineResult: Status, reason, the margins of the deciding check and every check.
     """
 
     reference, basis = reference_margin(line, customer, product)
-    result = _decide(line, agreements, customer, reference, basis, today, inventory)
+    result = _decide(line, agreements, customer, reference, basis, today, inventory, full_support)
     owed = product.liquor_tax if product and product.liquor_tax and product.liquor_tax > 0 else None
     carried = line.liquor_tax_value is not None and line.liquor_tax_value > 0
     tax = owed if owed is not None and not carried else None
@@ -621,6 +705,7 @@ def _decide(
     basis: str | None,
     today: date,
     inventory: InventoryInfo | None = None,
+    full_support: bool = True,
 ) -> LineResult:
     if line.supplier_code is None or line.margin_pct is None or line.unit_price is None:
         missing = [
@@ -686,7 +771,7 @@ def _decide(
         (item for item, scope in scopes if scope == APPLIES), agreement_level
     )
     out_of_date = [item for item, scope in scopes if scope == OUT_OF_DATE]
-    checks = tuple(check(item, line, reference) for item in applicable)
+    checks = tuple(check(item, line, reference, full_support) for item in applicable)
     label = _BASIS_LABEL.get(basis or "", "margen del producto")
 
     # A support without effect ($0) never releases a line: the line stands on its own margin.
@@ -937,6 +1022,24 @@ def order_margins(
         _round(weighted / sales),
         _round(target_weighted / target_sales) if target_sales else None,
     )
+
+
+def file_margin(lines: Iterable[tuple[OrderLine, LineResult]]) -> Decimal | None:
+    """The order's margin as SIESA gives it, without any support («Margen PV», 2026-12-14).
+
+    Weighted by amount over the same lines as :func:`order_margins`, so it sits next to the
+    recomposed margin: lines without price, quantity or margin, at a 100 % margin or at a free
+    price are left out.
+    """
+
+    sales = weighted = ZERO
+    for line, result in lines:
+        amount = _amount(line)
+        if amount is None or line.margin_pct is None or result.reason == FREE_PRICE:
+            continue
+        sales += amount
+        weighted += amount * line.margin_pct
+    return _round(weighted / sales) if sales else None
 
 
 def line_alerts(

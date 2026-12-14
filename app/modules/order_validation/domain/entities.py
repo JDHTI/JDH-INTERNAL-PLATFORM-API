@@ -308,9 +308,12 @@ class OrderView:
     lines: list[StoredLine]
     total_amount: Decimal | None = None
     manual_approval: ManualApproval | None = None
-    # Weighted by amount over the lines that carry a cost, and the weighted target.
+    # Weighted by amount over the lines that carry a cost, and the weighted target. The margin
+    # is the recomposed one: each line with the part of its support its supplier settles.
     margin_pct: Decimal | None = None
     required_margin_pct: Decimal | None = None
+    # The same margin as SIESA gives it, without supports («Margen PV», 2026-12-14).
+    file_margin_pct: Decimal | None = None
     # The order margin plus the margin threshold, when the threshold is above zero.
     margin_with_threshold_pct: Decimal | None = None
     # Why the order is ready: `lineas`, `umbral` or `manual`; `None` while pending.

@@ -227,7 +227,19 @@ class OrderResponse(BaseModel):
     line_count: int
     ready_line_count: int
     total_amount: Decimal | None
-    margin_pct: Decimal | None
+    margin_pct: Decimal | None = Field(
+        description="Recomposed margin of the order: each line with the part of its support its "
+        "supplier settles (the whole support for the suppliers in Ajuste de criterios, the "
+        "discount the order carries for the rest). The same as recomposed_margin_pct"
+    )
+    recomposed_margin_pct: Decimal | None = Field(
+        default=None, description="«Margen recompuesto PV»: the same value as margin_pct"
+    )
+    file_margin_pct: Decimal | None = Field(
+        default=None,
+        description="«Margen PV»: the order's margin as SIESA gives it, without supports, "
+        "weighted by amount over the same lines",
+    )
     required_margin_pct: Decimal | None
     margin_with_threshold_pct: Decimal | None
     release_basis: ReleaseBasis | None
@@ -410,6 +422,8 @@ def _order(order: OrderView) -> OrderResponse:
         ready_line_count=order.ready_line_count,
         total_amount=order.total_amount,
         margin_pct=order.margin_pct,
+        recomposed_margin_pct=order.margin_pct,
+        file_margin_pct=order.file_margin_pct,
         required_margin_pct=order.required_margin_pct,
         margin_with_threshold_pct=order.margin_with_threshold_pct,
         release_basis=order.release_basis,  # type: ignore[arg-type]

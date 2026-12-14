@@ -15,6 +15,8 @@ Two kinds of rule live here:
   "for C.O. 001 take branch 002; elsewhere the general branch 001". For a reference the
   branch does not quote, the general one; if neither does, the highest of the others.
   Suppliers without a rule take, as always, the highest quotation in force.
+- **Settlement suppliers** (2026-12-14): the suppliers that settle their supports at full
+  value in the order validator (:class:`SettlementSupplier`).
 """
 
 from __future__ import annotations
@@ -51,6 +53,7 @@ FACTOR_MARKET = INCREMENT_MARKET
 # Entities of the change history.
 PARAMETER = "parametro"
 BRANCH_RULE = "regla_sucursal"
+SETTLEMENT_SUPPLIER = "liquidacion_proveedor"
 
 
 @dataclass(frozen=True)
@@ -182,6 +185,30 @@ class BranchRule:
 
 
 @dataclass(frozen=True)
+class SettlementSupplier:
+    """A supplier that settles its supports at their full value (BI, 2026-12-14).
+
+    The order validator recomposes a line of these suppliers (Unilever, Familia, Kimberly)
+    with the whole support, whether the order carries the discount or not. Any other supplier
+    pays only the discount the order carries, up to the support, and never past the product's
+    optimal margin (see ``order_validation.domain.rules.recognized_share``).
+    """
+
+    supplier_code: str
+    supplier_name: str | None = None
+    note: str | None = None
+    created_by: str | None = None
+    created_at: datetime | None = None
+
+    def as_dict(self) -> dict[str, Any]:
+        return {
+            "supplier_code": self.supplier_code,
+            "supplier_name": self.supplier_name,
+            "note": self.note,
+        }
+
+
+@dataclass(frozen=True)
 class QuoteRule:
     """What the cost query needs of a rule for one operation center: the supplier, the
     branch that quotes for that center (``None``: none for it) and the general branch."""
@@ -197,6 +224,8 @@ class CostSettings:
 
     parameters: Mapping[str, Decimal]
     rules: tuple[BranchRule, ...] = ()
+    # Codes of the suppliers that settle their supports at full value (2026-12-14).
+    full_support_suppliers: frozenset[str] = frozenset()
 
     def value(self, key: str) -> Decimal:
         return self.parameters[key]
@@ -246,6 +275,7 @@ class Overview:
     rules: tuple[BranchRule, ...]
     changes: tuple[Change, ...] = field(default_factory=tuple)
     can_manage: bool = False
+    settlement_suppliers: tuple[SettlementSupplier, ...] = ()
 
 
 __all__ = [
@@ -262,6 +292,7 @@ __all__ = [
     "PARAMETER",
     "PARAMETERS",
     "PARAMETER_SPECS",
+    "SETTLEMENT_SUPPLIER",
     "SUPPLIER_MINIMUM",
     "SUPPLIER_MINIMUM_DEFAULT",
     "THRESHOLD",
@@ -272,4 +303,5 @@ __all__ = [
     "Parameter",
     "ParameterSpec",
     "QuoteRule",
+    "SettlementSupplier",
 ]

@@ -42,6 +42,33 @@ async def test_upload_validates_every_line_and_counts_orders(service, source, ma
     assert batch.pending_order_count == 1
 
 
+async def test_only_the_full_value_suppliers_count_a_support_without_discount(
+    service, source, manager
+) -> None:
+    class Settlements:
+        def __init__(self, codes) -> None:
+            self.codes = frozenset(codes)
+
+        async def full_support_suppliers(self):
+            return self.codes
+
+    source.items.append(agreement(supplier_value=D("0.05"), target_margin_pct=D("0.14")))
+
+    service.settlements = Settlements(["359"])
+    full = await service.upload(manager, "Pedidos Retenidos.xlsx", report())
+    service.settlements = Settlements([])
+    by_discount = await service.upload(manager, "Pedidos Retenidos.xlsx", report())
+
+    # The report carries no discount: supplier 359 counts its support only when it settles
+    # at full value.
+    assert full.ready_line_count == 2
+    assert by_discount.ready_line_count == 0
+    page = await service.orders(by_discount.id, sort="file")
+    order = page.items[0]
+    assert order.file_margin_pct is not None
+    assert order.margin_pct == order.file_margin_pct
+
+
 async def test_orders_group_lines_and_filter(service, source, manager) -> None:
     source.items.append(agreement(supplier_value=D("0.05"), target_margin_pct=D("0.14")))
     batch = await service.upload(manager, "p.xlsx", report())
