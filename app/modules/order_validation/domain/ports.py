@@ -53,6 +53,14 @@ class InventorySource(Protocol):
         ...
 
 
+class SettlementSource(Protocol):
+    """How each supplier settles its supports (Ajuste de criterios, 2026-12-14)."""
+
+    async def full_support_suppliers(self) -> frozenset[str]:
+        """Codes of the suppliers whose supports count in full, discount or not."""
+        ...
+
+
 class BatchRepository(Protocol):
     """Uploaded files, their lines and the latest result of each line."""
 

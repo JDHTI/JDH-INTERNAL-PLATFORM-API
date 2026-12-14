@@ -21,6 +21,9 @@ class FakeCostSettingsRepository:
         self.stored: dict = {}
         self.history: list = []
         self.reads = 0
+        self.settlements: dict = {}
+        # The commercial master: code -> name.
+        self.commercial: dict = {"399": "UNILEVER ANDINA S.A", "233": "FAMILIA SANCELA"}
 
     async def parameters(self):
         self.reads += 1
@@ -47,6 +50,24 @@ class FakeCostSettingsRepository:
     async def delete_rule(self, rule_id, change):
         self.stored.pop(rule_id, None)
         self.history.append(change)
+
+    async def settlement_suppliers(self):
+        return sorted(self.settlements.values(), key=lambda item: item.supplier_code)
+
+    async def commercial_supplier_name(self, code):
+        return self.commercial.get(code)
+
+    async def add_settlement_supplier(self, supplier, change):
+        if supplier.supplier_code in self.settlements:
+            raise ConflictError("El proveedor ya liquida por el valor total del apoyo")
+        self.settlements[supplier.supplier_code] = supplier
+        self.history.append(change)
+
+    async def remove_settlement_supplier(self, code, change):
+        if self.settlements.pop(code, None) is None:
+            return False
+        self.history.append(change)
+        return True
 
     async def changes(self, limit=50, entities=None):
         found = [

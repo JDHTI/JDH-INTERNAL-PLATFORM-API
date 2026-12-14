@@ -1,4 +1,5 @@
-"""Tables of the cost settings (migration ``0092_cost_settings``)."""
+"""Tables of the cost settings (migrations ``0092_cost_settings`` and
+``0122_settlement_suppliers``)."""
 
 from __future__ import annotations
 
@@ -41,6 +42,19 @@ class SupplierBranchRuleModel(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
     updated_by: Mapped[str] = mapped_column(String(320), nullable=False)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+
+
+class SettlementSupplierModel(Base):
+    """A supplier that settles its supports at full value in the order validator (migration
+    ``0122_settlement_suppliers``, 2026-12-14). ``supplier_code`` is the commercial master's."""
+
+    __tablename__ = "supplier_settlement_rules"
+
+    supplier_code: Mapped[str] = mapped_column(String(20), primary_key=True)
+    supplier_name: Mapped[str | None] = mapped_column(String(200))
+    note: Mapped[str | None] = mapped_column(Text)
+    created_by: Mapped[str] = mapped_column(String(320), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
 
 
 class CostSettingsChangeModel(Base):

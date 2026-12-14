@@ -1,7 +1,8 @@
 """Ajuste de criterios: read and change the cost rules of the quoter (module ``ajuste-costos``).
 
-``read`` sees the parameters, the supplier branch rules and their history; ``manage``
-changes them. Every change is stored with what it was, who and when. The quoter reads the
+``read`` sees the parameters, the supplier branch rules, the suppliers that settle their
+supports at full value (order validator, 2026-12-14) and their history; ``manage`` changes
+them. Every change is stored with what it was, who and when. The quoter reads the
 rules in force through :meth:`CostSettingsService.current` (no principal: it is the engine,
 not a person), cached for a few seconds; a change here clears the cache of this process, so
 the next quotation built or refreshed takes it. Stored quotations keep their prices until
@@ -27,6 +28,7 @@ from app.modules.cost_settings.domain.entities import (
     PARAMETER,
     PARAMETER_SPECS,
     PARAMETERS,
+    SETTLEMENT_SUPPLIER,
     SUPPLIER_MINIMUM,
     SUPPLIER_MINIMUM_DEFAULT,
     THRESHOLD,
@@ -36,6 +38,7 @@ from app.modules.cost_settings.domain.entities import (
     Overview,
     Parameter,
     QuoteRule,
+    SettlementSupplier,
 )
 from app.modules.cost_settings.domain.ports import CostSettingsRepository, ManagerPolicy
 from app.modules.identity.domain.principal import Principal
@@ -46,9 +49,10 @@ CACHE_SECONDS = 30.0
 NOTE_LENGTH = 500
 # The history this screen shows: Costos keeps its own parameters in the same tables
 # (``parametro_costos``, 2026-12-09) and they are not BI's.
-OWN_ENTITIES = (PARAMETER, BRANCH_RULE)
+OWN_ENTITIES = (PARAMETER, BRANCH_RULE, SETTLEMENT_SUPPLIER)
 _NIT = re.compile(r"^\d{5,15}$")
 _CODE = re.compile(r"^[0-9A-Za-z]{1,10}$")
+_SUPPLIER_CODE = re.compile(r"^[0-9A-Za-z]{1,20}$")
 # One process, one snapshot: every request of the quoter shares it.
 _cache: dict[str, Any] = {}
 
@@ -143,9 +147,19 @@ class CostSettingsService:
             key: stored[key][0] if key in stored else default
             for key, default in self.defaults.items()
         }
-        settings = CostSettings(values, tuple(await self.repository.rules()))
+        settings = CostSettings(
+            values,
+            tuple(await self.repository.rules()),
+            frozenset(item.supplier_code for item in await self.repository.settlement_suppliers()),
+        )
         _cache.update(settings=settings, at=time.monotonic())
         return settings
+
+    async def full_support_suppliers(self) -> frozenset[str]:
+        """Codes of the suppliers that settle their supports at full value (2026-12-14): the
+        order validator recomposes their lines with the whole support."""
+
+        return (await self.current()).full_support_suppliers
 
     async def quote_rules(self, center: str | None) -> tuple[QuoteRule, ...]:
         """The supplier branch rules for a cost plan of ``center``."""
@@ -200,6 +214,7 @@ class CostSettingsService:
             rules=tuple(await self.repository.rules()),
             changes=tuple(await self.repository.changes(entities=OWN_ENTITIES)),
             can_manage=await self.can_manage(principal),
+            settlement_suppliers=tuple(await self.repository.settlement_suppliers()),
         )
 
     async def changes(self, principal: Principal, limit: int = 50) -> list[Change]:
@@ -406,6 +421,67 @@ class CostSettingsService:
             "Regla eliminada",
         )
         await self.repository.delete_rule(rule_id, change)
+        clear_cache()
+
+    # ------------------------------------------------------------ settlements
+
+    async def add_settlement_supplier(
+        self, principal: Principal, supplier_code: str, note: str | None = None
+    ) -> SettlementSupplier:
+        """Mark a supplier of the commercial master as settling its supports at full value.
+
+        Raises:
+            InvalidInputError: A code that is not one or not in the commercial master.
+            ConflictError: The supplier is already marked.
+        """
+
+        await self._require(principal, manage=True)
+        code = (supplier_code or "").strip()
+        if not _SUPPLIER_CODE.fullmatch(code):
+            raise InvalidInputError("Escribe el código del proveedor comercial (por ejemplo 399)")
+        name = await self.repository.commercial_supplier_name(code)
+        if name is None:
+            raise InvalidInputError(f"El proveedor {code} no está en el maestro de proveedores")
+        now = datetime.now(UTC)
+        supplier = SettlementSupplier(code, name, _note(note), principal.email, now)
+        change = Change(
+            uuid4(),
+            SETTLEMENT_SUPPLIER,
+            code,
+            None,
+            supplier.as_dict(),
+            principal.email,
+            now,
+            supplier.note,
+        )
+        await self.repository.add_settlement_supplier(supplier, change)
+        clear_cache()
+        return supplier
+
+    async def remove_settlement_supplier(self, principal: Principal, supplier_code: str) -> None:
+        """The supplier goes back to the general rule: only the discount the order carries.
+
+        Raises:
+            NotFoundError: The supplier is not marked.
+        """
+
+        await self._require(principal, manage=True)
+        code = (supplier_code or "").strip()
+        listed = {item.supplier_code: item for item in await self.repository.settlement_suppliers()}
+        if code not in listed:
+            raise NotFoundError("El proveedor no liquida por el valor total del apoyo")
+        change = Change(
+            uuid4(),
+            SETTLEMENT_SUPPLIER,
+            code,
+            listed[code].as_dict(),
+            None,
+            principal.email,
+            datetime.now(UTC),
+            "Vuelve a liquidar por el descuento del pedido",
+        )
+        if not await self.repository.remove_settlement_supplier(code, change):
+            raise NotFoundError("El proveedor no liquida por el valor total del apoyo")
         clear_cache()
 
 

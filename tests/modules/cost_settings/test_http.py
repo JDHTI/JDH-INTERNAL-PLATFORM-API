@@ -99,6 +99,25 @@ def test_the_cost_settings_contract(client) -> None:
     assert client.get(BASE).json()["branch_rules"] == []
 
 
+def test_the_settlement_suppliers_contract(client) -> None:
+    assert client.get(BASE).json()["settlement_suppliers"] == []
+
+    added = client.post(f"{BASE}/settlement-suppliers", json={"supplier_code": "233"})
+
+    assert added.status_code == 201
+    assert added.json()["supplier_name"] == "FAMILIA SANCELA"
+    assert [item["supplier_code"] for item in client.get(BASE).json()["settlement_suppliers"]] == [
+        "233"
+    ]
+    again = client.post(f"{BASE}/settlement-suppliers", json={"supplier_code": "233"})
+    assert again.status_code == 409
+    unknown = client.post(f"{BASE}/settlement-suppliers", json={"supplier_code": "9999"})
+    assert unknown.status_code == 422
+    assert client.get(f"{BASE}/changes").json()[0]["entity"] == "liquidacion_proveedor"
+    assert client.delete(f"{BASE}/settlement-suppliers/233").status_code == 204
+    assert client.delete(f"{BASE}/settlement-suppliers/233").status_code == 404
+
+
 def test_a_reader_cannot_change(client) -> None:
     client.app.dependency_overrides[get_current_principal] = lambda: person(COST_READER)
     assert client.get(f"{BASE}/permissions").json() == {"can_read": True, "can_manage": False}

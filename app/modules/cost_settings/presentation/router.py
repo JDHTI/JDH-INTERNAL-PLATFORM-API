@@ -14,7 +14,12 @@ from pydantic import BaseModel, Field
 from app.app_container import ApplicationContainer
 from app.modules.areas.presentation.dependencies import require_permission
 from app.modules.cost_settings.application.service import CostSettingsService
-from app.modules.cost_settings.domain.entities import BranchRule, Change, Parameter
+from app.modules.cost_settings.domain.entities import (
+    BranchRule,
+    Change,
+    Parameter,
+    SettlementSupplier,
+)
 from app.modules.identity.domain.principal import Principal
 from app.modules.identity.presentation.principal import get_current_principal
 
@@ -66,9 +71,19 @@ class BranchRuleResponse(BaseModel):
     updated_at: datetime | None
 
 
+class SettlementSupplierResponse(BaseModel):
+    """A supplier whose supports the order validator recognizes at full value."""
+
+    supplier_code: str
+    supplier_name: str | None
+    note: str | None
+    created_by: str | None
+    created_at: datetime | None
+
+
 class ChangeResponse(BaseModel):
     id: UUID
-    entity: Literal["parametro", "regla_sucursal"]
+    entity: Literal["parametro", "regla_sucursal", "liquidacion_proveedor"]
     ref: str
     before: dict[str, Any] | None
     after: dict[str, Any] | None
@@ -80,6 +95,8 @@ class ChangeResponse(BaseModel):
 class OverviewResponse(BaseModel):
     parameters: list[ParameterResponse]
     branch_rules: list[BranchRuleResponse]
+    # The suppliers that settle their supports at full value (2026-12-14).
+    settlement_suppliers: list[SettlementSupplierResponse]
     changes: list[ChangeResponse]
     can_manage: bool
 
@@ -100,6 +117,11 @@ class CreateRuleRequest(CenterBranches):
     supplier_name: str | None = Field(default=None, max_length=200)
     general_branch: str = Field(default="001", min_length=1, max_length=10)
     is_active: bool = True
+    note: str | None = Field(default=None, max_length=500)
+
+
+class SettlementSupplierRequest(BaseModel):
+    supplier_code: str = Field(min_length=1, max_length=20)
     note: str | None = Field(default=None, max_length=500)
 
 
@@ -147,6 +169,16 @@ def _rule(rule: BranchRule) -> BranchRuleResponse:
     )
 
 
+def _settlement(item: SettlementSupplier) -> SettlementSupplierResponse:
+    return SettlementSupplierResponse(
+        supplier_code=item.supplier_code,
+        supplier_name=item.supplier_name,
+        note=item.note,
+        created_by=item.created_by,
+        created_at=item.created_at,
+    )
+
+
 def _change(change: Change) -> ChangeResponse:
     return ChangeResponse(
         id=change.id,
@@ -189,6 +221,7 @@ async def overview(
     return OverviewResponse(
         parameters=[_parameter(item) for item in result.parameters],
         branch_rules=[_rule(rule) for rule in result.rules],
+        settlement_suppliers=[_settlement(item) for item in result.settlement_suppliers],
         changes=[_change(item) for item in result.changes],
         can_manage=result.can_manage,
     )
@@ -305,4 +338,45 @@ async def delete_rule(
     """``manage`` only; the history keeps it."""
 
     await service.delete_rule(principal, rule_id)
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
+@router.post(
+    "/settlement-suppliers",
+    dependencies=[_GATE],
+    response_model=SettlementSupplierResponse,
+    status_code=status.HTTP_201_CREATED,
+    summary="A supplier that settles its supports at full value",
+)
+@inject
+async def add_settlement_supplier(
+    body: SettlementSupplierRequest,
+    principal: Principal = _principal,
+    service: CostSettingsService = _service,
+) -> SettlementSupplierResponse:
+    """``manage`` only. The order validator recomposes the lines of this supplier with the whole
+    support, whether the order carries the discount or not (Unilever, Familia, Kimberly). 422
+    when the code is not in the commercial master; 409 when it is already in the list."""
+
+    return _settlement(
+        await service.add_settlement_supplier(principal, body.supplier_code, body.note)
+    )
+
+
+@router.delete(
+    "/settlement-suppliers/{supplier_code}",
+    dependencies=[_GATE],
+    status_code=status.HTTP_204_NO_CONTENT,
+    response_class=Response,
+    summary="The supplier goes back to settling by the order's discount",
+)
+@inject
+async def remove_settlement_supplier(
+    supplier_code: str,
+    principal: Principal = _principal,
+    service: CostSettingsService = _service,
+) -> Response:
+    """``manage`` only; the history keeps it. 404 when it is not in the list."""
+
+    await service.remove_settlement_supplier(principal, supplier_code)
     return Response(status_code=status.HTTP_204_NO_CONTENT)

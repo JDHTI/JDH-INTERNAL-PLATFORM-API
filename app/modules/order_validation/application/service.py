@@ -32,6 +32,7 @@ from app.modules.order_validation.domain.ports import (
     InventorySource,
     ManagerPolicy,
     OrderFileReader,
+    SettlementSource,
 )
 
 MAX_PAGE_SIZE = 200
@@ -166,6 +167,7 @@ class OrderValidationService:
         max_lines: int,
         policy: OrderPolicy = rules.DEFAULT_POLICY,
         inventory: InventorySource | None = None,
+        settlements: SettlementSource | None = None,
     ) -> None:
         """Create the service.
 
@@ -181,6 +183,9 @@ class OrderValidationService:
                 repository must count with the same one.
             inventory (InventorySource | None): Average cost and stock of each product in the
                 warehouse of its line (2026-11-27). Without it, those rules do not act.
+            settlements (SettlementSource | None): Which suppliers settle their supports at
+                full value (2026-12-14); the rest count only the discount the order carries.
+                Without it every supplier counts in full, as before.
         """
 
         self.repository = repository
@@ -192,6 +197,7 @@ class OrderValidationService:
         self.max_lines = max_lines
         self.policy = policy
         self.inventory = inventory
+        self.settlements = settlements
 
     async def _require_manager(self, principal: Principal) -> None:
         if not await self.managers.is_manager(principal):
@@ -228,6 +234,7 @@ class OrderValidationService:
         grouped = rules.by_supplier(await self.agreements.agreements(codes, skus, nits))
         products = await self.agreements.products(skus)
         customers = await self.agreements.customers(nits)
+        full = await self.settlements.full_support_suppliers() if self.settlements else None
         today = self.calendar.today()
         return [
             rules.decide(
@@ -237,6 +244,7 @@ class OrderValidationService:
                 products.get(line.sku or ""),
                 today,
                 stock.get(key) if (key := rules.inventory_key(line)) else None,
+                full_support=full is None or (line.supplier_code or "") in full,
             )
             for line in lines
         ]
@@ -452,6 +460,7 @@ class OrderValidationService:
                     manual_approval=approvals.get(document),
                     margin_pct=margin,
                     required_margin_pct=required,
+                    file_margin_pct=rules.file_margin(pairs),
                     margin_with_threshold_pct=(
                         margin + threshold if margin is not None and threshold > 0 else None
                     ),

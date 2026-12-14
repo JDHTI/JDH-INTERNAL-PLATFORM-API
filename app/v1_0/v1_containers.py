@@ -984,6 +984,8 @@ class V1Container(containers.DeclarativeContainer):
         max_lines=config.order_validation.max_lines,
         policy=order_validation_policy,
         inventory=order_validation_inventory,
+        # The suppliers that settle their supports at full value (Ajuste de criterios).
+        settlements=cost_settings_service,
     )
     # --- Quoter (Comercial → Cotizador): live DWH reads plus the supports of the validator ---
     quotation_manager_policy = providers.Factory(

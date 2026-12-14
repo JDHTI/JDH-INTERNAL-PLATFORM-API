@@ -190,3 +190,31 @@ async def test_the_engine_reads_the_rules_once_in_a_while(settings, cost_reposit
     # A change clears it: the next quotation takes it.
     await settings.set_parameters(person(COST_MANAGER), {THRESHOLD: "0.02"})
     assert (await settings.current()).value(THRESHOLD) == Decimal("0.02")
+
+
+async def test_suppliers_that_settle_at_full_value(settings, cost_repository) -> None:
+    manager = person(COST_MANAGER)
+    assert await settings.full_support_suppliers() == frozenset()
+
+    added = await settings.add_settlement_supplier(manager, " 399 ", "Liquida completo")
+
+    assert added.supplier_name == "UNILEVER ANDINA S.A" and added.created_by == COST_MANAGER
+    # The cache is cleared: the next validation takes it.
+    assert await settings.full_support_suppliers() == frozenset({"399"})
+    overview = await settings.overview(person(COST_READER))
+    assert [item.supplier_code for item in overview.settlement_suppliers] == ["399"]
+    assert overview.changes[0].entity == "liquidacion_proveedor"
+
+    with pytest.raises(ConflictError):
+        await settings.add_settlement_supplier(manager, "399")
+    with pytest.raises(InvalidInputError, match="no está en el maestro"):
+        await settings.add_settlement_supplier(manager, "1098")
+    with pytest.raises(ForbiddenError):
+        await settings.add_settlement_supplier(person(COST_READER), "233")
+
+    await settings.remove_settlement_supplier(manager, "399")
+
+    assert await settings.full_support_suppliers() == frozenset()
+    assert cost_repository.history[-1].after is None
+    with pytest.raises(NotFoundError):
+        await settings.remove_settlement_supplier(manager, "399")
