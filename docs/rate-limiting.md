@@ -328,6 +328,10 @@ Agregar una `Rule` en `app/core/rate_policy.py` y regenerar la tabla de abajo co
 | `GET` | `/v1/internal-support-requests/target-margins` | `read` |  |
 | `GET` | `/v1/internal-support-requests/{request_id}` | `read` |  |
 | `POST` | `/v1/internal-support-requests/{request_id}/approve` | `relaxed` |  |
+| `GET` | `/v1/internal-support-requests/{request_id}/attachments` | `read` |  |
+| `POST` | `/v1/internal-support-requests/{request_id}/attachments` | `relaxed` |  |
+| `DELETE` | `/v1/internal-support-requests/{request_id}/attachments/{document_id}` | `relaxed` |  |
+| `GET` | `/v1/internal-support-requests/{request_id}/attachments/{document_id}/view` | `read` |  |
 | `POST` | `/v1/internal-support-requests/{request_id}/reject` | `relaxed` |  |
 | `GET` | `/v1/inventory/items` | `read` |  |
 | `GET` | `/v1/inventory/options` | `read` |  |
