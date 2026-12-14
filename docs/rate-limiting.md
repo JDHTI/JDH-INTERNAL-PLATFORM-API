@@ -223,6 +223,8 @@ Agregar una `Rule` en `app/core/rate_policy.py` y regenerar la tabla de abajo co
 | `GET` | `/v1/cost-settings/changes` | `read` |  |
 | `PUT` | `/v1/cost-settings/parameters` | `relaxed` |  |
 | `GET` | `/v1/cost-settings/permissions` | `read` |  |
+| `POST` | `/v1/cost-settings/settlement-suppliers` | `relaxed` |  |
+| `DELETE` | `/v1/cost-settings/settlement-suppliers/{supplier_code}` | `relaxed` |  |
 | `GET` | `/v1/costs/entries` | `read` |  |
 | `GET` | `/v1/costs/entries/options` | `read` |  |
 | `PUT` | `/v1/costs/entries/reason` | `relaxed` |  |
