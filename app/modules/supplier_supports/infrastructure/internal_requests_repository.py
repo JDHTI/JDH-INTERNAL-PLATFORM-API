@@ -22,6 +22,7 @@ from app.modules.supplier_supports.domain.internal_requests import (
     RequestRef,
 )
 from app.modules.supplier_supports.infrastructure.models import (
+    InternalSupportRequestDocumentModel,
     InternalSupportRequestItemModel,
     InternalSupportRequestModel,
 )
@@ -30,6 +31,7 @@ from app.modules.supplier_supports.infrastructure.repository import new_support_
 
 R = InternalSupportRequestModel
 I = InternalSupportRequestItemModel  # noqa: E741
+D = InternalSupportRequestDocumentModel
 
 
 def _item(model: InternalSupportRequestItemModel) -> RequestItem:
@@ -50,7 +52,9 @@ def _item(model: InternalSupportRequestItemModel) -> RequestItem:
 
 
 def _request(
-    model: InternalSupportRequestModel, items: list[InternalSupportRequestItemModel]
+    model: InternalSupportRequestModel,
+    items: list[InternalSupportRequestItemModel],
+    attachments: int = 0,
 ) -> InternalRequest:
     return InternalRequest(
         id=model.id,
@@ -78,6 +82,7 @@ def _request(
         decision_reason=model.decision_reason,
         items=tuple(_item(item) for item in sorted(items, key=lambda value: value.position)),
         kind=model.kind,
+        attachments_count=attachments,
     )
 
 
@@ -102,6 +107,17 @@ class SqlAlchemyInternalRequestRepository:
         for item in rows.scalars():
             grouped.setdefault(item.request_id, []).append(item)
         return grouped
+
+    @staticmethod
+    async def _attachments(session: Any, ids: list[UUID]) -> dict[UUID, int]:
+        """How many documents back each request (requests without any are left out)."""
+
+        if not ids:
+            return {}
+        rows = await session.execute(
+            select(D.request_id, func.count()).where(D.request_id.in_(ids)).group_by(D.request_id)
+        )
+        return {request_id: int(count) for request_id, count in rows.all()}
 
     async def create(
         self, request: NewRequest, actor_id: UUID, actor: str, now: datetime
@@ -186,7 +202,11 @@ class SqlAlchemyInternalRequestRepository:
             model = await session.get(R, request_id)
             if model is None:
                 return None
-            return _request(model, (await self._items(session, [model.id])).get(model.id, []))
+            return _request(
+                model,
+                (await self._items(session, [model.id])).get(model.id, []),
+                (await self._attachments(session, [model.id])).get(model.id, 0),
+            )
 
     async def search(
         self,
@@ -232,8 +252,13 @@ class SqlAlchemyInternalRequestRepository:
                     )
                 ).scalars()
             )
-            items = await self._items(session, [model.id for model in models])
-        return [_request(model, items.get(model.id, [])) for model in models], int(total)
+            ids = [model.id for model in models]
+            items = await self._items(session, ids)
+            attachments = await self._attachments(session, ids)
+        return [
+            _request(model, items.get(model.id, []), attachments.get(model.id, 0))
+            for model in models
+        ], int(total)
 
     async def _locked(self, session: Any, request_id: UUID, version: int) -> Any:
         model = (
@@ -282,7 +307,8 @@ class SqlAlchemyInternalRequestRepository:
             model.version += 1
             await session.flush()
             await queue_supports(session, supports)
-            return _request(model, items)
+            attachments = await self._attachments(session, [model.id])
+            return _request(model, items, attachments.get(model.id, 0))
 
     async def reject(
         self, request_id: UUID, version: int, reason: str, actor: str, now: datetime
@@ -298,7 +324,8 @@ class SqlAlchemyInternalRequestRepository:
             model.version += 1
             await session.flush()
             items = (await self._items(session, [model.id])).get(model.id, [])
-            return _request(model, items)
+            attachments = await self._attachments(session, [model.id])
+            return _request(model, items, attachments.get(model.id, 0))
 
     async def latest_for_quotation(self, quotation_id: UUID) -> dict[str, RequestRef]:
         """The latest request of each SKU of a quotation."""

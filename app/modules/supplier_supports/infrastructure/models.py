@@ -509,3 +509,28 @@ class InternalSupportRequestItemModel(Base):
     base_support_id: Mapped[uuid.UUID | None] = mapped_column(
         UUID(as_uuid=True), ForeignKey("supplier_supports.id", ondelete="SET NULL")
     )
+
+
+class InternalSupportRequestDocumentModel(Base):
+    """A document of the document manager that backs the decision on an internal request (the
+    e-mail or the approval a reviewer attaches when approving or rejecting it).
+
+    It stays on the request only: the supports an approval creates do not get it. The bytes and
+    the folder live in the documents module (the supports folder).
+    """
+
+    __tablename__ = "internal_support_request_documents"
+    __table_args__ = (Index("ix_internal_support_request_documents_document", "document_id"),)
+
+    request_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("internal_support_requests.id", ondelete="CASCADE"),
+        primary_key=True,
+    )
+    document_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("documents.id", ondelete="CASCADE"), primary_key=True
+    )
+    linked_by: Mapped[str] = mapped_column(String(320), nullable=False)
+    linked_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False
+    )

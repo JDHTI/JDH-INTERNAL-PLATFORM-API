@@ -280,6 +280,9 @@ from app.modules.supplier_supports.application.internal_requests import (
     InternalRequestService,
 )
 from app.modules.supplier_supports.application.profiles import SupportProfileService
+from app.modules.supplier_supports.application.request_attachments import (
+    InternalRequestAttachmentService,
+)
 from app.modules.supplier_supports.application.requests import SupportRequestService
 from app.modules.supplier_supports.application.rollover import SupportRolloverService
 from app.modules.supplier_supports.application.service import SupplierSupportService
@@ -318,6 +321,9 @@ from app.modules.supplier_supports.infrastructure.publication import (
 )
 from app.modules.supplier_supports.infrastructure.quotation_access import QuoterAccess
 from app.modules.supplier_supports.infrastructure.repository import SqlAlchemySupportRepository
+from app.modules.supplier_supports.infrastructure.request_attachments_repository import (
+    SqlAlchemyRequestAttachmentRepository,
+)
 from app.modules.supplier_supports.infrastructure.requests_repository import (
     SqlAlchemySupportRequestRepository,
 )
@@ -1169,6 +1175,15 @@ class V1Container(containers.DeclarativeContainer):
         requesters=supplier_support_requester_policy,
         # A supplier margin request copies the guaranteed support it lowers.
         supports=supplier_support_repository,
+    )
+    # The proof a reviewer attaches when deciding a request: in the supports folder, on the
+    # request only (the supports the approval creates do not get it).
+    internal_support_request_attachment_service = providers.Factory(
+        InternalRequestAttachmentService,
+        requests=internal_support_request_service,
+        attachments=providers.Factory(SqlAlchemyRequestAttachmentRepository, database=database),
+        store=supplier_support_document_store,
+        max_file_bytes=config.documents.max_upload_bytes,
     )
     list_review_service = providers.Factory(
         ListReviewService,

@@ -101,6 +101,8 @@ class InternalRequest:
     decision_reason: str | None
     items: tuple[RequestItem, ...]
     kind: str = JDH_KIND
+    # Documents a reviewer attached to back the decision (optional; listed on demand).
+    attachments_count: int = 0
 
 
 @dataclass(frozen=True)

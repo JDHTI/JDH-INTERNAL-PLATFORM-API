@@ -18,6 +18,7 @@ from app.modules.identity.domain.principal import Principal
 from app.modules.supplier_supports.domain.attachments import (
     Attachment,
     FileUpload,
+    RequestAttachment,
     StoredDocument,
     ViewLink,
 )
@@ -209,6 +210,22 @@ class AttachmentRepository(Protocol):
     async def existing_supports(self, ids: Sequence[UUID]) -> set[UUID]: ...
 
     async def supplier_codes(self, ids: Sequence[UUID]) -> list[str]: ...
+
+
+class RequestAttachmentRepository(Protocol):
+    """Persistence of the links between internal support requests and documents."""
+
+    async def link_many(
+        self, request_id: UUID, document_ids: Sequence[UUID], actor: str, now: datetime
+    ) -> int: ...
+
+    async def unlink(self, request_id: UUID, document_id: UUID) -> bool: ...
+
+    async def list_for_request(self, request_id: UUID) -> list[RequestAttachment]: ...
+
+    async def get_link(self, request_id: UUID, document_id: UUID) -> RequestAttachment | None: ...
+
+    async def is_linked(self, document_id: UUID) -> bool: ...
 
 
 class SupportDocumentStore(Protocol):
