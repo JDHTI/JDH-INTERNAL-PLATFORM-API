@@ -19,7 +19,11 @@ from datetime import date
 from decimal import Decimal
 from uuid import UUID
 
-from app.modules.commercial_masters.domain.margins import channel_field, margin_for
+from app.modules.commercial_masters.domain.margins import (
+    channel_field,
+    is_wholesale_channel,
+    margin_for,
+)
 from app.modules.order_validation.domain import vocabulary
 from app.modules.order_validation.domain.entities import (
     Agreement,
@@ -393,6 +397,9 @@ def reference_margin(
         if line.channel and field_name in ("margin_list", "margin_wholesale"):
             # The channel written on the order line wins over the client's majority one.
             field_name = channel_field(line.channel)
+        elif field_name == "margin_mass_food" and is_wholesale_channel(line.channel):
+            # A wholesale branch of a Masivo food seller's client takes Mayoristas (2026-12-14).
+            field_name = "margin_wholesale"
     else:
         channel = line.channel
         if not channel and customer and customer.channels:

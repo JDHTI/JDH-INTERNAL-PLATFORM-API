@@ -78,6 +78,13 @@ def test_channel_field(channel, field) -> None:
         ("MAYORISTAS Y DISTRIBUIDORES", "200", None, "margin_market"),
         ("RESTAURANTES", "201", None, "margin_list"),  # Market Valledupar is not Apartadó
         ("AUTOSERVICIO", "003", "MASIVO FOOD", "margin_mass_food"),
+        # A wholesale customer of a Masivo food seller takes the Mayoristas margin (2026-12-14).
+        ("MAYORISTAS Y DISTRIBUIDORES", "001", "MASIVO FOOD", "margin_wholesale"),
+        ("SUBDISTRIBUIDOR", "003", "Masivo Food", "margin_wholesale"),
+        ("MAYORISTAS Y DISTRIBUIDORES", "001", "SENIOR", "margin_wholesale"),
+        ("MAYORISTAS Y DISTRIBUIDORES", "200", "MASIVO FOOD", "margin_market"),
+        # Salsamentarias is left out of that rule: a Masivo food seller keeps Masivo food.
+        ("SALSAMENTARIAS", "001", "MASIVO FOOD", "margin_mass_food"),
         ("SALSAMENTARIAS", "001", "SENIOR", "margin_wholesale"),
         ("RESTAURANTES", "001", None, "margin_list"),
         (None, None, None, "margin_list"),

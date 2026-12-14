@@ -92,16 +92,34 @@ def customer_margin_field(
     In this order:
 
     1. Billing operation center ``200`` (JDH Market Apartadó): ``margin_market``.
-    2. Sales team class ``MASIVO FOOD``: ``margin_mass_food``.
-    3. Channel Mayoristas, Subdistribuidores or Salsamentarias: ``margin_wholesale``.
-    4. Anything else, or no customer at all: Food service (``margin_list``).
+    2. Channel Mayoristas or Subdistribuidores: ``margin_wholesale``, whatever the seller's team.
+    3. Sales team class ``MASIVO FOOD`` (the customer's current seller): ``margin_mass_food``.
+    4. Channel Salsamentarias: ``margin_wholesale``.
+    5. Anything else, or no customer at all: Food service (``margin_list``).
+
+    Until 2026-12-14 the Masivo food team came before the channel, so a wholesale customer
+    served by a Masivo food seller took the Masivo food margin. BI set the Mayoristas margin
+    for them: both conditions are checked, the channel of the customer and the team of its
+    current seller (``customers.sales_team_class``); when only one holds, the customer keeps
+    the margin of its own list.
     """
 
     if (billing_center or "").strip() == MARKET_CENTER:
         return "margin_market"
+    if is_wholesale_channel(channel):
+        return "margin_wholesale"
     if MASS_FOOD_TEAM in normalize(team_class):
         return "margin_mass_food"
     return channel_field(channel)
+
+
+def is_wholesale_channel(channel: str | None) -> bool:
+    """Channel Mayoristas y distribuidores or Subdistribuidor. Salsamentarias is not one here:
+    BI left it out of the 2026-12-14 rule, so its customers of a Masivo food seller keep the
+    Masivo food margin, as before."""
+
+    name = normalize(channel)
+    return "mayorista" in name or "subdistribuidor" in name
 
 
 def majority(values: Iterable[str | None]) -> str | None:
