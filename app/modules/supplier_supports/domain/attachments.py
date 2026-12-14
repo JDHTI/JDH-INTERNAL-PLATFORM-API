@@ -33,6 +33,22 @@ class Attachment:
 
 
 @dataclass(frozen=True)
+class RequestAttachment:
+    """A document backing the decision on an internal support request."""
+
+    document_id: UUID
+    name: str
+    original_filename: str
+    extension: str
+    content_type: str
+    size_bytes: int
+    uploaded_by: str
+    uploaded_at: datetime
+    linked_by: str
+    linked_at: datetime
+
+
+@dataclass(frozen=True)
 class ViewLink:
     """A temporary signed link to open (or save) a support file."""
 

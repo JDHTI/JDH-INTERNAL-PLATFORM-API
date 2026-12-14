@@ -8,11 +8,12 @@ from decimal import Decimal
 from uuid import uuid4
 
 import pytest
-from sqlalchemy import select
+from sqlalchemy import select, text
 
 from app.core.errors import ConflictError, NotFoundError
 from app.infrastructure.database import Database
 from app.modules.commercial_masters.infrastructure.models import CommercialSupplierModel
+from app.modules.documents.infrastructure.models import DocumentFolderModel, DocumentModel
 from app.modules.dwh_publish.infrastructure.models import DwhOutboxModel
 from app.modules.quotations.infrastructure.models import QuotationModel
 from app.modules.supplier_supports.domain.entities import SupportData
@@ -29,6 +30,9 @@ from app.modules.supplier_supports.infrastructure.internal_requests_repository i
 )
 from app.modules.supplier_supports.infrastructure.models import SupplierSupportModel
 from app.modules.supplier_supports.infrastructure.repository import SqlAlchemySupportRepository
+from app.modules.supplier_supports.infrastructure.request_attachments_repository import (
+    SqlAlchemyRequestAttachmentRepository,
+)
 
 pytestmark = pytest.mark.skipif(
     not os.getenv("SUPPORT_REQUEST_TEST_DATABASE_URL"),
@@ -245,3 +249,71 @@ async def test_a_supplier_request_stores_a_negative_minimum_and_its_copy(storage
     assert stored.data.supplier_min_margin_pct == D("-0.05")
     # Same class, customer and SKU as the base guarantee, but it lies on top: no crossing.
     assert [item.id for item in await supports.overlapping(guarantee)] == [base.id]
+
+
+async def _documents(database, count: int) -> list:
+    """Documents in a new folder of an existing area (the migrations seed the areas)."""
+
+    async with database.session_factory() as session, session.begin():
+        area_id = (await session.execute(text("SELECT id FROM areas LIMIT 1"))).scalar_one()
+        folder = DocumentFolderModel(
+            id=uuid4(), area_id=area_id, name=f"prueba {uuid4().hex[:8]}", created_by="bi"
+        )
+        session.add(folder)
+        await session.flush()
+        ids = [uuid4() for _ in range(count)]
+        session.add_all(
+            DocumentModel(
+                id=document_id,
+                area_id=area_id,
+                folder_id=folder.id,
+                name=f"Soporte {index}",
+                original_filename=f"soporte{index}.png",
+                extension="png",
+                content_type="image/png",
+                size_bytes=10,
+                checksum_sha256="0" * 64,
+                storage_key=f"test/{document_id}",
+                uploaded_by="bi@jdh.com.co",
+            )
+            for index, document_id in enumerate(ids)
+        )
+    return ids
+
+
+async def test_the_proof_of_a_decision_is_linked_to_the_request_and_counted(storage) -> None:
+    """2026-12-14: the reviewer's optional attachment stays on the request; the request says
+    how many it has, pending or decided."""
+
+    database, supplier_id, quotation_id = storage
+    repo = SqlAlchemyInternalRequestRepository(database)
+    links = SqlAlchemyRequestAttachmentRepository(database)
+    created = await repo.create(
+        new_request(supplier_id, quotation_id), uuid4(), "v", datetime.now(UTC)
+    )
+    first, second = await _documents(database, 2)
+
+    assert created.attachments_count == 0
+    assert await links.link_many(created.id, [first, first], "bi", datetime.now(UTC)) == 1
+    assert (await repo.get(created.id)).attachments_count == 1
+    rejected = await repo.reject(created.id, 1, "Sin margen", "bi", datetime.now(UTC))
+    assert rejected.attachments_count == 1
+    # After the decision it still takes proofs.
+    assert await links.link_many(created.id, [first, second], "bi", datetime.now(UTC)) == 1
+    page, _ = await repo.search(status=None, q=None, owner_id=None, page=1, size=100)
+    assert next(item for item in page if item.id == created.id).attachments_count == 2
+
+    listed = await links.list_for_request(created.id)
+    assert {item.document_id for item in listed} == {first, second}
+    assert (await links.get_link(created.id, first)).original_filename == "soporte0.png"
+    assert await links.get_link(created.id, uuid4()) is None
+    assert await links.is_linked(first)
+
+    assert await links.unlink(created.id, first)
+    assert not await links.unlink(created.id, first)
+    assert not await links.is_linked(first)
+    # Deleting the request takes its links (CASCADE); the document stays.
+    await SqlAlchemySupportDeletionRepository(database).delete_internal_requests([created.id])
+    assert not await links.is_linked(second)
+    async with database.session_factory() as session:
+        assert await session.get(DocumentModel, second) is not None

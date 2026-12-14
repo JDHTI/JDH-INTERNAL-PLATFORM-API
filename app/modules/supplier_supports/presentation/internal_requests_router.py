@@ -12,7 +12,7 @@ from typing import Annotated, Literal
 from uuid import UUID
 
 from dependency_injector.wiring import Provide, inject
-from fastapi import APIRouter, Depends, Query, status
+from fastapi import APIRouter, Depends, File, Form, Query, Response, UploadFile, status
 from pydantic import BaseModel, Field
 
 from app.app_container import ApplicationContainer
@@ -25,11 +25,16 @@ from app.modules.supplier_supports.application.internal_requests import (
     MAX_PAGE_SIZE,
     InternalRequestService,
 )
+from app.modules.supplier_supports.application.request_attachments import (
+    InternalRequestAttachmentService,
+)
+from app.modules.supplier_supports.domain.attachments import FileUpload, RequestAttachment
 from app.modules.supplier_supports.domain.internal_requests import (
     MAX_ITEMS,
     InternalRequest,
     kind_label,
 )
+from app.modules.supplier_supports.presentation.attachments_router import ViewResponse
 
 router = APIRouter(
     dependencies=[
@@ -42,6 +47,9 @@ router = APIRouter(
 )
 _service = Depends(Provide[ApplicationContainer.v1_container.internal_support_request_service])
 _deletions = Depends(Provide[ApplicationContainer.v1_container.supplier_support_deletion_service])
+_attachments = Depends(
+    Provide[ApplicationContainer.v1_container.internal_support_request_attachment_service]
+)
 _principal = Depends(get_current_principal)
 
 Status = Literal["pendiente", "aprobada", "rechazada"]
@@ -177,6 +185,8 @@ class InternalRequestResponse(BaseModel):
     decided_at: datetime | None
     decision_reason: str | None
     items: list[RequestItemResponse]
+    # Documents a reviewer attached to back the decision; list them with .../attachments.
+    attachments_count: int = 0
 
 
 class InternalRequestPageResponse(BaseModel):
@@ -229,6 +239,7 @@ def _response(request: InternalRequest) -> InternalRequestResponse:
             )
             for item in request.items
         ],
+        attachments_count=request.attachments_count,
     )
 
 
@@ -442,6 +453,119 @@ async def reject_request(
     return _response(
         await service.reject(principal, request_id, version=body.version, reason=body.reason)
     )
+
+
+class RequestAttachmentResponse(BaseModel):
+    """A document backing the decision on an internal support request."""
+
+    document_id: UUID
+    name: str
+    original_filename: str
+    extension: str
+    content_type: str
+    size_bytes: int
+    uploaded_by: str
+    uploaded_at: datetime
+    linked_by: str
+    linked_at: datetime
+
+
+def _attachment(item: RequestAttachment) -> RequestAttachmentResponse:
+    return RequestAttachmentResponse.model_validate(item, from_attributes=True)
+
+
+@router.post(
+    "/internal-support-requests/{request_id}/attachments",
+    response_model=list[RequestAttachmentResponse],
+    status_code=status.HTTP_201_CREATED,
+    summary="Attach the proof of the decision to an internal support request",
+    description=(
+        "multipart/form-data. `files`: one or more files (screenshots, PDFs, e-mails...), "
+        "stored in the supports folder of the document manager; `description` is optional. "
+        "Optional for the decision, on the request only. Pending or decided requests."
+    ),
+)
+@inject
+async def attach_to_request(
+    request_id: UUID,
+    files: list[UploadFile] = File(default=[]),  # noqa: B008
+    description: str | None = Form(default=None, max_length=1000),
+    principal: Principal = _principal,
+    service: InternalRequestAttachmentService = _attachments,
+) -> list[RequestAttachmentResponse]:
+    """Only whoever decides internal requests (403 otherwise; 404 when the caller cannot read
+    the request). Everything or nothing."""
+
+    # One byte over the limit is enough for the document manager to reject the file.
+    uploads = [
+        FileUpload(file.filename, await file.read(service.max_file_bytes + 1)) for file in files
+    ]
+    created = await service.attach(principal, request_id, uploads, description=description)
+    return [_attachment(item) for item in created]
+
+
+@router.get(
+    "/internal-support-requests/{request_id}/attachments",
+    response_model=list[RequestAttachmentResponse],
+    summary="Documents backing the decision on an internal support request",
+)
+@inject
+async def list_request_attachments(
+    request_id: UUID,
+    principal: Principal = _principal,
+    service: InternalRequestAttachmentService = _attachments,
+) -> list[RequestAttachmentResponse]:
+    """Its author or a reviewer; open one with ``.../{document_id}/view``."""
+
+    return [_attachment(item) for item in await service.list(principal, request_id)]
+
+
+@router.get(
+    "/internal-support-requests/{request_id}/attachments/{document_id}/view",
+    response_model=ViewResponse,
+    summary="Open a document of an internal support request",
+)
+@inject
+async def view_request_attachment(
+    request_id: UUID,
+    document_id: UUID,
+    download: bool = Query(default=False, description="Save the file instead of displaying it"),
+    principal: Principal = _principal,
+    service: InternalRequestAttachmentService = _attachments,
+) -> ViewResponse:
+    """A short-lived signed link to display the document (or save it, with ``download``). Its
+    author or a reviewer; the document has to be linked to that request."""
+
+    attachment, link = await service.view(principal, request_id, document_id, download=download)
+    return ViewResponse(
+        url=link.url,
+        filename=link.filename,
+        name=attachment.name,
+        content_type=attachment.content_type,
+        extension=attachment.extension,
+        size_bytes=attachment.size_bytes,
+        inline=not download,
+        expires_in=link.expires_in,
+    )
+
+
+@router.delete(
+    "/internal-support-requests/{request_id}/attachments/{document_id}",
+    status_code=status.HTTP_204_NO_CONTENT,
+    summary="Remove a document from an internal support request",
+)
+@inject
+async def remove_request_attachment(
+    request_id: UUID,
+    document_id: UUID,
+    principal: Principal = _principal,
+    service: InternalRequestAttachmentService = _attachments,
+) -> Response:
+    """Only whoever decides internal requests. The file is deleted from the document manager
+    unless a support or another request still holds it."""
+
+    await service.remove(principal, request_id, document_id)
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 
 __all__ = ["router"]
