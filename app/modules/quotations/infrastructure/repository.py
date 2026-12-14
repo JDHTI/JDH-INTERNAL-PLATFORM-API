@@ -508,43 +508,57 @@ class SqlAlchemyQuotationRepository:
             ConflictError: Some item is not in the staging any more (changed or loaded).
         """
 
+        return (await self.create_loads([(load, line_ids)]))[0]
+
+    async def create_loads(
+        self, loads: Sequence[tuple[PriceListLoad, Sequence[UUID]]]
+    ) -> list[PriceListLoad]:
+        """Store several loads (one per list, 2026-12-14) and take their items out of the
+        staging, all in one transaction: one item that left the staging refuses them all.
+
+        Raises:
+            ConflictError: Some item is not in the staging any more (changed or loaded).
+        """
+
+        owners: set[UUID] = set()
         async with self.database.session_factory() as session, session.begin():
-            session.add(
-                PriceListLoadModel(
-                    id=load.id,
-                    kind=load.kind,
-                    price_list_id=load.price_list_id,
-                    price_list_name=load.price_list_name,
-                    activation_date=load.activation_date,
-                    line_count=load.line_count,
-                    rows=list(load.rows),
-                    created_by=load.created_by,
-                    created_at=load.created_at,
+            for load, line_ids in loads:
+                session.add(
+                    PriceListLoadModel(
+                        id=load.id,
+                        kind=load.kind,
+                        price_list_id=load.price_list_id,
+                        price_list_name=load.price_list_name,
+                        activation_date=load.activation_date,
+                        line_count=load.line_count,
+                        rows=list(load.rows),
+                        created_by=load.created_by,
+                        created_at=load.created_at,
+                    )
                 )
-            )
-            await session.flush()
-            result = await session.execute(
-                update(L)
-                .where(
-                    L.id.in_(list(line_ids)),
-                    L.review_status == VALIDATED,
-                    L.load_id.is_(None),
-                    L.new_price.is_not(None),
+                await session.flush()
+                result = await session.execute(
+                    update(L)
+                    .where(
+                        L.id.in_(list(line_ids)),
+                        L.review_status == VALIDATED,
+                        L.load_id.is_(None),
+                        L.new_price.is_not(None),
+                    )
+                    .values(load_id=load.id)
+                    .returning(L.quotation_id)
                 )
-                .values(load_id=load.id)
-                .returning(L.quotation_id)
-            )
-            updated = result.all()
-            owners = {row[0] for row in updated}
-            if not updated or len(updated) != len(set(line_ids)):
-                raise ConflictError(
-                    "El staging cambió desde que lo abriste: recárgalo y descarga los archivos "
-                    "de nuevo"
-                )
+                updated = result.all()
+                if not updated or len(updated) != len(set(line_ids)):
+                    raise ConflictError(
+                        "El staging cambió desde que lo abriste: recárgalo y descarga los "
+                        "archivos de nuevo"
+                    )
+                owners.update(row[0] for row in updated)
             await session.execute(
                 update(Q).where(Q.id.in_(list(owners))).values(version=Q.version + 1)
             )
-        return load
+        return [load for load, _ in loads]
 
     async def loads(self, kind: str, limit: int = 30) -> list[PriceListLoad]:
         """The latest loads of a kind, newest first."""

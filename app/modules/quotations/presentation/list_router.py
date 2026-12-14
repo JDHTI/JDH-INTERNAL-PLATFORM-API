@@ -348,6 +348,52 @@ async def staging(
 
 
 @router.get(
+    "/staging/file.{fmt}",
+    dependencies=[_LIST_GATE],
+    response_class=Response,
+    responses=_XLSX_RESPONSE,
+    summary="SIESA files of every list's staging, in one",
+)
+@inject
+async def staging_file_all(
+    fmt: FileFormat,
+    kind: ListKind = _LIST_KIND,
+    activation_date: date | None = _ACTIVATION,
+    principal: Principal = _principal,
+    service: ListReviewService = _review,
+) -> Response:
+    """One workbook or import file with every staged item of every list of the kind (BI,
+    2026-12-14), by list and SKU; each row carries its list. Who validates the kind only."""
+
+    result = await service.staging_file(principal, kind, None, fmt, activation_date)
+    return _file(result.content, result.filename, result.media_type)
+
+
+@router.post(
+    "/staging/loads",
+    dependencies=[_LIST_GATE],
+    response_model=list[LoadResponse],
+    status_code=status.HTTP_201_CREATED,
+    summary="Mark the staged items of every list as loaded in SIESA",
+)
+@inject
+async def create_loads(
+    body: LoadRequest,
+    principal: Principal = _principal,
+    service: ListReviewService = _review,
+) -> list[LoadResponse]:
+    """``line_ids`` are the items of the one file with every list; a load per list is stored,
+    all or none: one item that left the staging refuses them all (409)."""
+
+    return [
+        _load(item)
+        for item in await service.load_all(
+            principal, body.kind, body.line_ids, body.activation_date
+        )
+    ]
+
+
+@router.get(
     "/staging/{price_list_id}/file.{fmt}",
     dependencies=[_LIST_GATE],
     response_class=Response,

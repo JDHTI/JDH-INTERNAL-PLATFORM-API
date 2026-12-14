@@ -649,6 +649,15 @@ class FakeRepository:
         self.loads_made.append(load)
         return load
 
+    async def create_loads(self, loads):
+        # All or none, as the transaction does.
+        staged = {
+            line.id for detail in self.items.values() for line in detail.lines if line.is_staged
+        }
+        if any(line_id not in staged for _, line_ids in loads for line_id in line_ids):
+            raise ConflictError("El staging cambió")
+        return [await self.create_load(load, line_ids) for load, line_ids in loads]
+
     async def loads(self, kind, limit=30):
         return [load for load in reversed(self.loads_made) if load.kind == kind][:limit]
 

@@ -10,6 +10,7 @@ import pytest
 from app.core.errors import ConflictError, ForbiddenError, InvalidInputError, NotFoundError
 from app.modules.quotations.application.service import LineChange
 from app.modules.quotations.domain import pricing
+from app.modules.quotations.domain.entities import PriceListInfo
 from tests.modules.quotations.conftest import LIST_MANAGER, MAIN_APPROVER, MAIN_MANAGER, NIT
 from tests.modules.supplier_supports.conftest import TODAY, person
 
@@ -181,6 +182,75 @@ async def test_the_staging_files_and_load(
         await review.mark(analyst, quotation.id, stored.quotation.version, ["2537"], "sin_marcar")
     with pytest.raises(NotFoundError):
         await review.staging_file(analyst, "principal", "001", "txt", activation)
+
+
+def _second_main_list(warehouse) -> None:
+    """List 002 as a copy of 001 in the fake warehouse."""
+
+    warehouse.lists["002"] = PriceListInfo("002", "GENERAL OCCIDENTE", True, 1)
+    warehouse.list_branch_rows["002"] = list(warehouse.list_branch_rows["001"])
+    warehouse.list_item_rows["002"] = list(warehouse.list_item_rows["001"])
+
+
+async def test_every_list_pending_goes_in_one_file_and_one_load(
+    service, review, collaborator, analyst, repository, warehouse
+) -> None:
+    """BI, 2026-12-14: «por cargar» gives one file with every list pending, not one per list;
+    marking it loaded stores a load per list, all at once."""
+
+    _second_main_list(warehouse)
+    first = await _priced(service, collaborator, price_list_id="001", kind="principal")
+    second = await _priced(service, collaborator, price_list_id="002", kind="principal", price=4800)
+    ids = []
+    for priced in (first, second):
+        quotation = priced.quotation
+        validated, _ = await review.mark(
+            analyst, quotation.id, quotation.version, ["2537"], "validada"
+        )
+        ids.append(validated.lines[0].id)
+    activation = TODAY + timedelta(days=1)
+
+    with pytest.raises(ForbiddenError):
+        await review.staging_file(collaborator, "principal", None, "txt", activation)
+    flat = await review.staging_file(analyst, "principal", None, "txt", activation)
+    workbook = await review.staging_file(analyst, "principal", None, "xlsx", activation)
+
+    text = flat.content.decode("ascii")
+    assert flat.filename == f"precios-listas-staging-{activation:%Y%m%d}.txt"
+    assert workbook.filename == f"ACTUALIZACION LISTAS_{activation:%Y%m%d}.xlsx"
+    # The same SKU on two lists is two rows, one per list.
+    assert "000000000004700.0000" in text and "000000000004800.0000" in text
+    assert text.index("000000000004700.0000") < text.index("000000000004800.0000")
+
+    loads = await review.load_all(analyst, "principal", ids, activation)
+
+    assert [(load.price_list_id, load.line_count) for load in loads] == [("001", 1), ("002", 1)]
+    assert await review.staging(collaborator, "principal") == []
+    with pytest.raises(NotFoundError, match="No hay ítems por cargar"):
+        await review.staging_file(analyst, "principal", None, "txt", activation)
+
+
+async def test_one_item_out_of_the_staging_refuses_the_load_of_every_list(
+    service, review, collaborator, analyst, repository, warehouse
+) -> None:
+    _second_main_list(warehouse)
+    first = await _priced(service, collaborator, price_list_id="001", kind="principal")
+    second = await _priced(service, collaborator, price_list_id="002", kind="principal")
+    ids = []
+    for priced in (first, second):
+        quotation = priced.quotation
+        validated, _ = await review.mark(
+            analyst, quotation.id, quotation.version, ["2537"], "validada"
+        )
+        ids.append(validated.lines[0].id)
+    await review.load(analyst, "principal", "002", [ids[1]], None)
+
+    with pytest.raises(InvalidInputError, match="ya no están por cargar"):
+        await review.load_all(analyst, "principal", ids, None)
+    # Nothing of 001 was loaded.
+    assert [group.price_list_id for group in await review.staging(collaborator, "principal")] == [
+        "001"
+    ]
 
 
 async def test_a_load_with_items_that_left_the_staging_is_refused(
