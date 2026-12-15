@@ -16,6 +16,10 @@ from pydantic import BaseModel, ConfigDict, Field
 from app.app_container import ApplicationContainer
 from app.modules.areas.presentation.dependencies import has_permission, require_permission
 from app.modules.commercial_masters.application.employee_prices import EmployeePriceService
+from app.modules.commercial_masters.application.price_changes import (
+    MAX_PAGE_SIZE as PRICE_CHANGES_MAX_PAGE,
+)
+from app.modules.commercial_masters.application.price_changes import PriceChangeService
 from app.modules.commercial_masters.application.price_increases import (
     MAX_DATED_AT_ONCE,
     AnalysisSelection,
@@ -38,6 +42,7 @@ from app.modules.commercial_masters.domain.increase_notice import (
     MAX_REFERENCES as MAX_ANALYSIS_REFERENCES,
 )
 from app.modules.commercial_masters.domain.margins import MARGIN_FIELDS, MarginReport
+from app.modules.commercial_masters.domain.price_changes import PriceChange
 from app.modules.commercial_masters.domain.price_increases import (
     STATUS_LABELS as PRICE_STATUS_LABELS,
 )
@@ -77,6 +82,8 @@ router = APIRouter(
                 "odc-pendientes",
                 "compras-ingresadas",
                 "ventas-margenes",
+                # «Cambios de precio» of the products master (Comercial, without costs).
+                "productos-cambios-precio",
             )
         )
     ]
@@ -84,10 +91,13 @@ router = APIRouter(
 # What the products master shows beyond its catalog (2026-12-04): each view and the margins
 # have their own permission, granted role by role (Comercial's advisors have none). The costs
 # screens of Abastecimiento (``acumulado-alzas``, ``alzas-proveedor``) read the same history.
+# Since 2026-12-15 the three views with costs are not for Comercial (the catalog excludes
+# them there); its directors and coordinators read «Cambios de precio» (``PRICE_CHANGES``).
 MARGINS = "productos-margenes"
 INCREASES = "productos-alzas"
 INCREASE_ANALYSIS = "productos-analisis-alzas"
 INCREASE_LOADS = "productos-lotes-alzas"
+PRICE_CHANGES = "productos-cambios-precio"
 _HISTORY_GATE = Depends(require_permission(INCREASES, "acumulado-alzas", "alzas-proveedor"))
 _OPTIONS_GATE = Depends(
     require_permission(INCREASES, INCREASE_ANALYSIS, "acumulado-alzas", "alzas-proveedor")
@@ -95,9 +105,11 @@ _OPTIONS_GATE = Depends(
 _ANALYSIS_GATE = Depends(require_permission(INCREASE_ANALYSIS, "acumulado-alzas"))
 _LOADS_GATE = Depends(require_permission(INCREASE_LOADS, "acumulado-alzas"))
 _MARGINS_GATE = Depends(require_permission(MARGINS))
+_CHANGES_GATE = Depends(require_permission(PRICE_CHANGES))
 _sees_margins = Depends(has_permission(MARGINS))
 _service = Depends(Provide[ApplicationContainer.v1_container.commercial_master_service])
 _increases = Depends(Provide[ApplicationContainer.v1_container.price_increase_service])
+_changes = Depends(Provide[ApplicationContainer.v1_container.price_change_service])
 _employee_prices = Depends(Provide[ApplicationContainer.v1_container.employee_price_service])
 _loads = Depends(Provide[ApplicationContainer.v1_container.siesa_load_service])
 _principal = Depends(get_current_principal)
@@ -627,6 +639,8 @@ class MasterPermissionsResponse(BaseModel):
     can_see_increases: bool = False
     can_see_increase_analysis: bool = False
     can_see_increase_loads: bool = False
+    # «Cambios de precio» without costs (``productos-cambios-precio``, 2026-12-15).
+    can_see_price_changes: bool = False
 
 
 @router.get(
@@ -642,6 +656,7 @@ async def master_permissions(
     increases: bool = Depends(has_permission(INCREASES)),
     analysis: bool = Depends(has_permission(INCREASE_ANALYSIS)),
     loads: bool = Depends(has_permission(INCREASE_LOADS)),
+    changes: bool = Depends(has_permission(PRICE_CHANGES)),
 ) -> MasterPermissionsResponse:
     """Whether the caller edits the masters (``can_manage``), and what the products master
     shows them beyond the catalog; the UI offers the views and columns with it."""
@@ -652,6 +667,7 @@ async def master_permissions(
         can_see_increases=increases,
         can_see_increase_analysis=analysis,
         can_see_increase_loads=loads,
+        can_see_price_changes=changes,
     )
 
 
@@ -985,6 +1001,166 @@ class FilterOptionsResponse(BaseModel):
     # With active references in the warehouse's inventory; empty when it is down.
     cos: list[CenterOptionResponse]
     installations: list[InstallationOptionResponse]
+
+
+# --- «Cambios de precio» (Comercial, 2026-12-15): the history without a single cost ---
+
+
+class OptimalPricesResponse(BaseModel):
+    """The suggested price of each channel, in whole pesos; null without a margin or a cost."""
+
+    food_service: Decimal | None
+    mayoristas: Decimal | None
+    masivo_food: Decimal | None
+
+
+class PriceChangeResponse(BaseModel):
+    """One price change. It must never carry a cost: no old or new cost, no peso variation."""
+
+    id: str
+    sku: str
+    description: str | None
+    supplier_code: str | None
+    supplier_name: str | None
+    category: str | None
+    # The product's inventory unit.
+    unit: str | None
+    regional: str | None
+    increased_on: date | None
+    notified_on: date | None
+    # A fraction: 0.05 is 5 %.
+    variation_pct: Decimal | None
+    status: Movement | None
+    status_label: Literal["Subió", "Bajó", "Estable"] | None
+    # SIESA does not have it yet.
+    is_pending: bool
+    optimal_prices: OptimalPricesResponse
+
+
+class PriceChangePageResponse(BaseModel):
+    items: list[PriceChangeResponse]
+    total: int
+    page: int
+    size: int
+    # Counts of the whole filter, not the page.
+    counts: PriceIncreaseCountsResponse
+
+
+class PriceChangeOptionsResponse(BaseModel):
+    """The dropdowns of «Cambios de precio», each under the other filters but its own."""
+
+    suppliers: list[SupplierOptionResponse]
+    categories: list[str]
+    # The latest month first, from the year 2000.
+    months: list[MonthOptionResponse]
+
+
+def _price_change(item: PriceChange) -> PriceChangeResponse:
+    prices = item.optimal_prices
+    return PriceChangeResponse(
+        id=str(item.id),
+        sku=item.sku,
+        description=item.description,
+        supplier_code=item.supplier_code,
+        supplier_name=item.supplier_name,
+        category=item.category,
+        unit=item.unit,
+        regional=item.regional,
+        increased_on=item.increased_on,
+        notified_on=item.notified_on,
+        variation_pct=item.variation_pct,
+        status=item.status,  # type: ignore[arg-type]
+        status_label=item.status_label,  # type: ignore[arg-type]
+        is_pending=item.is_pending,
+        optimal_prices=OptimalPricesResponse(
+            food_service=prices.food_service,
+            mayoristas=prices.mayoristas,
+            masivo_food=prices.masivo_food,
+        ),
+    )
+
+
+_CHANGE_SUPPLIER = Query(default=None, max_length=40, description="Commercial supplier code")
+_CHANGE_CATEGORY = Query(default=None, max_length=200, description="The product's category")
+_CHANGE_MONTH = Query(
+    default=None, pattern=r"^\d{4}-(0[1-9]|1[0-2])$", description="Month of the increase date"
+)
+_CHANGE_STATUS = Query(default=None, description="subio, bajo or estable; blank is every one")
+_CHANGE_PENDING = Query(default=False, description="Only the rows SIESA does not have yet")
+ChangeStatus = Literal["subio", "bajo", "estable", ""]
+
+
+@router.get(
+    "/price-changes",
+    response_model=PriceChangePageResponse,
+    summary="Price changes of the products, without costs",
+    dependencies=[_CHANGES_GATE],
+)
+@inject
+async def list_price_changes(
+    q: str | None = Query(default=None, max_length=100),
+    supplier: str | None = _CHANGE_SUPPLIER,
+    category: str | None = _CHANGE_CATEGORY,
+    month: str | None = _CHANGE_MONTH,
+    status: ChangeStatus | None = _CHANGE_STATUS,
+    pending: bool = _CHANGE_PENDING,
+    page: int = Query(default=1, ge=1),
+    size: int = Query(default=50, ge=1, le=PRICE_CHANGES_MAX_PAGE),
+    _: Principal = _principal,
+    service: PriceChangeService = _changes,
+) -> PriceChangePageResponse:
+    """«Cambios de precio» of the products master: the rows of the increase history without
+    a single cost (Comercial, 2026-12-15).
+
+    Each row brings its variation (a fraction), its status and the suggested optimal price of
+    each channel (Food Service, Mayoristas, Masivo Food): the new cost at the product's margin
+    with the quoter's increment, up to the whole peso. ``q`` matches the reference (prefix) or
+    the description; ``supplier``, ``category`` and ``month`` take the values of
+    ``/price-changes/options``. The latest increase first; ``counts`` cover the whole filter.
+    """
+
+    filters = service.filters(
+        q=q, supplier=supplier, category=category, month=month, status=status, pending=pending
+    )
+    result = await service.page(filters, page, size)
+    return PriceChangePageResponse(
+        items=[_price_change(item) for item in result.items],
+        total=result.total,
+        page=result.page,
+        size=result.size,
+        counts=PriceIncreaseCountsResponse(**result.counts),
+    )
+
+
+@router.get(
+    "/price-changes/options",
+    response_model=PriceChangeOptionsResponse,
+    summary="Suppliers, categories and months of the price changes",
+    dependencies=[_CHANGES_GATE],
+)
+@inject
+async def price_change_options(
+    q: str | None = Query(default=None, max_length=100),
+    supplier: str | None = _CHANGE_SUPPLIER,
+    category: str | None = _CHANGE_CATEGORY,
+    month: str | None = _CHANGE_MONTH,
+    status: ChangeStatus | None = _CHANGE_STATUS,
+    pending: bool = _CHANGE_PENDING,
+    _: Principal = _principal,
+    service: PriceChangeService = _changes,
+) -> PriceChangeOptionsResponse:
+    """The suppliers (with their references), categories and months (with their changes and
+    references) of «Cambios de precio»: each list under the other filters but its own."""
+
+    filters = service.filters(
+        q=q, supplier=supplier, category=category, month=month, status=status, pending=pending
+    )
+    result = await service.options(filters)
+    return PriceChangeOptionsResponse(
+        suppliers=[SupplierOptionResponse(**asdict(item)) for item in result.suppliers],
+        categories=list(result.categories),
+        months=[MonthOptionResponse(**asdict(item)) for item in result.months],
+    )
 
 
 @router.get(

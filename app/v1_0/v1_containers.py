@@ -53,6 +53,7 @@ from app.modules.commercial_budget.infrastructure.vendor_uploads import (
     SqlAlchemyVendorUploadRepository,
 )
 from app.modules.commercial_masters.application.employee_prices import EmployeePriceService
+from app.modules.commercial_masters.application.price_changes import PriceChangeService
 from app.modules.commercial_masters.application.price_increases import (
     AnalysisCache,
     PriceIncreaseService,
@@ -805,6 +806,13 @@ class V1Container(containers.DeclarativeContainer):
         ),
         # The quoter's 0,4 % a notice of the analysis may add to its prices (2026-12-09).
         increment=cost_settings_service,
+    )
+    # «Cambios de precio» (2026-12-15): the same rows for Comercial, without costs, with the
+    # optimal prices at the quoter's increments of the General and Wholesale lists.
+    price_change_service = providers.Factory(
+        PriceChangeService,
+        repository=price_increase_repository,
+        increments=cost_settings_service,
     )
     # Pending increases into SIESA's supplier quotations (the 0212 file; 2026-11-25).
     siesa_load_service = providers.Factory(

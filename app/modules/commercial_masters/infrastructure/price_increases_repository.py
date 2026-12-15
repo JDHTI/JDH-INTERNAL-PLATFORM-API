@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Sequence
-from dataclasses import asdict
+from dataclasses import asdict, replace
 from datetime import date, datetime
 from decimal import Decimal
 from typing import Any
@@ -26,6 +26,7 @@ from sqlalchemy.dialects.postgresql import ARRAY, insert
 
 from app.core.errors import NotFoundError
 from app.infrastructure.database import Database
+from app.modules.commercial_masters.domain.price_changes import ChannelMargins, PriceChangeOptions
 from app.modules.commercial_masters.domain.price_increase_analysis import AnalysisRow
 from app.modules.commercial_masters.domain.price_increases import (
     EARLIEST_DATE,
@@ -39,6 +40,7 @@ from app.modules.commercial_masters.domain.price_increases import (
     PriceIncreaseValues,
     Scope,
     SupplierOption,
+    month_range,
 )
 from app.modules.commercial_masters.infrastructure.models import (
     CommercialSupplierModel,
@@ -70,10 +72,14 @@ _COLUMNS = (
     CommercialSupplierModel.name,
     ProductModel.category,
     ProductModel.id,
+    ProductModel.commercial_supplier_code,
+    ProductModel.inventory_unit,
 )
 
 
-def _increase(model, description, supplier, category, product_id, open_load=None):
+def _increase(
+    model, description, supplier, category, product_id, supplier_code, unit, open_load=None
+):
     return PriceIncrease(
         id=model.id,
         values=_values(model),
@@ -84,6 +90,8 @@ def _increase(model, description, supplier, category, product_id, open_load=None
         category=category,
         is_known_product=product_id is not None,
         open_load=open_load,
+        supplier_code=supplier_code,
+        inventory_unit=unit,
     )
 
 
@@ -164,6 +172,90 @@ class SqlAlchemyPriceIncreaseRepository:
                 margins.update({sku: margin for sku, margin in rows})
         return margins
 
+    async def channel_margins(self, skus: Sequence[str]) -> dict[str, ChannelMargins]:
+        """The margins of the three channels of the references the product master has.
+
+        Args:
+            skus (Sequence[str]): References.
+
+        Returns:
+            dict[str, ChannelMargins]: By reference; a missing one is not in the master.
+        """
+
+        margins: dict[str, ChannelMargins] = {}
+        unique = list(dict.fromkeys(skus))
+        async with self.database.session_factory() as session:
+            for start in range(0, len(unique), _CHUNK):
+                rows = await session.execute(
+                    select(
+                        ProductModel.sku,
+                        ProductModel.margin_list,
+                        ProductModel.margin_wholesale,
+                        ProductModel.margin_mass_food,
+                    ).where(ProductModel.sku.in_(unique[start : start + _CHUNK]))
+                )
+                margins.update(
+                    {
+                        sku: ChannelMargins(food_service=listed, wholesale=whole, mass_food=mass)
+                        for sku, listed, whole, mass in rows
+                    }
+                )
+        return margins
+
+    async def change_options(self, filters: PriceIncreaseFilters) -> PriceChangeOptions:
+        """What the dropdowns of «Cambios de precio» offer, each list under the other filters
+        but its own (picking a supplier narrows the categories and months, not the suppliers).
+
+        Args:
+            filters (PriceIncreaseFilters): The filters in force.
+
+        Returns:
+            PriceChangeOptions: Suppliers by name with their references, categories sorted
+                and months with changes, the latest first (from the year 2000).
+        """
+
+        code = ProductModel.commercial_supplier_code
+        references = func.count(func.distinct(P.sku))
+        joined, where = self._query(replace(filters, supplier=None))
+        suppliers = (
+            select(code, CommercialSupplierModel.name, references)
+            .select_from(joined)
+            .where(code.is_not(None), *([where] if where is not None else []))
+            .group_by(code, CommercialSupplierModel.name)
+            .order_by(CommercialSupplierModel.name.nulls_last(), code)
+        )
+        joined, where = self._query(replace(filters, category=None))
+        categories = (
+            select(ProductModel.category)
+            .select_from(joined)
+            .where(ProductModel.category.is_not(None), *([where] if where is not None else []))
+            .group_by(ProductModel.category)
+            .order_by(ProductModel.category)
+        )
+        # A literal format, not a bound one: GROUP BY must repeat the very same expression.
+        month = func.to_char(P.increased_on, literal_column("'YYYY-MM'"))
+        joined, where = self._query(replace(filters, month=None))
+        months = (
+            select(month, func.count(), references)
+            .select_from(joined)
+            .where(P.increased_on >= EARLIEST_DATE, *([where] if where is not None else []))
+            .group_by(month)
+            .order_by(month.desc())
+        )
+        async with self.database.session_factory() as session:
+            supplier_rows = (await session.execute(suppliers)).all()
+            category_rows = (await session.scalars(categories)).all()
+            month_rows = (await session.execute(months)).all()
+        return PriceChangeOptions(
+            suppliers=tuple(
+                SupplierOption(value, name, int(count)) for value, name, count in supplier_rows
+            ),
+            categories=tuple(category_rows),
+            months=tuple(
+                MonthOption(value, int(changes), int(count)) for value, changes, count in month_rows
+            ),
+        )
+
     async def upsert(self, rows: Sequence[PriceIncreaseValues], actor: str, now: datetime) -> None:
         """Insert new keys and overwrite the values of existing ones, in one transaction."""
 
@@ -205,6 +297,12 @@ class SqlAlchemyPriceIncreaseRepository:
             conditions.append(P.system_updated_on.is_not(None))
         if filters.supplier:
             conditions.append(ProductModel.commercial_supplier_code == filters.supplier)
+        if filters.category:
+            conditions.append(ProductModel.category == filters.category)
+        if filters.month:
+            # A range on the increase date, not a function of it, so its index is used.
+            start, end = month_range(filters.month)
+            conditions.append(and_(P.increased_on >= start, P.increased_on < end))
         if filters.scope is not None:
             conditions.append(_in_scope(filters.scope))
         if filters.q and filters.q.strip():

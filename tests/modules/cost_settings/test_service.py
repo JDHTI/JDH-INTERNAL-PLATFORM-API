@@ -81,6 +81,17 @@ async def test_an_increment_of_zero_leaves_the_standard_cost(settings) -> None:
     assert factors["mayoristas"] == Decimal(1)
 
 
+async def test_the_increments_of_the_general_and_wholesale_lists(settings) -> None:
+    """The optimal prices of «Cambios de precio» read both (2026-12-15)."""
+
+    assert await settings.general_increment() == Decimal("0.004")
+    assert await settings.wholesale_increment() == Decimal(0)
+
+    await settings.set_parameters(person(COST_MANAGER), {FACTOR_WHOLESALE: "0.002"}, "Mayoristas")
+
+    assert await settings.wholesale_increment() == Decimal("0.002")
+
+
 async def test_the_supplier_minimum_is_13_until_bi_changes_it(settings) -> None:
     """The «Mínimo apoyado por proveedor» of a % Margen Garantizado without its own minimum
     (2026-12-10): 13 % by default, from 0 to 50 %, read live by the supports."""
