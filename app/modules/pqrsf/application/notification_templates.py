@@ -420,12 +420,8 @@ def case_document(name: str | None, case_code: str, document: str) -> tuple[str,
 def daily_summary(
     name: str | None, lines: Sequence[str], total: int, overdue: int, today: date, url: str | None
 ) -> tuple[str, str]:
-    """End-of-day summary: how many cases stayed open and unresolved."""
+    """End-of-day summary: how many cases stayed open and unresolved (at least one)."""
 
-    if total == 0:
-        subject = f"Resumen PQRSF {_day(today)}: sin casos abiertos"
-        body = f"Hola {_name(name)},\n\nNo quedaron casos abiertos sin resolver el día de hoy."
-        return subject, body + _FOOTER
     plural = "caso abierto" if total == 1 else "casos abiertos"
     body = [
         f"Hola {_name(name)},",
