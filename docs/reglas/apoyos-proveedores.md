@@ -21,7 +21,7 @@ cambia cuando hay un apoyo.
     Precio Lista, $ Apoyo en Costo y $ Apoyo en Precio Lista).
   - **Excepción margen JDH:** solo Margen mínimo autorizado, sin dinero del proveedor.
 - **Dónde aplica:** Maestro de apoyos › creación, edición y carga masiva; Cotizador, Validador
-  de pedidos, Actualización de listas y Listas principales › apoyos que se aplican.
+  de pedidos, Actualización de listas › apoyos que se aplican.
 - **Excepciones:**
   - No hay un tipo «% descuento»: un descuento porcentual del proveedor se carga como % Apoyo en
     Costo o como % Apoyo en Precio Lista, según la base sobre la que lo da. El antiguo «Precio
@@ -41,7 +41,7 @@ cambia cuando hay un apoyo.
 - **Qué hace:** fija la base con la que se calcula el dinero de cualquier apoyo: el costo de la
   referencia y el precio lista del cliente, los dos por unidad de inventario.
 - **Dónde aplica:** Maestro de apoyos › cifras del apoyo; Cotizador, Validador de pedidos,
-  Actualización de listas y Listas principales › apoyo de la línea.
+  Actualización de listas › apoyo de la línea.
 - **Cálculo:**
   ```formula
   costo = costo efectivo del Cotizador × (1 + incremento de costo de la familia)
@@ -68,7 +68,7 @@ cambia cuando hay un apoyo.
 
 - **Qué hace:** el proveedor pone un porcentaje del costo por cada unidad.
 - **Dónde aplica:** Maestro de apoyos › $ Apoyo; Cotizador, Validador de pedidos, Actualización
-  de listas y Listas principales › apoyo de la línea.
+  de listas › apoyo de la línea.
 - **Cálculo:**
   ```formula
   apoyo = costo × % del apoyo
@@ -81,7 +81,7 @@ cambia cuando hay un apoyo.
 - **Qué hace:** el proveedor pone un porcentaje del precio lista del cliente. Ese valor en pesos
   se resta del costo como cualquier otro apoyo.
 - **Dónde aplica:** Maestro de apoyos › $ Apoyo; Cotizador, Validador de pedidos, Actualización
-  de listas y Listas principales › apoyo de la línea.
+  de listas › apoyo de la línea.
 - **Cálculo:**
   ```formula
   apoyo = precio lista × % del apoyo
@@ -97,7 +97,7 @@ cambia cuando hay un apoyo.
 
 - **Qué hace:** el proveedor pone un valor fijo en pesos por unidad, que se resta del costo.
 - **Dónde aplica:** Maestro de apoyos › $ Apoyo; Cotizador, Validador de pedidos, Actualización
-  de listas y Listas principales › apoyo de la línea.
+  de listas › apoyo de la línea.
 - **Cálculo:**
   ```formula
   apoyo = valor del apoyo por unidad
@@ -113,7 +113,7 @@ cambia cuando hay un apoyo.
   cuenta es lo mismo que el $ Apoyo en Costo: ese valor sale del precio lista y se resta del
   costo.
 - **Dónde aplica:** Maestro de apoyos › $ Apoyo; Cotizador, Validador de pedidos, Actualización
-  de listas y Listas principales › apoyo de la línea.
+  de listas › apoyo de la línea.
 - **Cálculo:**
   ```formula
   apoyo = valor del apoyo por unidad
@@ -127,7 +127,7 @@ cambia cuando hay un apoyo.
 - **Qué hace:** el proveedor pacta el costo al que JDH debe quedar (costo apoyado). Pone la
   diferencia entre el costo de hoy y ese costo apoyado.
 - **Dónde aplica:** Maestro de apoyos › $ Apoyo; Cotizador, Validador de pedidos, Actualización
-  de listas y Listas principales › apoyo de la línea.
+  de listas › apoyo de la línea.
 - **Cálculo:**
   ```formula
   apoyo = costo − costo apoyado
@@ -199,7 +199,7 @@ cambia cuando hay un apoyo.
   apoyado y es el margen mínimo de la línea en cotización, liberación de pedidos y actualización
   de listas.
 - **Dónde aplica:** Maestro de apoyos › margen mínimo garantizado proveedor; Cotizador, Validador
-  de pedidos, Actualización de listas y Listas principales › % Margen Garantizado.
+  de pedidos, Actualización de listas › % Margen Garantizado.
 - **Cálculo:**
   ```formula
   mínimo del proveedor = el del apoyo; si está vacío, el Mínimo apoyado por proveedor general
@@ -279,7 +279,7 @@ cambia cuando hay un apoyo.
 - **Qué hace:** con un apoyo que trae dinero, el precio óptimo es el precio lista al margen
   objetivo menos el apoyo: el cliente recibe exactamente el dinero del proveedor.
 - **Dónde aplica:** Cotizador › precio óptimo de la línea; Actualización de listas › precio
-  óptimo de cada apoyo; Listas principales › tablero.
+  óptimo de cada apoyo.
 - **Cálculo:**
   ```formula
   precio óptimo con apoyo = techo(costo / (1 − margen objetivo) − apoyo)
@@ -302,7 +302,7 @@ cambia cuando hay un apoyo.
 - **Qué hace:** el precio más bajo con el que el margen con apoyo llega al margen mínimo de la
   línea. El apoyo cambia tanto el costo que se lleva al margen como el margen mínimo que se usa.
 - **Dónde aplica:** Cotizador › precio mínimo y cumplimiento de la línea; Actualización de listas
-  › precio mínimo de cada apoyo; Listas principales › precio piso del tablero.
+  › precio mínimo de cada apoyo.
 - **Cálculo:**
   ```formula
   precio mínimo = techo((costo − apoyo) / (1 − margen mínimo))
@@ -326,7 +326,7 @@ cambia cuando hay un apoyo.
   del costo el dinero del proveedor. Todos los cumplimientos (línea de cotización, línea de
   pedido, filas de las listas) se juzgan con el margen con apoyo.
 - **Dónde aplica:** Cotizador › margen actual y nuevo; Validador de pedidos › margen con apoyo
-  de la línea; Actualización de listas y Listas principales › margen con apoyo.
+  de la línea; Actualización de listas › margen con apoyo.
 - **Cálculo:**
   ```formula
   margen sin apoyo = (precio − costo) / precio
@@ -385,7 +385,7 @@ cambia cuando hay un apoyo.
 - **Qué hace:** un apoyo cubre una línea cuando coinciden el proveedor y todos los campos de
   alcance que trae. Un campo vacío significa «todos».
 - **Dónde aplica:** Cotizador › apoyo de la línea; Validador de pedidos › apoyos de la línea;
-  Actualización de listas y Listas principales › apoyos de los clientes de la lista.
+  Actualización de listas › apoyos de los clientes de la lista.
 - **Excepciones:**
   - **Cliente:** NIT, NIT y sucursal, o grupo empresarial. Un apoyo de grupo vale para todo
     cliente cuyo grupo en el maestro sea ese, también uno que entró después. Un apoyo de un solo
@@ -431,16 +431,18 @@ cambia cuando hay un apoyo.
 - **Qué hace:** los apoyos no se suman: cada línea se precia o se juzga con uno solo. Cuál, depende
   del módulo.
 - **Dónde aplica:** Cotizador › apoyo aplicado; Validador de pedidos › apoyo que decide la línea;
-  Actualización de listas y Listas principales › apoyo aplicado.
+  Actualización de listas › apoyo aplicado.
 - **Excepciones:**
   - **Cotizador:** gana el que trae más dinero por unidad de costo; en empate, el que dura más (sin
     fecha fin cuenta como el que más). Una Excepción margen JDH solo aplica si ningún apoyo con
     dinero cubre la línea. Los demás se listan con el motivo («Otro apoyo trae más dinero», «Hay
     un apoyo con dinero»).
-  - **Actualización de listas y Listas principales:** se listan todos los apoyos de los clientes
+  - **Actualización de listas:** se listan todos los apoyos de los clientes
     de la lista con su precio mínimo y su precio óptimo, y se aplica el que deja el precio mínimo
     más bajo. En empate, el de precio óptimo más bajo, luego el que trae más dinero y luego el
     que dura más.
+  - **Listas principales:** no aplican apoyos desde el 2026-12-15 (ver
+    [Listas principales](listas-principales.md#listas-sin-apoyos)).
   - **Validador de pedidos:** se revisan todos los que cubren la línea. La libera cualquier apoyo
     vigente, no en revisión y con efecto que haga cumplir el margen; si varios cumplen, decide el
     que más pasa del margen exigido. Un apoyo sin efecto (aporta 0) nunca libera una línea.

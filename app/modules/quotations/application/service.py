@@ -1145,6 +1145,20 @@ class QuotationService:
             nits = list(context.group_nits) or await self.masters.group_nits(group)
         else:
             nits = list(audience.nits) if audience is not None else [context.nit]
+        # The main lists never take a support (BI, 2026-12-15): one customer's tactical
+        # support priced a whole list (21674 on list 001 with DARTUL's 15 %).
+        unsupported = audience is not None and self.is_main_list(context.price_list_id)
+
+        async def agreements_of() -> list[Agreement]:
+            if unsupported:
+                return []
+            return list(await self.supports.agreements(codes, skus, nits))
+
+        async def scopes_of() -> dict[str, CustomerScope]:
+            if unsupported:
+                return {}
+            return dict(await self.supports.customers(nits))
+
         stock_scope = pricing.stock_scope(
             context.price_list_id,
             context.cost_centers,
@@ -1166,8 +1180,8 @@ class QuotationService:
             costs_by_center(),
             list_prices(),
             self.warehouse.value_tax_keys(skus),
-            self.supports.agreements(codes, skus, nits),
-            self.supports.customers(nits),
+            agreements_of(),
+            scopes_of(),
             self.masters.supplier_names(codes),
             self.masters.pending_increases(skus),
             self.masters.latest_increase_costs(skus),
