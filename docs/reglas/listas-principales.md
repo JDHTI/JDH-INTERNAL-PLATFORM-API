@@ -236,13 +236,14 @@ apoyo de cada fila salen de las reglas de [Costos y márgenes](costos-y-margenes
 
 - **Qué hace:** las filas validadas y sin cargar de cada lista esperan en «Por cargar». Quien valida descarga sus archivos, los carga en SIESA y marca la carga.
   - **Archivos:** el libro de Excel (hojas «Precios» e «Impuestos en valor») o el plano (registros 0126 de precio y 0127 de impuesto en valor). Llevan el precio nuevo de cada referencia en su unidad y, si tiene impuesto licor, su valor.
+  - **Un solo archivo para todas las listas:** por defecto se descarga un archivo con todas las listas que tienen filas por cargar, ordenado por lista y referencia. Cada fila lleva su lista, así que una referencia pendiente en dos listas sale dos veces. Si hace falta actualizar una sola lista, se descarga el archivo de esa lista.
   - **Fecha de activación:** mañana si no se da; nunca anterior a hoy.
-  - **Marcar como cargado:** las filas quedan «cargada» con la fecha de activación y quien cargó.
+  - **Marcar como cargado:** las filas quedan «cargada» con la fecha de activación y quien cargó. Con el archivo de todas las listas se guarda una carga por lista, todas a la vez: si una fila ya no está por cargar, no se marca ninguna.
 - **Dónde aplica:** Listas principales › por cargar.
 - **Excepciones:**
   - Si una referencia quedó validada dos veces en la lista, sale la validación más reciente.
   - Si una fila salió de «Por cargar» después de descargar los archivos (le cambiaron el precio o ya se cargó), la carga se rechaza completa y hay que volver a descargar.
-- **Desde:** Sin fecha registrada.
+- **Desde:** Sin fecha registrada. El archivo único de todas las listas rige desde el 2026-12-15.
 
 ## Última venta {#listas-ultima-venta}
 

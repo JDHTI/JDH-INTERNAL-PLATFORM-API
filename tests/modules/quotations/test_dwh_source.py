@@ -265,6 +265,39 @@ async def test_costs_compare_quotation_and_inventory_of_the_list_warehouse() -> 
     assert await source.costs([], pricing.stock_plan("1", None)) == {}
 
 
+async def test_a_warehouse_at_zero_never_stands_in_for_one_with_stock() -> None:
+    # 11772 (2026-12-15): BTA9 has 1 unit at a placeholder cost ($0.75); OCC1 and OCC14
+    # are at zero with $251,946. The quotation sets the cost, not the warehouses at zero.
+    connection = FakeConnection(
+        [
+            {
+                "sku": "11772",
+                "linea": "VAJILLA Y CRISTALERIA",
+                "estado": "A",
+                "costo_cot": Decimal("11372"),
+                "costo_descartado": None,
+                "costo_inv_existencia": None,
+                "costo_inv": Decimal("251946"),
+                "con_existencia": True,
+                "existencia": Decimal(1),
+                "foto": None,
+            }
+        ]
+    )
+
+    costs = await WarehouseQuotationSource(connection).costs(
+        ["11772"], pricing.stock_plan("1", None)
+    )
+
+    assert 'bool_or(f."existencia" > 0)' in connection.queries[0][0]
+    info = costs["11772"]
+    assert info.inventory_cost is None and info.inventory_stocked is True
+    assert pricing.effective_cost(info.quote_cost, info.inventory_cost, Decimal(1)) == (
+        Decimal("11372.0000"),
+        "cotizacion",
+    )
+
+
 async def test_center_warehouses_read_main_and_spot_request_ones_by_code() -> None:
     connection = FakeConnection(
         [
