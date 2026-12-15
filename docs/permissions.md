@@ -121,9 +121,10 @@ Un coordinador sin equipo en el maestro no ve a nadie, hasta que se le complete 
 | comercial | `mapa-comercial` | mapa de prospectos, ficha, zonas, rutas | cargar el archivo mensual, corregir ubicación, marcar visitas, crear y editar zonas y rutas. El responsable de una ruta marca sus visitas sin `manage` |
 | bi (se enciende en otras áreas) | `maestros` | los maestros generales activos en el área (proveedores comerciales y legales, clientes, productos; `/commercial`); descarga. En productos, **solo el catálogo**: márgenes y vistas de alzas van con las claves `productos-*` (2026-12-04) | editar producto o proveedor, cargar márgenes; ver los campos personales |
 | bi, abastecimiento, comercial | `productos-margenes` | — (no tiene pantalla) márgenes, notas e impuesto al licor en el maestro de productos (sin ella el API los manda vacíos e ignora sus filtros); plantilla de márgenes y lista de precios de empleados (costo MDE1) | — |
-| bi, abastecimiento, comercial | `productos-alzas` | — (no tiene pantalla) vista «Histórico de alzas» del maestro de productos, con costos (`/commercial/price-increases`, opciones, Excel). También la abren `acumulado-alzas` y `alzas-proveedor` | las ediciones siguen siendo de los gestores del histórico |
-| bi, abastecimiento, comercial | `productos-analisis-alzas` | — (no tiene pantalla) vista «Análisis de alzas» (`/commercial/price-increases/analysis`) y su comunicado de alzas (`/analysis/notice`). También la abre `acumulado-alzas` | generar el lote de cargue a SIESA desde el análisis sigue siendo de los gestores del histórico |
-| bi, abastecimiento, comercial | `productos-lotes-alzas` | — (no tiene pantalla) vista «Lotes de cargue» (`/commercial/price-increases/siesa-loads`). También la abre `acumulado-alzas` | confirmar y anular siguen siendo de los gestores del histórico |
+| bi, abastecimiento (excluido de comercial) | `productos-alzas` | — (no tiene pantalla) vista «Histórico de alzas» del maestro de productos, con costos (`/commercial/price-increases`, opciones, Excel). También la abren `acumulado-alzas` y `alzas-proveedor` | las ediciones siguen siendo de los gestores del histórico |
+| bi, abastecimiento (excluido de comercial) | `productos-analisis-alzas` | — (no tiene pantalla) vista «Análisis de alzas» (`/commercial/price-increases/analysis`) y su comunicado de alzas (`/analysis/notice`). También la abre `acumulado-alzas` | generar el lote de cargue a SIESA desde el análisis sigue siendo de los gestores del histórico |
+| bi, abastecimiento (excluido de comercial) | `productos-lotes-alzas` | — (no tiene pantalla) vista «Lotes de cargue» (`/commercial/price-increases/siesa-loads`). También la abre `acumulado-alzas` | confirmar y anular siguen siendo de los gestores del histórico |
+| comercial | `productos-cambios-precio` | — (no tiene pantalla) vista «Cambios de precio» del maestro de productos, **sin costos**: variación %, estado y precios óptimos sugeridos por canal (`/commercial/price-changes` y sus opciones). Directores y coordinadores (migración `0123`) | — (solo lectura) |
 | abastecimiento | `analisis-entradas` | entradas de compra contra la cotización vigente (`/costs/entries`), motivos | asignar el motivo de una línea o de varias a la vez |
 | abastecimiento | `novedades-compras` | bandeja de novedades (`/costs/novelties`), su historial y la nota crédito | asignar motivo, registrar o quitar la nota crédito, editar el catálogo de motivos |
 | abastecimiento | `alzas-proveedor` | solicitudes de alza de los proveedores, plantilla, soporte, comunicado y novedades de proveedor (`/costs/supplier-novelties`) con su comunicado | cargar, crear, editar, aprobar y rechazar alzas |
@@ -147,7 +148,9 @@ Un coordinador sin equipo en el maestro no ve a nadie, hasta que se le complete 
 
 `/commercial/*` también lo leen `apoyos`, `cotizador`, `actualizacion-listas`,
 `validador-pedidos` y las cuatro claves de Costos, porque esas pantallas buscan proveedores y
-productos. El área Abastecimiento la crea la migración `0081` con tres roles: «Líder de área»
+productos. `productos-cambios-precio` también pasa ese gate: abre `/commercial/price-changes` y
+sus opciones, y los buscadores sin gate propio (proveedores, clientes, productos sin márgenes),
+nunca las vistas con costos. El área Abastecimiento la crea la migración `0081` con tres roles: «Líder de área»
 (`*`), «Analista de costos» (las cuatro claves) y «Comprador» (`novedades-compras`).
 
 `/quotations/*` lo abren `cotizador`, `actualizacion-listas` y `listas-principales`: comparten
@@ -159,6 +162,15 @@ impuesto licor) lo abren `actualizacion-listas` y `listas-principales`.
 panel no lo deja encender en otra (`set_area_module` responde 422) y una fila guardada en otra área
 no cuenta. `listas-principales`, `validacion-listas` e `impuesto-licor` están bloqueados a BI, así
 que un comercial nunca los recibe, aunque tenga `actualizacion-listas`.
+
+**Área excluida** (`excluded_areas` en el catálogo, 2026-12-15): el módulo nunca se enciende en
+esas áreas, haya lo que haya guardado. El panel responde 422 con el mismo error que para un módulo
+bloqueado, un permiso del rol no se puede conceder y una fila o un permiso guardados antes no
+cuentan. Las tres vistas con costos de las alzas (`productos-alzas`, `productos-analisis-alzas`,
+`productos-lotes-alzas`) excluyen a `comercial`: sus directores y coordinadores ven «Cambios de
+precio» (`productos-cambios-precio`), sin costos. La migración `0123` les pasó el permiso nuevo a
+los roles de Comercial que tenían `productos-alzas` y borró sus permisos y filas de
+`area_modules` de las tres claves.
 
 **Agregar un módulo** sigue la skill del proyecto
 [`modulo-con-permisos`](../.claude/skills/modulo-con-permisos/SKILL.md): catálogo, gate, política,

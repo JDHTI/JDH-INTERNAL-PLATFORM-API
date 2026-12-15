@@ -4,7 +4,9 @@ from __future__ import annotations
 
 from app.modules.areas.application.dto import CreateAreaCommand
 
-MODULES = ("productos-alzas", "acumulado-alzas")
+# The links of ``costos.alza-aprobada``: Comercial can only hold the last one (2026-12-15).
+MODULES = ("acumulado-alzas", "productos-alzas", "productos-cambios-precio")
+CHANGES = "productos-cambios-precio"
 
 
 async def _comercial(areas, area_repo, admin, login, directory):
@@ -18,9 +20,7 @@ async def _comercial(areas, area_repo, admin, login, directory):
     )
     leader_role = (await areas.list_roles("comercial", admin))[0]
     director_role = await areas.create_role("comercial", "Director", admin)
-    await areas.set_role_permissions(
-        "comercial", director_role.id, [("productos-alzas", "read")], admin
-    )
+    await areas.set_role_permissions("comercial", director_role.id, [(CHANGES, "read")], admin)
     advisor_role = await areas.create_role("comercial", "Asesor", admin)
     await areas.set_role_permissions("comercial", advisor_role.id, [("cotizador", "manage")], admin)
     people = {}
@@ -43,10 +43,11 @@ async def test_the_readers_of_a_module_with_the_first_one_they_can_open(
     audience = await areas.module_audience("comercial", MODULES)
 
     assert audience.slug == "comercial" and audience.name == "Comercial"
+    # ``productos-alzas`` is excluded from Comercial: even its leader opens «Cambios de precio».
     assert dict(audience.members) == {
-        people["gerente"].user_id: "productos-alzas",
-        people["lider"].user_id: "productos-alzas",
-        people["director"].user_id: "productos-alzas",
+        people["gerente"].user_id: CHANGES,
+        people["lider"].user_id: CHANGES,
+        people["director"].user_id: CHANGES,
     }
 
 
@@ -59,7 +60,7 @@ async def test_inactive_people_and_switched_off_modules_count_for_nobody(
     audience = await areas.module_audience("comercial", MODULES)
     assert people["director"].user_id not in dict(audience.members)
 
-    await areas.set_area_module("comercial", "productos-alzas", False, None, admin)
+    await areas.set_area_module("comercial", CHANGES, False, None, admin)
     off = await areas.module_audience("comercial", MODULES)
     assert off.members == []
 

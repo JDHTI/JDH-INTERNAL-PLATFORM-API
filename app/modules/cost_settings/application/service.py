@@ -23,6 +23,7 @@ from app.core.errors import ForbiddenError, InvalidInputError, NotFoundError
 from app.modules.cost_settings.domain.entities import (
     BRANCH_RULE,
     INCREMENT_GENERAL,
+    INCREMENT_WHOLESALE,
     LIST_VARIATION,
     LIST_VARIATION_DEFAULT,
     PARAMETER,
@@ -177,6 +178,16 @@ class CostSettingsService:
         the suggested prices of the increase notices (2026-12-09)."""
 
         return (await self.current()).value(INCREMENT_GENERAL)
+
+    async def wholesale_increment(self) -> Decimal:
+        """The increment on the cost of the Wholesale lists in force, for the optimal
+        Mayoristas price of «Cambios de precio» (2026-12-15).
+
+        Returns:
+            Decimal: The increment, a fraction (0.004 is 0,4 % more).
+        """
+
+        return (await self.current()).value(INCREMENT_WHOLESALE)
 
     async def supplier_minimum(self) -> Decimal:
         """The supplier's minimum margin of a % Margen Garantizado without its own (0.13 until

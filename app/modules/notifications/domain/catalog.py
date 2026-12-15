@@ -55,8 +55,10 @@ TYPES: tuple[NotificationType, ...] = (
     # Abastecimiento approves a supplier's increase (2026-12-11). Whoever reads the increases
     # of Abastecimiento (``acumulado-alzas``) opens the accumulated view; the rest, the
     # history of increases in the products master (``productos-alzas``; without
-    # ``?vista=alzas`` that page opens the catalog). Comercial's directors and coordinators
-    # hold ``productos-alzas``; its advisors do not, so they are left out.
+    # ``?vista=alzas`` that page opens the catalog). Since 2026-12-15 Comercial cannot hold
+    # ``productos-alzas``: its directors and coordinators receive it through «Cambios de
+    # precio» (``productos-cambios-precio``, without costs); its advisors do not, so they are
+    # left out.
     NotificationType(
         key="costos.alza-aprobada",
         label="Alza de proveedor aprobada",
@@ -66,6 +68,7 @@ TYPES: tuple[NotificationType, ...] = (
         links=(
             Link("acumulado-alzas", "/{area}/acumulado-alzas"),
             Link("productos-alzas", "/{area}/maestros/productos?vista=alzas"),
+            Link("productos-cambios-precio", "/{area}/maestros/productos?vista=cambios"),
         ),
     ),
 )

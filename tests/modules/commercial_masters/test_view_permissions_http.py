@@ -26,6 +26,7 @@ VIEW_KEYS = (
     "productos-alzas",
     "productos-analisis-alzas",
     "productos-lotes-alzas",
+    "productos-cambios-precio",
 )
 
 
@@ -113,6 +114,7 @@ def test_an_advisor_sees_the_catalog_without_margins(advisor) -> None:
         "can_see_increases": False,
         "can_see_increase_analysis": False,
         "can_see_increase_loads": False,
+        "can_see_price_changes": False,
     }
 
 
@@ -127,6 +129,8 @@ def test_an_advisor_sees_the_catalog_without_margins(advisor) -> None:
         f"/price-increases/siesa-loads/{uuid4()}",
         "/products/employee-prices",
         "/products/margins/template",
+        "/price-changes",
+        "/price-changes/options",
     ],
 )
 def test_an_advisor_cannot_read_the_increases_nor_the_costs(advisor, path) -> None:
@@ -149,3 +153,4 @@ def test_a_director_sees_the_margins_and_every_view(director) -> None:
     assert float(single["margin_wholesale"]) == 0.13
     assert permissions["can_see_margins"] and permissions["can_see_increases"]
     assert permissions["can_see_increase_analysis"] and permissions["can_see_increase_loads"]
+    assert permissions["can_see_price_changes"]

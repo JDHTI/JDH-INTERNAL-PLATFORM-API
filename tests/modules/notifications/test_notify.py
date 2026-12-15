@@ -45,7 +45,8 @@ def test_every_link_of_the_catalog_points_to_a_module_of_the_areas() -> None:
 async def test_the_default_areas_receive_it_with_the_page_of_their_module(world) -> None:
     director = principal("director@jdh.com.co")
     buyer = principal("compras@jdh.com.co")
-    comercial = world.areas.area("comercial", (director.user_id, "productos-alzas"))
+    # Comercial's directors read «Cambios de precio», without costs (2026-12-15).
+    comercial = world.areas.area("comercial", (director.user_id, "productos-cambios-precio"))
     world.areas.area("abastecimiento", (buyer.user_id, "acumulado-alzas"))
     world.directory.employee(user_id=director.user_id)
 
@@ -54,10 +55,12 @@ async def test_the_default_areas_receive_it_with_the_page_of_their_module(world)
     assert result.recipients == 1 and result.duplicate is False
     assert result.area_slugs == ("comercial",)
     # The type's links, in order, are the modules whose readers receive it.
-    assert world.areas.calls == [("comercial", ("acumulado-alzas", "productos-alzas"))]
+    assert world.areas.calls == [
+        ("comercial", ("acumulado-alzas", "productos-alzas", "productos-cambios-precio"))
+    ]
     feed = await world.service.feed(director, scope=Scope.WORKSPACE)
     item = feed.items[0]
-    assert item.href == "/comercial/maestros/productos?vista=alzas"
+    assert item.href == "/comercial/maestros/productos?vista=cambios"
     assert item.notification.source is Source.PLATAFORMA
     assert item.notification.type_key == ALZA and item.notification.data == {"productos": 3}
     assert item.notification.audience_type is AudienceType.USUARIOS

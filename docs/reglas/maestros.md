@@ -1,7 +1,7 @@
 ---
 titulo: Maestros
 resumen: Reglas de los maestros generales que lleva BI (proveedores comerciales y legales, clientes y productos), los márgenes y el impuesto al licor de cada producto, el histórico y el análisis de alzas, su comunicado y su cargue a SIESA, y la actualización a pedido de los maestros.
-modulos: [maestros, actualizacion-maestros, productos-margenes, productos-alzas, productos-analisis-alzas, productos-lotes-alzas]
+modulos: [maestros, actualizacion-maestros, productos-margenes, productos-alzas, productos-analisis-alzas, productos-lotes-alzas, productos-cambios-precio]
 orden: 100
 ---
 
@@ -41,16 +41,19 @@ apoyos (ver [Costos y márgenes](costos-y-margenes.md)).
     no se aplican.
   - Productos: histórico de alzas; Productos: análisis de alzas; Productos: lotes de cargue. Cada
     uno abre su vista.
-  - Los cuatro permisos están encendidos por defecto en BI, Abastecimiento y Comercial. En
-    Comercial los tienen los directores y los coordinadores, no los asesores: los costos de las
-    alzas y los márgenes no son para ellos.
+  - Productos: márgenes está encendido por defecto en BI, Abastecimiento y Comercial; en
+    Comercial lo tienen los directores y los coordinadores, no los asesores.
+  - Las tres vistas de alzas, con sus costos, son solo de BI y Abastecimiento: Comercial no las
+    puede tener, ni encendidas desde el panel ni con un permiso guardado antes. Sus directores y
+    coordinadores ven [Cambios de precio](maestros.md#alzas-cambios-precio), sin costos.
   - Editar productos, márgenes y proveedores, y subir el archivo de márgenes, es para quien
     gestiona Maestros en BI, o un administrador.
   - Gestionar el histórico de alzas (subir el libro, poner la fecha de SIESA, generar, confirmar
     o anular lotes) es para quien gestiona Maestros en BI o Acumulado de alzas en Abastecimiento.
     Las vistas de Abastecimiento Acumulado de alzas y Alzas de proveedor leen el mismo histórico.
 - **Desde:** 2026-12-04. Decisión de BI: los márgenes y los costos de las alzas no son para los
-  asesores comerciales.
+  asesores comerciales. Desde 2026-12-15 los costos de las alzas tampoco son para los
+  directores ni los coordinadores de Comercial.
 
 ## Márgenes del producto {#maestros-margenes-producto}
 
@@ -284,6 +287,37 @@ apoyos (ver [Costos y márgenes](costos-y-margenes.md)).
   incremento de 0,4 %: 10.040 / 0,80 = 12.550,00.
 - **Desde:** 2026-12-09. Decisión de BI: muchas alzas no llegan en la MAESTRA del proveedor, así
   que el análisis también genera el comunicado.
+
+## Cambios de precio para Comercial {#alzas-cambios-precio}
+
+- **Qué hace:** muestra a los directores y coordinadores de Comercial las alzas del histórico sin
+  ningún costo: de cada fila, la variación %, si subió, bajó o quedó estable, y el precio óptimo
+  sugerido de cada canal. Se filtra por referencia o descripción, proveedor, categoría, mes de
+  la fecha de incremento, estado y pendientes de SIESA.
+- **Dónde aplica:** Maestros › Productos › Cambios de precio (permiso Productos: cambios de
+  precio, solo lectura).
+- **Cálculo:**
+  ```formula
+  variación % = costo nuevo / costo anterior − 1 (en la misma base); si no se puede, la Variación % de la fila
+  estado = el de la fila; si no tiene, el signo de la variación
+  precio óptimo = ⌈ costo nuevo × (1 + incremento) / (1 − margen del canal) ⌉, al peso hacia arriba
+  Food Service = margen Lista 1 e incremento de las listas Generales
+  Masivo Food = margen Masivo Food e incremento de las listas Generales
+  Mayoristas = margen Mayoristas e incremento de las listas Mayoristas
+  ```
+- **Excepciones:**
+  - El costo nuevo va con impuesto saludable cuando la fila lo trae, como el comunicado de
+    Costos. La vista nunca muestra el costo anterior, el nuevo ni la variación en pesos.
+  - Sin costo nuevo, o sin el margen del canal en el maestro de productos, ese precio queda en
+    blanco.
+  - El filtro de estado y los conteos usan el estado guardado de la fila, como el histórico.
+- **Parámetro:** incremento de costo de las listas Generales:
+  {{parametro:incremento_costo_generales}}; de las listas Mayoristas:
+  {{parametro:incremento_costo_mayoristas}} (Ajuste de criterios).
+- **Ejemplo:** costo nuevo 1.000, margen Lista 1 de 20 % e incremento de 0,4 %: 1.004 / 0,80 =
+  1.255 en Food Service.
+- **Desde:** 2026-12-15. Decisión del 2026-12-15: Comercial deja de ver los costos de las alzas y
+  ve solo la variación y los precios sugeridos.
 
 ## Lotes de cargue a SIESA {#alzas-lotes-siesa}
 

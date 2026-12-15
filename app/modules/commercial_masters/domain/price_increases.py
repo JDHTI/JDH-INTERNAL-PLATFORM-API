@@ -23,7 +23,7 @@ import re
 from collections.abc import Iterable
 from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta
-from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
+from decimal import ROUND_CEILING, ROUND_HALF_UP, Decimal, InvalidOperation
 from typing import Any
 from uuid import UUID
 
@@ -169,22 +169,40 @@ def regional_key(regional: str | None) -> str | None:
 
 
 _CENT = Decimal("0.01")
+_PESO = Decimal(1)
 
 
 def suggested_price(
-    cost: Decimal | None, margin: Decimal | None, increment: Decimal = Decimal(0)
+    cost: Decimal | None,
+    margin: Decimal | None,
+    increment: Decimal = Decimal(0),
+    *,
+    whole_pesos: bool = False,
 ) -> Decimal | None:
     """The «Lista 1» price of a new cost at a margin, as the increase notice shows it:
     ``cost × (1 + increment) / (1 − margin)``, to the cent (half up, as the approval stores
     it). ``increment`` is the quoter's raise on the cost of the General lists (0.004 is 0,4 %
     more; module ``ajuste-costos``), added when the notice asks for it (2026-12-09); 0 is the
     price the history keeps. ``None`` without a cost, or with a margin outside [0, 1).
+
+    Args:
+        cost (Decimal | None): The new cost.
+        margin (Decimal | None): The margin, a fraction (0.20 is 20 %).
+        increment (Decimal): The raise on the cost (0.004 is 0,4 %).
+        whole_pesos (bool): Up to the whole peso, as the quoter prices from a margin
+            (2026-11-25), so the margin is never under the one asked for. «Cambios de precio»
+            (2026-12-15) shows its optimal prices this way.
+
+    Returns:
+        Decimal | None: The price, or ``None`` without a cost or a valid margin.
     """
 
     if cost is None or margin is None or not 0 <= margin < 1:
         return None
-    raised = cost * (1 + increment)
-    return (raised / (1 - margin)).quantize(_CENT, rounding=ROUND_HALF_UP)
+    price = cost * (1 + increment) / (1 - margin)
+    if whole_pesos:
+        return price.quantize(_PESO, rounding=ROUND_CEILING)
+    return price.quantize(_CENT, rounding=ROUND_HALF_UP)
 
 
 def status_of(old: Decimal | None, new: Decimal | None) -> str | None:
@@ -330,6 +348,9 @@ class PriceIncrease:
     is_known_product: bool = True
     # The number of the SIESA load it is in, generated and not yet confirmed.
     open_load: int | None = None
+    # The product's commercial supplier code and inventory unit («Cambios de precio»).
+    supplier_code: str | None = None
+    inventory_unit: str | None = None
 
     @property
     def is_pending(self) -> bool:
@@ -351,6 +372,35 @@ class PriceIncreaseFilters:
     scope: Scope | None = None
     # Exactly these references (the ones picked in the analysis, 2026-12-09).
     skus: tuple[str, ...] = ()
+    # The product's category, as the master has it («Cambios de precio», 2026-12-15).
+    category: str | None = None
+    # A calendar month of the increase date, ``YYYY-MM`` (see :func:`month_range`).
+    month: str | None = None
+
+
+_MONTH = re.compile(r"^(\d{4})-(0[1-9]|1[0-2])$")
+
+
+def month_range(month: str) -> tuple[date, date]:
+    """The first day of a ``YYYY-MM`` month and the first day of the next one.
+
+    Args:
+        month (str): The month, ``YYYY-MM``.
+
+    Returns:
+        tuple[date, date]: Its first day (included) and the next month's (excluded).
+
+    Raises:
+        ValueError: When it is not a ``YYYY-MM`` month.
+    """
+
+    found = _MONTH.match(month.strip())
+    if found is None:
+        raise ValueError(month)
+    year, number = int(found.group(1)), int(found.group(2))
+    start = date(year, number, 1)
+    end = date(year + 1, 1, 1) if number == 12 else date(year, number + 1, 1)
+    return start, end
 
 
 # The regionals a supplier's MAESTRA names (Costos) and the operation center each stands for.
@@ -547,6 +597,7 @@ __all__ = [
     "parse_money",
     "parse_ratio",
     "parse_status",
+    "month_range",
     "pending_cost",
     "status_of",
     "suggested_price",

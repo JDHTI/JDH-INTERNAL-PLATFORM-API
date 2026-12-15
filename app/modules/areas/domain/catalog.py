@@ -45,6 +45,9 @@ class Module:
     configurable: bool = False
     # Only its default areas may have it: an administrator cannot switch it on elsewhere.
     locked: bool = False
+    # Areas that may never have it, whatever is stored: the panel refuses to switch it on there
+    # and a stored row or grant stops counting (the increase costs are not for Comercial).
+    excluded_areas: tuple[str, ...] = ()
 
     def in_area(self, area_slug: str) -> bool:
         """Whether the module is on by default in the area."""
@@ -52,8 +55,19 @@ class Module:
         return EVERY_AREA in self.area_slugs or area_slug in self.area_slugs
 
     def allowed_in(self, area_slug: str) -> bool:
-        """Whether the module may be switched on in the area (a locked one, only its own)."""
+        """Whether the module may be switched on in the area.
 
+        A locked module, only in its own areas; no module in an area it excludes.
+
+        Args:
+            area_slug (str): Area slug.
+
+        Returns:
+            bool: ``True`` when an administrator may switch it on there.
+        """
+
+        if area_slug in self.excluded_areas:
+            return False
         return not self.locked or self.in_area(area_slug)
 
 
@@ -276,31 +290,44 @@ MODULES: tuple[Module, ...] = (
     # Permissions without a screen of their own (2026-12-04): what the products master of
     # Maestros shows beyond the catalog. Having the master (``maestros`` with ``productos``)
     # gives only the catalog; each of these opens one view or the margins, granted role by
-    # role. In Comercial, Directors and Coordinators have them and advisors do not: the costs
-    # of the increases and the margins are not for the advisors.
+    # role. In Comercial, Directors and Coordinators have the margins and advisors do not.
     Module(
         "productos-margenes",
         "Productos: márgenes",
         ("bi", "abastecimiento", "comercial"),
         "Márgenes e impuesto al licor en el maestro de productos",
     ),
+    # The three views with the increase costs (2026-12-15): BI and Abastecimiento only.
+    # Comercial is excluded, so neither a stored row nor the panel switches them on there; its
+    # directors and coordinators see «Cambios de precio» (``productos-cambios-precio``) instead.
     Module(
         "productos-alzas",
         "Productos: histórico de alzas",
-        ("bi", "abastecimiento", "comercial"),
+        ("bi", "abastecimiento"),
         "Histórico de alzas, con sus costos, en el maestro de productos",
+        excluded_areas=("comercial",),
     ),
     Module(
         "productos-analisis-alzas",
         "Productos: análisis de alzas",
-        ("bi", "abastecimiento", "comercial"),
+        ("bi", "abastecimiento"),
         "Análisis de las alzas por referencia en el maestro de productos",
+        excluded_areas=("comercial",),
     ),
     Module(
         "productos-lotes-alzas",
         "Productos: lotes de cargue",
-        ("bi", "abastecimiento", "comercial"),
+        ("bi", "abastecimiento"),
         "Lotes que llevan las alzas a SIESA, en el maestro de productos",
+        excluded_areas=("comercial",),
+    ),
+    # Cambios de precio (2026-12-15): the same increases without a single cost, only the % of
+    # variation, its status and the suggested optimal prices per channel. Read only.
+    Module(
+        "productos-cambios-precio",
+        "Productos: cambios de precio",
+        ("comercial",),
+        "Cambios de precio de los productos sin costos: variación y precios óptimos sugeridos",
     ),
     # Nivel de servicio (Abastecimiento, 2026-11-26): the fulfilled sales orders, out of the
     # area's Power BI board. ``pendientes-pedidos: manage`` gives reasons to the pending lines,
