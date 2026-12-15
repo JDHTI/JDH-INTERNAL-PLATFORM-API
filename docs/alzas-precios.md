@@ -295,16 +295,48 @@ quita la fecha de SIESA, igual que
 `maestros` en BI. Las alzas que aprueba la vista «Alzas de proveedor» llegan aquí solas; ver
 [`costos.md`](costos.md).
 
+Desde el 2026-12-04 cada vista tiene su clave (`productos-alzas`, `productos-analisis-alzas`,
+`productos-lotes-alzas`) y desde el 2026-12-15 las tres son solo de BI y Abastecimiento: el
+catálogo excluye a Comercial (ver [`permissions.md`](permissions.md)). Comercial ve «Cambios de
+precio», sin costos (abajo).
+
 Cada fila dice de dónde vino (`source`, migración `0082`):
 - `libro`: el libro del área, que se cargó hasta el 2026-11-25. Es lo que tienen todas las
   filas anteriores.
 - `solicitud`: una solicitud de proveedor aprobada en Costos. Trae `request_line_id`, está
   notificada y queda sin fecha de SIESA.
 
+## Cambios de precio (Comercial, sin costos)
+
+Vista de solo lectura del maestro de productos para los directores y coordinadores de Comercial
+(clave `productos-cambios-precio`, 2026-12-15). Lee las mismas filas del histórico, con sus
+filtros, su orden (la alza más reciente primero) y sus conteos, pero **no trae ningún costo**: ni
+costo anterior o nuevo, ni variación en pesos. De cada fila muestra:
+
+- **Variación %:** el costo nuevo contra el anterior en la misma base (sin impuesto saludable; con
+  él si falta el otro par), si no la `Variacion %` de la fila. Es la misma del comunicado.
+- **Estado:** el de la fila (`subio`, `bajo`, `estable`) o, si no tiene, el signo de la variación.
+  El filtro `status` y los `counts` usan el estado guardado, como el histórico.
+- **Precios óptimos sugeridos:** el costo nuevo de la fila (con impuesto saludable si lo tiene,
+  como el comunicado de Costos) al margen del producto en cada canal, con el incremento del
+  cotizador de su familia (Ajuste de criterios), **al peso hacia arriba**, como el cotizador fija
+  un precio desde un margen: `ceil(costo × (1 + incremento) / (1 − margen))`.
+
+| Canal | Margen del producto | Incremento |
+| --- | --- | --- |
+| `food_service` | `margin_list` (Lista 1) | `incremento_costo_generales` |
+| `masivo_food` | `margin_mass_food` | `incremento_costo_generales` |
+| `mayoristas` | `margin_wholesale` | `incremento_costo_mayoristas` |
+
+Un precio queda en `null` si la fila no tiene costo nuevo o el producto no tiene ese margen (o no
+está en el maestro). Ejemplo: costo nuevo 1.000, margen 20 %, incremento 0,4 % → 1.255.
+
 ## API (`/api/v1/commercial`)
 
 | Método y ruta | Uso |
 | --- | --- |
+| `GET /price-changes` | «Cambios de precio» (`productos-cambios-precio`). `q` (prefijo de referencia o descripción), `supplier` (código del proveedor comercial), `category`, `month` («AAAA-MM», por fecha de incremento), `status` (`subio`, `bajo`, `estable`; vacío: todos), `pending` (`true`: solo las que SIESA no tiene), `page`, `size` (≤ 100). Devuelve `items` (`id`, `sku`, `description`, `supplier_code`, `supplier_name`, `category`, `unit`, `regional`, `increased_on`, `notified_on`, `variation_pct`, `status`, `status_label`, `is_pending`, `optimal_prices: {food_service, mayoristas, masivo_food}`), `total`, `page`, `size` y `counts: {subio, bajo, estable, pendientes}` del filtro completo. Sin costos |
+| `GET /price-changes/options` | Los mismos filtros. `suppliers` (`code`, `name`, `references`), `categories` y `months` (`month`, `changes`, `references`, el más reciente primero, desde el 2000); cada lista se calcula con los demás filtros pero sin el suyo |
 | `GET /price-increases/options` | Los proveedores comerciales con referencias en el histórico (`code`, `name`, `references`, por nombre) y los meses con alzas desde el año 2000 (`month` «AAAA-MM», `changes`, `references`, el más reciente primero), los C.O. (`cos`: `code`, `name`) y las instalaciones (`installations`: `code`, `name`, `cos` donde tiene bodegas, por nombre) con referencias activas: los dropdowns |
 | `GET /price-increases` | `q` (prefijo de referencia o descripción), `supplier` (código del proveedor comercial), `co`, `installation`, `status` (`subio`, `bajo`, `estable`), `pending` (`true`: sin fecha en SIESA), `sku`, `page`, `size` (≤ 100). Devuelve `items`, `total`, `counts: {subio, bajo, estable, pendientes}` del filtro completo y `can_manage` |
 | `GET /price-increases/analysis` | `period` (`12m` por defecto, `1m`, `24m`, `all`), o `since` y `until` (AAAA-MM-DD, ambos incluidos; reemplazan a `period`), `supplier`, `co`, `installation` (503 si el DWH no responde), `movement` (`subio`, `bajo`, `estable`), `q`, `sort` (`accumulated` por defecto, `increases`, `frequency`, `last_change`, `sku`), `order` (`desc` por defecto), `page`, `size` (≤ 100). Devuelve `items` (por referencia: `start_cost`, `end_cost`, `accumulated_pct`, `movement`, `increases`, `decreases`, `changes`, `frequency_days`, `last_increased_on`, `last_status`, `last_change_pct`, `is_pending` y los datos del maestro, con `supplier_code`), `total`, `since`, `until` (null: abierto) y `summary: {references, increases, typical_increase_pct, pending, movements}` de la búsqueda, antes del filtro de movimiento |

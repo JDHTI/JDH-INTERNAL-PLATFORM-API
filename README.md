@@ -93,6 +93,10 @@ Si alguno de los puertos publicados ya está ocupado, cambia los valores
   tres meses anteriores y el mismo mes del año anterior, presupuesto por campos y cierre que
   congela la asignación) y la carga del maestro de vendedores al DWH en `/api/v1/vendor-master`.
   Ver [`docs/presupuesto-comercial.md`](docs/presupuesto-comercial.md).
+- Cambios de precio (Comercial, en Maestros › Productos) vive en `/api/v1/commercial/price-changes`:
+  las alzas del histórico **sin costos**, con la variación %, el estado y los precios óptimos
+  sugeridos por canal. Las vistas con costos de las alzas son solo de BI y Abastecimiento. Ver
+  [`docs/alzas-precios.md`](docs/alzas-precios.md).
 - Actualización de maestros (BI, en Maestros generales): `/api/v1/masters-refresh` lanza a pedido
   la actualización de Clientes y Productos en el DWH (dwh-api), la sigue en segundo plano y avisa
   en la campana a quien la lanzó. Ver
