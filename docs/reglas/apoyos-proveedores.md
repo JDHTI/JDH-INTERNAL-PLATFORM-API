@@ -1,0 +1,474 @@
+---
+titulo: Apoyos de proveedores
+resumen: Qué tipos de apoyo existen, cuánto dinero pone el proveedor en cada uno, a quién aplican y cuál gana cuando varios cubren la misma referencia.
+modulos: [apoyos, cotizador, validador-pedidos, actualizacion-listas, listas-principales]
+orden: 20
+---
+
+Un apoyo es dinero que el proveedor pone por unidad (o un margen mínimo que JDH autoriza) para
+un alcance de clientes y referencias, con una vigencia. Todas las cuentas van por **unidad de
+inventario** y usan el mismo costo del Cotizador. Las reglas generales de costo, margen mínimo,
+precio mínimo y precio óptimo están en [Costos y márgenes](costos-y-margenes.md); aquí va lo que
+cambia cuando hay un apoyo.
+
+## Clases y tipos de apoyo {#apoyo-clases-y-tipos}
+
+- **Qué hace:** define con qué clase y tipo se puede crear o cargar un apoyo. Solo se crean tres
+  clases, cada una con sus tipos:
+  - **Apoyo táctico:** % Apoyo en Costo, % Apoyo en Precio Lista, $ Apoyo en Costo, $ Apoyo en
+    Precio Lista, $ Costo Apoyado y % Margen Garantizado.
+  - **Actividad descuento temporal:** solo los cuatro primeros (% Apoyo en Costo, % Apoyo en
+    Precio Lista, $ Apoyo en Costo y $ Apoyo en Precio Lista).
+  - **Excepción margen JDH:** solo Margen mínimo autorizado, sin dinero del proveedor.
+- **Dónde aplica:** Maestro de apoyos › creación, edición y carga masiva; Cotizador, Validador
+  de pedidos, Actualización de listas y Listas principales › apoyos que se aplican.
+- **Excepciones:**
+  - No hay un tipo «% descuento»: un descuento porcentual del proveedor se carga como % Apoyo en
+    Costo o como % Apoyo en Precio Lista, según la base sobre la que lo da. El antiguo «Precio
+    apoyado sin IVA» (precio neto) es hoy el % Margen Garantizado.
+  - Rebate y Presupuesto siguen guardados pero no se crean ni se aplican en ningún módulo. Lista
+    especial, Recuperación de cliente y Liquidación de inventario se descontinuaron.
+  - Los tipos Puntos de margen y % sobre ventas ya no se ofrecen. Si un apoyo viejo trae Puntos
+    de margen, exige como margen mínimo el margen lista menos los puntos pactados. El % sobre
+    ventas se liquida por periodo y nunca se evalúa por pedido.
+  - Un apoyo anulado, desactivado (interruptor apagado) o de una clase que no está entre las tres
+    nunca se aplica.
+- **Desde:** 2026-11-17. Decisión de BI: reglas de apoyos v2 (tres clases; nuevo $ Apoyo en
+  Precio Lista).
+
+## Costo, precio lista y unidad del apoyo {#apoyo-costo-y-precio-lista}
+
+- **Qué hace:** fija la base con la que se calcula el dinero de cualquier apoyo: el costo de la
+  referencia y el precio lista del cliente, los dos por unidad de inventario.
+- **Dónde aplica:** Maestro de apoyos › cifras del apoyo; Cotizador, Validador de pedidos,
+  Actualización de listas y Listas principales › apoyo de la línea.
+- **Cálculo:**
+  ```formula
+  costo = costo efectivo del Cotizador × (1 + incremento de costo de la familia)
+  precio lista = costo / (1 − margen óptimo del producto en la lista de margen del cliente)
+  valor por unidad = valor por caja / unidad de empaque del maestro de productos
+  ```
+- **Excepciones:**
+  - El costo sale del DWH con la regla del Cotizador y se actualiza de lunes a viernes tras la
+    carga de abastecimiento; una carga masiva lo asigna al guardar. Sin costo del DWH se usa el costo
+    de referencia guardado con el apoyo.
+  - Un apoyo para todos los clientes se costea con la lista 1 (el mayor de sus 17 bodegas) y la
+    familia Generales. Un cliente con varias sucursales toma el mayor de sus planes.
+  - La lista de margen es la del cliente (Market Apartadó, Masivo Food, Mayoristas o Food
+    Service). Sin cliente, si todos los canales del apoyo son Mayoristas, Mayoristas; si no, Food
+    Service.
+  - Una unidad de empaque vacía cuenta como 1 (la referencia ya es la caja).
+- **Ejemplo:** NIT 900635048, referencia 9951: 189.944 × 1,004 = 190.703,78, el mismo costo del
+  Cotizador.
+- **Desde:** 2026-11-18. Decisión de BI: el costo del apoyo lleva el incremento de la familia de
+  la lista del cliente, igual que el Cotizador. La unidad de inventario rige desde el
+  2026-11-17.
+
+## % Apoyo en Costo {#apoyo-porcentaje-costo}
+
+- **Qué hace:** el proveedor pone un porcentaje del costo por cada unidad.
+- **Dónde aplica:** Maestro de apoyos › $ Apoyo; Cotizador, Validador de pedidos, Actualización
+  de listas y Listas principales › apoyo de la línea.
+- **Cálculo:**
+  ```formula
+  apoyo = costo × % del apoyo
+  ```
+- **Ejemplo:** costo 4.920 y 5 % sobre el costo: apoyo 246 por unidad.
+- **Desde:** 2026-11-17. Decisión de BI: reglas de apoyos v2.
+
+## % Apoyo en Precio Lista {#apoyo-porcentaje-precio-lista}
+
+- **Qué hace:** el proveedor pone un porcentaje del precio lista del cliente. Ese valor en pesos
+  se resta del costo como cualquier otro apoyo.
+- **Dónde aplica:** Maestro de apoyos › $ Apoyo; Cotizador, Validador de pedidos, Actualización
+  de listas y Listas principales › apoyo de la línea.
+- **Cálculo:**
+  ```formula
+  apoyo = precio lista × % del apoyo
+  precio lista = costo / (1 − margen óptimo del cliente)
+  ```
+- **Excepciones:**
+  - En el Validador de pedidos, un apoyo sin costo del DWH ni costo y precio lista de referencia
+    toma el precio del pedido como precio lista. Esa aproximación solo puede quedarse corta, nunca pasarse.
+- **Ejemplo:** costo 4.920, precio lista 6.000 y 10 % sobre el precio lista: apoyo 600 por unidad.
+- **Desde:** 2026-11-17. Decisión de BI: reglas de apoyos v2.
+
+## $ Apoyo en Costo {#apoyo-valor-costo}
+
+- **Qué hace:** el proveedor pone un valor fijo en pesos por unidad, que se resta del costo.
+- **Dónde aplica:** Maestro de apoyos › $ Apoyo; Cotizador, Validador de pedidos, Actualización
+  de listas y Listas principales › apoyo de la línea.
+- **Cálculo:**
+  ```formula
+  apoyo = valor del apoyo por unidad
+  ```
+- **Excepciones:**
+  - Si el valor está por caja, se divide por la unidad de empaque del maestro de productos.
+- **Ejemplo:** 1.800 por caja de 12 unidades: apoyo 150 por unidad.
+- **Desde:** 2026-11-17. Decisión de BI: reglas de apoyos v2.
+
+## $ Apoyo en Precio Lista {#apoyo-valor-precio-lista}
+
+- **Qué hace:** el proveedor pone un valor fijo en pesos por unidad sobre el precio lista. Para la
+  cuenta es lo mismo que el $ Apoyo en Costo: ese valor sale del precio lista y se resta del
+  costo.
+- **Dónde aplica:** Maestro de apoyos › $ Apoyo; Cotizador, Validador de pedidos, Actualización
+  de listas y Listas principales › apoyo de la línea.
+- **Cálculo:**
+  ```formula
+  apoyo = valor del apoyo por unidad
+  ```
+- **Excepciones:**
+  - Si el valor está por caja, se divide por la unidad de empaque del maestro de productos.
+- **Desde:** 2026-11-17. Decisión de BI: tipo nuevo de las reglas de apoyos v2.
+
+## $ Costo Apoyado {#apoyo-costo-apoyado}
+
+- **Qué hace:** el proveedor pacta el costo al que JDH debe quedar (costo apoyado). Pone la
+  diferencia entre el costo de hoy y ese costo apoyado.
+- **Dónde aplica:** Maestro de apoyos › $ Apoyo; Cotizador, Validador de pedidos, Actualización
+  de listas y Listas principales › apoyo de la línea.
+- **Cálculo:**
+  ```formula
+  apoyo = costo − costo apoyado
+  ```
+- **Excepciones:**
+  - Si el costo apoyado queda por encima del costo de hoy, el apoyo vale 0: no sube el precio y
+    deja de contar hasta que el costo vuelva a subir. El maestro lo avisa y en el validador sale
+    como «Apoyo sin efecto», que nunca libera una línea.
+  - Con una Excepción margen mínimo autorizado JDH, el precio mínimo es el costo apoyado llevado
+    a ese margen.
+- **Ejemplo:** referencia 22506: costo apoyado 118.400 y precio apoyado sugerido 147.757, margen
+  recompuesto 1 − 118.400 / 147.757 = 19,9 %. Con una excepción JDH del 10 %, precio mínimo
+  118.400 / 0,90 = 131.556.
+- **Desde:** 2026-11-17. Decisión de BI: reglas de apoyos v2. El apoyo por encima del costo cuenta
+  como 0 desde el 2026-11-18.
+
+## % Margen Garantizado {#apoyo-margen-garantizado}
+
+- **Qué hace:** el proveedor garantiza un margen (margen garantizado óptimo, que se escribe en el
+  Valor apoyo). Con el mínimo del proveedor se calcula el **precio apoyado**, y el proveedor pone
+  lo que falta para que a ese precio el margen con apoyo sea exactamente el garantizado. Es un
+  monto fijo por unidad: no cambia con el precio al que se venda.
+- **Dónde aplica:** Maestro de apoyos › $ Apoyo y precios apoyados; Cotizador › precio mínimo y
+  óptimo de la línea; Validador de pedidos › margen con apoyo; Actualización de listas y Listas
+  principales › precios con apoyo.
+- **Cálculo:**
+  ```formula
+  precio apoyado = costo / (1 − mínimo del proveedor)
+  apoyo = costo − precio apoyado × (1 − margen garantizado)
+  apoyo = costo × (margen garantizado − mínimo del proveedor) / (1 − mínimo del proveedor)
+  precio mínimo = techo(precio apoyado)
+  precio óptimo = techo(costo / (1 − margen óptimo del cliente) − apoyo)
+  ```
+- **Excepciones:**
+  - El mínimo del proveedor es el del apoyo o, si el apoyo no trae uno, el Mínimo apoyado por
+    proveedor general (ver la regla siguiente).
+  - El margen garantizado es el margen que debe alcanzar la línea en el Cotizador, el Validador
+    de pedidos y las listas. Si el apoyo trae una Excepción margen mínimo autorizado JDH, manda
+    esa.
+  - Vender por debajo del precio apoyado deja el margen con apoyo bajo el garantizado, porque el
+    proveedor no pone más.
+  - En el Validador de pedidos la parte del costo que pone el proveedor es fija:
+    (margen garantizado − mínimo) / (1 − mínimo). Un apoyo que no paga nada porque la línea ya
+    está en el margen garantizado o por encima se cumple igual.
+  - El precio óptimo usa el margen óptimo del producto para el cliente (no el garantizado) y
+    nunca queda por debajo del precio mínimo.
+  - Un apoyo leído sin mínimo del proveedor (regla anterior al 2026-12-10, que hoy no le queda a
+    ningún apoyo) garantizaba el margen a cualquier precio: el proveedor ponía
+    máximo(0, costo − precio de venta × (1 − margen garantizado)), el precio óptimo era el
+    precio lista y no había precio mínimo.
+- **Parámetro:** {{parametro:minimo_apoyado_proveedor}} (Ajuste de criterios), para los apoyos
+  sin mínimo propio.
+- **Ejemplo:** referencia 28530, cliente EL CORREO LLANOGRANDE, lista 257 (verificado en
+  producción el 2026-12-14):
+  - costo 48.547 × 1,004 = 48.741,19;
+  - margen garantizado 18 %, mínimo del proveedor 4,82 %;
+  - apoyo = 48.741,19 × (18 % − 4,82 %) / (1 − 4,82 %) = 48.741,19 × 13,85 % = 6.749,41;
+  - precio mínimo = 48.741,19 / (1 − 4,82 %) = 51.209,49, redondeado hacia arriba 51.210;
+  - precio lista al 18 % del maestro de márgenes = 48.741,19 / 0,82 = 59.440,47;
+  - precio óptimo = 59.440,47 − 6.749,41 = 52.691,06, redondeado hacia arriba 52.692;
+  - margen con apoyo: 18 % al precio mínimo y 20,31 % al precio óptimo.
+- **Desde:** 2026-11-23. Decisión de BI: el mínimo del proveedor fija el precio apoyado y el apoyo
+  queda fijo. El 2026-12-10 el margen garantizado pasó al Valor apoyo y el mínimo del proveedor se
+  volvió opcional, con el mínimo general cuando falta.
+
+## Mínimo apoyado por proveedor {#apoyo-minimo-del-proveedor}
+
+- **Qué hace:** es el margen mínimo con el que trabaja un % Margen Garantizado. Fija su precio
+  apoyado y es el margen mínimo de la línea en cotización, liberación de pedidos y actualización
+  de listas.
+- **Dónde aplica:** Maestro de apoyos › margen mínimo garantizado proveedor; Cotizador, Validador
+  de pedidos, Actualización de listas y Listas principales › % Margen Garantizado.
+- **Cálculo:**
+  ```formula
+  mínimo del proveedor = el del apoyo; si está vacío, el Mínimo apoyado por proveedor general
+  ```
+- **Excepciones:**
+  - El del apoyo puede ser 0 % o negativo (una excepción que asume el proveedor, con precio por
+    debajo del costo) y debe ser menor que el margen garantizado. Va entre −100 % y 100 %.
+  - Sin mínimo propio, el margen garantizado debe ser mayor que el general; si no, el proveedor no
+    pondría nada y el apoyo no se guarda.
+  - El valor general se lee en vivo: si BI lo cambia, los apoyos sin mínimo propio lo toman desde
+    la siguiente cotización, pedido o actualización de lista. Las cotizaciones guardadas conservan
+    sus precios hasta refrescarse.
+  - Para bajar el mínimo en una cotización puntual, el vendedor pide una solicitud de margen
+    proveedor desde la línea; se decide en Excepciones de margen y, aprobada, crea una copia del
+    apoyo para ese cliente con el mínimo aprobado.
+  - No es lo mismo que la Excepción margen mínimo autorizado JDH: este margen lo asume el
+    proveedor; aquella, JDH.
+- **Parámetro:** {{parametro:minimo_apoyado_proveedor}} (Ajuste de criterios).
+- **Ejemplo:** costo 1.000, mínimo general 13 % y margen garantizado 18 %: precio apoyado 1.149,43
+  y apoyo 57,47 por unidad.
+- **Desde:** 2026-12-10. Decisión de BI: el mínimo del proveedor es opcional y, vacío, se usa el
+  general.
+
+## Excepción margen mínimo autorizado JDH {#apoyo-excepcion-margen-jdh}
+
+- **Qué hace:** JDH autoriza bajar el margen hasta un mínimo sin dinero del proveedor. Va como
+  clase propia (Excepción margen JDH, tipo Margen mínimo autorizado) o como un campo opcional en
+  cualquier otro tipo, donde fija el precio mínimo y el piso de margen de ese apoyo.
+- **Dónde aplica:** Maestro de apoyos › precio apoyado mínimo; Cotizador › margen mínimo y precio
+  mínimo de la línea; Validador de pedidos › margen exigido; Actualización de listas y Listas
+  principales › precio mínimo.
+- **Cálculo:**
+  ```formula
+  precio mínimo = (costo − apoyo) / (1 − margen mínimo autorizado)
+  precio mínimo en $ Costo Apoyado = costo apoyado / (1 − margen mínimo autorizado)
+  ```
+- **Excepciones:**
+  - La clase Excepción margen JDH no trae dinero: en el Cotizador solo aplica si ningún apoyo con
+    dinero cubre la línea, y entre varias gana la de margen más bajo. En el validador se compara
+    el margen del pedido contra el mínimo autorizado.
+  - Las aprobaciones de apoyos internos (margen apoyado pedido desde la cotización o el panel)
+    crean apoyos de esta clase para ese cliente y esa referencia.
+  - Las Condiciones Especiales del libro de apoyos siguen cargadas en el Maestro de apoyos, pero
+    ni el Cotizador ni el Validador de pedidos las aplican.
+  - Reemplaza al antiguo % Apoyo JDH, que ya no mueve las cifras.
+- **Ejemplo:** costo 10.000, apoyo de 500 y margen mínimo autorizado 10 %: precio mínimo
+  9.500 / 0,90 = 10.555,56.
+- **Desde:** 2026-11-17. Decisión de BI: reglas de apoyos v2. Se puede escribir en cualquier tipo
+  desde el 2026-12-07.
+
+## Precio apoyado sugerido y margen recompuesto {#apoyo-precio-sugerido-y-margen-recompuesto}
+
+- **Qué hace:** muestra en el maestro a qué precio se puede vender con el apoyo y qué margen deja.
+  El margen recompuesto se mide al precio al que se vende con el apoyo, nunca al precio lista.
+- **Dónde aplica:** Maestro de apoyos › precio apoyado sugerido, precio apoyado mínimo, margen
+  del pedido y margen recompuesto.
+- **Cálculo:**
+  ```formula
+  precio apoyado sugerido = precio lista − apoyo
+  costo neto = costo − apoyo
+  margen del pedido = 1 − costo / precio apoyado sugerido
+  margen recompuesto = 1 − costo neto / precio de venta con apoyo
+  precio de venta con apoyo = precio apoyado mínimo si hay excepción JDH; si no, precio apoyado sugerido
+  ```
+- **Excepciones:**
+  - En un % Margen Garantizado sin excepción JDH, el precio apoyado mínimo es el precio apoyado
+    (el costo al mínimo del proveedor), y ahí el margen recompuesto es el margen garantizado.
+  - Un precio apoyado sugerido de cero o menos no se muestra.
+  - El maestro no redondea estos precios; el Cotizador y las listas sí (hacia arriba).
+- **Ejemplo:** costo 4.920, precio lista 6.000 y 10 % sobre el precio lista: apoyo 600, precio
+  apoyado sugerido 5.400 y margen recompuesto (5.400 − 4.920 + 600) / 5.400 = 20 %.
+- **Desde:** 2026-11-18. Decisión de BI: el margen recompuesto se mide al precio apoyado mínimo o
+  al sugerido, nunca al precio lista.
+
+## Precio óptimo con apoyo {#apoyo-precio-optimo}
+
+- **Qué hace:** con un apoyo que trae dinero, el precio óptimo es el precio lista al margen
+  objetivo menos el apoyo: el cliente recibe exactamente el dinero del proveedor.
+- **Dónde aplica:** Cotizador › precio óptimo de la línea; Actualización de listas › precio
+  óptimo de cada apoyo; Listas principales › tablero.
+- **Cálculo:**
+  ```formula
+  precio óptimo con apoyo = techo(costo / (1 − margen objetivo) − apoyo)
+  precio óptimo = máximo(precio óptimo con apoyo, precio mínimo)
+  ```
+- **Excepciones:**
+  - El margen objetivo es el que trae el propio apoyo, si trae uno; si no, el margen óptimo del
+    producto para el cliente o la lista. En un % Margen Garantizado siempre es el del producto.
+  - La Excepción margen mínimo autorizado JDH nunca es el margen objetivo: solo es piso.
+  - Sin dinero (Excepción margen JDH) el precio óptimo es el precio al margen objetivo, sin
+    restar nada.
+  - Se redondea hacia arriba al peso entero. Un resultado de cero o menos no da precio.
+- **Ejemplo:** el de la regla [% Margen Garantizado](apoyos-proveedores.md#apoyo-margen-garantizado):
+  59.440,47 − 6.749,41 = 52.691,06, precio óptimo 52.692.
+- **Desde:** 2026-11-17. Decisión de BI: reglas de apoyos v2 (antes era el margen objetivo sobre
+  el costo neto). Redondeo hacia arriba desde el 2026-11-25.
+
+## Precio mínimo con apoyo {#apoyo-precio-minimo}
+
+- **Qué hace:** el precio más bajo con el que el margen con apoyo llega al margen mínimo de la
+  línea. El apoyo cambia tanto el costo que se lleva al margen como el margen mínimo que se usa.
+- **Dónde aplica:** Cotizador › precio mínimo y cumplimiento de la línea; Actualización de listas
+  › precio mínimo de cada apoyo; Listas principales › precio piso del tablero.
+- **Cálculo:**
+  ```formula
+  precio mínimo = techo((costo − apoyo) / (1 − margen mínimo))
+  margen mínimo = margen mínimo autorizado JDH, si el apoyo lo trae
+  margen mínimo = margen garantizado, en un % Margen Garantizado sin excepción JDH
+  margen mínimo = margen objetivo − umbral de negociación, en los demás
+  ```
+- **Excepciones:**
+  - En un % Margen Garantizado el resultado es su precio apoyado: costo / (1 − mínimo del
+    proveedor).
+  - Si el costo menos el apoyo no es positivo, el precio mínimo es 0.
+- **Parámetro:** {{parametro:umbral_negociacion}} (Ajuste de criterios).
+- **Ejemplo:** costo 10.000, apoyo 500, objetivo 20 % y umbral 1 punto: 9.500 / 0,81 =
+  11.728,40, precio mínimo 11.729.
+- **Desde:** 2026-11-17. Decisión de BI: reglas de apoyos v2. El % Margen Garantizado usa su
+  margen como piso desde el 2026-11-23.
+
+## Margen con apoyo y sin apoyo {#apoyo-margen-con-y-sin-apoyo}
+
+- **Qué hace:** el margen sin apoyo compara el precio con el costo; el margen con apoyo descuenta
+  del costo el dinero del proveedor. Todos los cumplimientos (línea de cotización, línea de
+  pedido, filas de las listas) se juzgan con el margen con apoyo.
+- **Dónde aplica:** Cotizador › margen actual y nuevo; Validador de pedidos › margen con apoyo
+  de la línea; Actualización de listas y Listas principales › margen con apoyo.
+- **Cálculo:**
+  ```formula
+  margen sin apoyo = (precio − costo) / precio
+  margen con apoyo = (precio − (costo − apoyo)) / precio
+  parte del costo = apoyo / costo
+  margen con apoyo en el validador = margen del pedido + parte del costo × (1 − margen del pedido)
+  ```
+- **Excepciones:**
+  - El archivo de pedidos no trae costo: el validador lleva cada apoyo a una parte del costo y la
+    aplica al margen del pedido, así la unidad del apoyo (caja o unidad) nunca choca con la del
+    pedido.
+  - En el validador la línea debe llegar al margen exigido completo, sin umbral de negociación:
+    la Excepción margen mínimo autorizado JDH si el apoyo la trae; si no, el margen del propio
+    apoyo (el garantizado en un % Margen Garantizado); si no, el margen óptimo del producto.
+  - En el validador, salvo para los proveedores que liquidan a valor completo
+    ({{proveedores_liquidacion_completa}}), solo cuenta el descuento que trae la línea, hasta el
+    valor del apoyo y sin pasar del margen óptimo. El detalle está en
+    [Validador de pedidos](validador-pedidos.md).
+  - En el validador, una cantidad pedida menor que la mínima pactada en el apoyo no cumple. En
+    el Cotizador la línea solo avisa que el apoyo está condicionado.
+- **Ejemplo:** el de la regla [% Margen Garantizado](apoyos-proveedores.md#apoyo-margen-garantizado):
+  al precio óptimo 52.692, margen sin apoyo 1 − 48.741,19 / 52.692 = 7,50 % y margen con apoyo
+  1 − 41.991,78 / 52.692 = 20,31 %.
+- **Desde:** Sin fecha registrada.
+
+## Vigencia de un apoyo {#apoyo-vigencia}
+
+- **Qué hace:** un apoyo aplica desde su fecha de inicio hasta su fecha fin, las dos incluidas. Su
+  estado (vigente, programado, vencido) se calcula con la fecha de Bogotá cada vez que se lee.
+- **Dónde aplica:** Maestro de apoyos › estado y filtro por vencer; Cotizador › apoyos del día;
+  Validador de pedidos › apoyos a la fecha del pedido; Actualización de listas y Listas
+  principales › apoyos del día.
+- **Cálculo:**
+  ```formula
+  vigente = (sin fecha de inicio o inicio ≤ día) y (sin fecha fin o día ≤ fin)
+  por vencer = vigente y fecha fin ≤ el mismo día del mes siguiente
+  ```
+- **Excepciones:**
+  - Fecha fin vacía, «INDEFINIDO» o «UFN» = sin fin. Fecha de inicio vacía = desde siempre.
+  - El validador usa la fecha del pedido; si el archivo no la trae, la del día. Si ningún apoyo
+    vigente decide la línea y hay uno que la cubriría en otra fecha, la línea queda pendiente con
+    «Hay un apoyo para la línea, pero rige de … a …».
+  - Dos apoyos de la misma clase, proveedor, cliente, sucursal, grupo, referencia, bodega y
+    alcance no pueden estar vigentes el mismo día. Para cargar uno que cruza, el anterior se vence
+    el día antes o se anula.
+  - Un apoyo programado corta al anterior el día antes de empezar; la tarea corre todos los días a
+    las 00:05.
+  - Un apoyo con fecha fin vacía nunca está por vencer.
+- **Ejemplo:** consultado el 20 de noviembre, un apoyo que termina el 20 de diciembre está por
+  vencer; uno que termina el 21 de diciembre no.
+- **Desde:** 2026-11-17. Decisión de BI: reglas de apoyos v2 (sin cruces de vigencia). El filtro
+  por vencer y la tarea de las 00:05 rigen desde el 2026-11-20.
+
+## A quién aplica un apoyo {#apoyo-alcance}
+
+- **Qué hace:** un apoyo cubre una línea cuando coinciden el proveedor y todos los campos de
+  alcance que trae. Un campo vacío significa «todos».
+- **Dónde aplica:** Cotizador › apoyo de la línea; Validador de pedidos › apoyos de la línea;
+  Actualización de listas y Listas principales › apoyos de los clientes de la lista.
+- **Excepciones:**
+  - **Cliente:** NIT, NIT y sucursal, o grupo empresarial. Un apoyo de grupo vale para todo
+    cliente cuyo grupo en el maestro sea ese, también uno que entró después. Un apoyo de un solo
+    NIT nunca vale para el grupo.
+  - **Referencia:** vacía, cubre todo el portafolio del proveedor.
+  - **Regional, unidad de negocio y canal:** se comparan con el maestro de clientes (el canal
+    también con el del pedido). Mayúsculas, espacios y plurales no cuentan (RESTAURANTE cubre
+    RESTAURANTES). Si el cliente no está en el maestro, un apoyo restringido por regional o unidad
+    de negocio no aplica.
+  - **Bodega:** en el validador debe coincidir con la del pedido. En el Cotizador y en las listas
+    un apoyo de una sola bodega no se aplica: se muestra como candidato.
+  - **Bodegas promocionales** (grupo 23 de SIESA): un apoyo aplica en ellas solo si lo dice; si
+    no, el pedido de esa bodega va a su costo, sin apoyo.
+  - **Sucursal:** en el validador el archivo no trae sucursal, así que un apoyo de sucursal no
+    aplica. En el Cotizador aplica solo a una cotización por esa sucursal.
+  - **En revisión:** nunca se aplica en el Cotizador ni en las listas. En el validador, si cumple,
+    la línea queda pendiente con «el apoyo está pendiente de revisión».
+  - **Lista de precios:** un apoyo cubre la lista si cubre al menos a uno de sus clientes activos.
+- **Desde:** 2026-11-17. Decisión de BI: reglas de apoyos v2 (bodegas promocionales). Los apoyos
+  de grupo valen para todo el grupo desde el 2026-11-20.
+
+## Jerarquía por cliente {#apoyo-jerarquia-cliente}
+
+- **Qué hace:** entre los apoyos que cubren una línea, el nivel de cliente más específico deja
+  fuera a los demás: NIT-sucursal gana sobre NIT y NIT gana sobre grupo empresarial.
+- **Dónde aplica:** Cotizador › apoyo de la línea y candidatos; Validador de pedidos › apoyos de
+  la línea.
+- **Cálculo:**
+  ```formula
+  nivel: NIT-sucursal > NIT > grupo empresarial
+  ```
+- **Excepciones:**
+  - Los apoyos sin cliente (por canal, regional, unidad de negocio o para todos) no entran en la
+    jerarquía: siempre siguen compitiendo.
+  - En el Cotizador el apoyo que queda fuera se lista como candidato con «Hay un apoyo más
+    específico».
+- **Ejemplo:** una referencia con un apoyo del grupo y otro del NIT del cliente: se usa el del
+  NIT y el del grupo queda fuera.
+- **Desde:** 2026-11-24.
+
+## Qué apoyo gana cuando hay varios {#apoyo-prioridad}
+
+- **Qué hace:** los apoyos no se suman: cada línea se precia o se juzga con uno solo. Cuál, depende
+  del módulo.
+- **Dónde aplica:** Cotizador › apoyo aplicado; Validador de pedidos › apoyo que decide la línea;
+  Actualización de listas y Listas principales › apoyo aplicado.
+- **Excepciones:**
+  - **Cotizador:** gana el que trae más dinero por unidad de costo; en empate, el que dura más (sin
+    fecha fin cuenta como el que más). Una Excepción margen JDH solo aplica si ningún apoyo con
+    dinero cubre la línea. Los demás se listan con el motivo («Otro apoyo trae más dinero», «Hay
+    un apoyo con dinero»).
+  - **Actualización de listas y Listas principales:** se listan todos los apoyos de los clientes
+    de la lista con su precio mínimo y su precio óptimo, y se aplica el que deja el precio mínimo
+    más bajo. En empate, el de precio óptimo más bajo, luego el que trae más dinero y luego el
+    que dura más.
+  - **Validador de pedidos:** se revisan todos los que cubren la línea. La libera cualquier apoyo
+    vigente, no en revisión y con efecto que haga cumplir el margen; si varios cumplen, decide el
+    que más pasa del margen exigido. Un apoyo sin efecto (aporta 0) nunca libera una línea.
+- **Desde:** Sin fecha registrada.
+
+## Actividades descuento temporal {#apoyo-actividad-temporal}
+
+- **Qué hace:** son promociones con nombre que SIESA monta como descuento a pie de factura. Por
+  eso, en el validador solo cuentan con el descuento que trae la línea del pedido, para cualquier
+  proveedor.
+- **Dónde aplica:** Maestro de apoyos › clase Actividad descuento temporal; Validador de pedidos ›
+  margen con apoyo de la línea.
+- **Cálculo:**
+  ```formula
+  descuento sobre el precio neto = descuento de la línea / (1 − descuento de la línea)
+  apoyo que se reconoce = mínimo(apoyo sobre el precio neto, máximo(0, descuento sobre el precio neto))
+  ```
+- **Excepciones:**
+  - Solo se crean con % Apoyo en Costo, % Apoyo en Precio Lista, $ Apoyo en Costo o $ Apoyo en
+    Precio Lista.
+  - También los proveedores que liquidan a valor completo ({{proveedores_liquidacion_completa}})
+    pasan por esta regla con sus actividades temporales. El tope en el margen óptimo solo aplica a
+    los demás proveedores.
+  - Una línea sin descuento no recibe nada: sale como «Apoyo sin efecto: el pedido no trae el
+    descuento de la actividad temporal».
+  - El detalle de cómo el validador reconoce los apoyos está en
+    [Validador de pedidos](validador-pedidos.md).
+- **Ejemplo:** actividad de 1.000 sobre un precio bruto de 10.000. Un pedido con 6 % de descuento
+  reconoce 600; con 12 %, los 1.000 completos; sin descuento, nada.
+- **Desde:** 2026-12-14. Decisión de BI: las actividades temporales se reconocen solo por el
+  descuento que trae la línea, porque SIESA las lleva a pie de factura.
