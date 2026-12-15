@@ -146,6 +146,8 @@ class ModuleInfoResponse(BaseModel):
     # Only its default areas may have it (``area_slugs``).
     locked: bool = False
     area_slugs: list[str] = []
+    # Areas where it can never be switched on (the increase costs, not in ``comercial``).
+    excluded_areas: list[str] = []
 
 
 class ModuleStateResponse(BaseModel):
@@ -195,6 +197,7 @@ async def area_modules(
                 "configurable": m.configurable,
                 "locked": m.locked,
                 "area_slugs": list(m.area_slugs),
+                "excluded_areas": list(m.excluded_areas),
             }
             for m in MODULES
         ],

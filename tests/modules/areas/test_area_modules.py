@@ -45,6 +45,40 @@ async def test_a_locked_module_cannot_be_switched_on_elsewhere(areas, admin) -> 
     assert not state.is_enabled
 
 
+COST_VIEWS = ("productos-alzas", "productos-analisis-alzas", "productos-lotes-alzas")
+
+
+def test_the_increase_costs_are_never_on_in_comercial() -> None:
+    """2026-12-15: BI and Abastecimiento keep them; Comercial reads «Cambios de precio»."""
+
+    for key in COST_VIEWS:
+        assert is_enabled("bi", key) and is_enabled("abastecimiento", key)
+        assert not is_enabled("comercial", key)
+        # A row stored before the change does not switch it on.
+        assert not is_enabled("comercial", key, {"comercial": {key: AreaModule(True)}})
+        # Another area may still have it, as before.
+        assert is_enabled("cartera", key, {"cartera": {key: AreaModule(True)}})
+    assert is_enabled("comercial", "productos-cambios-precio")
+    assert not is_enabled("bi", "productos-cambios-precio")
+
+
+async def test_the_panel_refuses_the_increase_costs_in_comercial(areas, admin) -> None:
+    await areas.create_area(CreateAreaCommand(slug="comercial", name="Comercial"), admin)
+    role = await areas.create_role("comercial", "Director", admin)
+
+    for key in COST_VIEWS:
+        with pytest.raises(InvalidInputError, match="bloqueado"):
+            await areas.set_area_module("comercial", key, True, None, admin)
+        with pytest.raises(InvalidInputError, match="no está activo"):
+            await areas.set_role_permissions("comercial", role.id, [(key, "read")], admin)
+    await areas.set_role_permissions(
+        "comercial", role.id, [("productos-cambios-precio", "read")], admin
+    )
+    modules = {view.slug: view for view in await areas.area_modules(admin)}["comercial"].modules
+    assert not any(modules[key].is_enabled for key in COST_VIEWS)
+    assert modules["productos-cambios-precio"].is_enabled
+
+
 def test_only_maestros_takes_settings() -> None:
     # Kept in menu order, whatever order they come in.
     assert clean_module_config("maestros", {"masters": ["productos", " Clientes", "clientes"]}) == {
