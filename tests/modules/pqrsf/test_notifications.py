@@ -492,12 +492,13 @@ async def test_the_summary_is_sent_once_per_person_and_day() -> None:
 
 
 @pytest.mark.asyncio
-async def test_the_summary_says_so_when_nothing_is_left_open() -> None:
+async def test_no_summary_is_sent_when_nothing_is_left_open() -> None:
     env = Env()
+    closed = await env.new_case()
+    env.s.cases.cases[closed.id].status = env.s.finalizada
 
-    await env.service.run_daily_summary(MONDAY)
-
-    assert "No quedaron casos abiertos" in env.kinds(DAILY_SUMMARY)[0].body
+    assert await env.service.run_daily_summary(MONDAY) == 0
+    assert env.kinds(DAILY_SUMMARY) == []
 
 
 # --- Overdue reminder ---

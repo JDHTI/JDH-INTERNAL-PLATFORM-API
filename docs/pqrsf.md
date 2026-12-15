@@ -64,7 +64,7 @@ cadena con `0024_app_monitoring` (una sola cabeza). Pasan 831 pruebas y ruff.
 
 - **Base de prueba:** `internal_platform_pqrsf` tiene el maestro de productos cargado (27.792 productos) y un solo usuario.
 - **Base compartida:** `internal_platform` estaba en `0024_app_monitoring`. Con la `0028` ya se puede migrar.
-- **Correo (servidor `intranet.jdh.local`):** `PQRSF_NOTIFICATIONS_ENABLED=true` desde 2026-11-06 con `PQRSF_NOTIFY_REDIRECT=analista.ti@jdh.com.co`, así que todo lo que sale llega a esa dirección con el asunto `[PRUEBA para …]`. `MAIL_INTAKE_ENABLED` sigue apagado hasta desplegar el modo solo seguimiento (sección 7). Para escribirle a clientes reales hay que vaciar la redirección.
+- **Correo (servidor `intranet.jdh.local`):** `PQRSF_NOTIFICATIONS_ENABLED=true` desde 2026-11-06. Del 2026-11-06 al 2026-12-15 corrió con `PQRSF_NOTIFY_REDIRECT=analista.ti@jdh.com.co` (todo llegaba a esa dirección con el asunto `[PRUEBA para …]`). Desde el 2026-12-15 la redirección está vacía y cada correo llega a su destinatario real, clientes incluidos. Para volver a probar sin escribirle a nadie, se llena de nuevo y se recrea el contenedor `api`.
 
 ### Pendientes inmediatos
 
@@ -831,7 +831,7 @@ Todo sale desde `pqrsf@jdh.com.co` por una cola (`pqrsf_notifications`). Un work
 | Novedad caso (respuesta del proveedor) | Alguien la envía a mano desde el caso (sección 9) | Solicitante; sus respuestas no se siguen |
 | Certificados / documento del caso | Sección 10 | Solicitante |
 | Mensaje al proveedor | Sección 9 | Proveedor |
-| `daily_summary` (17:30) | Días hábiles | Miembros de Calidad: casos abiertos y vencidos |
+| `daily_summary` (17:30) | Días hábiles | Miembros de Calidad: casos abiertos y vencidos. Si no queda ningún caso abierto, no se envía |
 | `overdue_reminder` (07:30) | Días hábiles | Cada responsable con sus vencidos; los vencidos sin responsable, a Calidad |
 
 **Temporizadores:**

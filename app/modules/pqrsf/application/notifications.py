@@ -278,11 +278,15 @@ class NotificationService:
     async def run_daily_summary(self, today: date) -> int:
         """Queue the end-of-day summary for every member of the team.
 
+        A day that leaves no case open sends nothing.
+
         Returns:
             int: Emails queued.
         """
 
         open_cases = await self._cases(CaseFilters(open_only=True), today)
+        if not open_cases:
+            return 0
         overdue = [c for c in open_cases if c.is_overdue(today)]
         owners = await self.people.get_users(
             {c.assignee_user_id for c in open_cases if c.assignee_user_id}
