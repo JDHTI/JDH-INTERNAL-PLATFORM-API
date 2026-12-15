@@ -7,11 +7,20 @@ from app.modules.business_rules.domain.document import parse_document, validate_
 from app.modules.business_rules.domain.values import MARKERS
 from app.modules.business_rules.infrastructure.files import DEFAULT_ROOT
 
-FIRST_DOCUMENTS = {
+BI_DOCUMENTS = {
     "costos-y-margenes",
     "apoyos-proveedores",
-    "validador-pedidos",
+    "excepciones-margen",
+    "liquidacion-apoyos",
+    "cotizador",
+    "actualizacion-listas",
     "listas-principales",
+    "validador-pedidos",
+    "ajuste-criterios",
+    "presupuesto-comercial",
+    "maestro-vendedores",
+    "maestros",
+    "ventas-margenes",
 }
 
 
@@ -28,8 +37,8 @@ def test_the_rule_documents_are_valid() -> None:
     assert problems == [], "\n".join(problems)
 
 
-def test_the_first_documents_exist() -> None:
-    assert FIRST_DOCUMENTS <= {document.slug for document in _documents()}
+def test_every_bi_document_exists() -> None:
+    assert BI_DOCUMENTS <= {document.slug for document in _documents()}
 
 
 def test_every_document_has_rules() -> None:
