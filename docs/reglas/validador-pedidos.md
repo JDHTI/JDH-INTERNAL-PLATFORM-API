@@ -168,27 +168,40 @@ liberación automática) o **informa** (solo muestra un dato).
   detalle del pedido (margen con apoyo de cada línea).
 - **Cálculo:**
   ```formula
-  apoyo reconocido = mín(apoyo completo, descuento de la línea / (1 − descuento de la línea))
+  precio del pedido  = precio × (1 − descuento)   (venga el descuento en su campo o en el precio)
+  precio lista       = costo / (1 − margen óptimo del producto para el cliente)
+  precio negociado   = (costo − $ apoyo) / (1 − mínimo autorizado JDH del apoyo)
+                       sin mínimo autorizado: precio lista − $ apoyo
+  apoyos en % (sobre el costo o el precio lista):
+    no trasladado    = máx(0, precio del pedido − precio negociado) / precio lista
+    % reconocido     = máx(0, % del apoyo − no trasladado)
+  apoyos en valor (por unidad, costo neto, precio neto):
+    vendido por encima del precio negociado → el apoyo se pierde; si no, cuenta completo
   margen recompuesto = margen de la línea + apoyo reconocido
-  tope (proveedores que no liquidan completo): margen recompuesto ≤ margen óptimo
   ```
 - **Excepciones:**
   - Proveedores que liquidan completo ({{proveedores_liquidacion_completa}}): se reconoce el
-    apoyo completo aunque el pedido no traiga el descuento, y sin el tope del margen óptimo.
-  - Los demás proveedores: solo cuenta el descuento que el comercial montó en el pedido, hasta el
-    apoyo completo. Sin descuento, el apoyo no aporta.
-  - El descuento del reporte está sobre el precio bruto y el apoyo sobre el precio neto; por eso
-    se divide por (1 − descuento).
-  - Tope: el apoyo reconocido nunca lleva la línea por encima del margen óptimo del producto
-    para el cliente. Si la línea ya está por encima de ese margen, el apoyo no le suma nada.
+    apoyo completo, sea cual sea el precio al que se vendió.
+  - Los demás proveedores: solo cuenta lo que le llegó al cliente. Es la misma regla de la
+    [Liquidación de apoyos](liquidacion-apoyos.md), así que lo que el validador reconoce es lo
+    que después se le cobra al proveedor.
+  - Un % Margen Garantizado cuenta completo: el proveedor garantiza su margen a cualquier precio.
+  - Sin precio negociado (el apoyo no trae mínimo autorizado y el producto no tiene margen
+    óptimo), el apoyo cuenta completo.
+  - Un apoyo que se pierde sale como «Apoyo sin efecto» y la línea se decide por su margen.
   - Las actividades temporales tienen su propia regla:
     [Actividades temporales](validador-pedidos.md#validador-actividades-temporales).
 - **Parámetro:** proveedores que liquidan el apoyo completo, en Ajuste de criterios.
-- **Ejemplo:** apoyo de $1.000 sobre un precio bruto de $10.000. Con 6 % de descuento en el
-  pedido se reconocen $600; con 12 %, los $1.000; sin descuento, nada. Si el proveedor liquida
-  completo, se reconocen los $1.000 en los tres casos.
-- **Desde:** 2026-12-14. Decisión de BI: los proveedores que no liquidan completo solo reconocen
-  lo que el comercial montó en el pedido, y nunca por encima del margen óptimo.
+- **Ejemplo:**
+  - Apoyo del 30 % sobre el precio lista, y al cliente le llegó el 28 %: el proveedor reconoce
+    el 28 %.
+  - Apoyo en valor con precio negociado de $14.800, vendido a $15.000: el apoyo de ese ítem se
+    pierde.
+  - PV-02633539, referencia 13953 (McCain): 24 % sobre el costo de $30.031 con mínimo autorizado
+    de 16,91 %. El precio negociado es $27.467,22; vendido a $27.467 sin descuento, cuenta
+    completo y la línea queda en 16,91 %.
+- **Desde:** 2026-12-14 para los proveedores que liquidan completo. Desde 2026-12-15, decisión de
+  BI: los demás proveedores se validan por precio y no por el campo de descuento.
 
 ## Actividades temporales {#validador-actividades-temporales}
 
@@ -258,11 +271,13 @@ liberación automática) o **informa** (solo muestra un dato).
   alcanza su margen; si lo alcanza, libera por su margen, no por el apoyo.
 - **Dónde aplica:** Validador de pedidos › detalle del pedido (detalle «Apoyo sin efecto»).
 - **Excepciones:**
-  - Es sin efecto un costo apoyado por encima del costo de hoy, un apoyo con valor 0, o un apoyo
-    que solo cuenta con el descuento del pedido cuando la línea no trae descuento.
+  - Es sin efecto un costo apoyado por encima del costo de hoy, un apoyo con valor 0, una
+    actividad temporal cuando la línea no trae descuento, o un apoyo de un proveedor que no
+    liquida completo cuando el ítem se vendió por encima del precio negociado.
   - Un % Margen Garantizado que no paga nada (su margen garantizado no supera el mínimo del
     proveedor) no es sin efecto: la línea se compara igual contra el margen garantizado.
-- **Desde:** 2026-11-18. Decisión de BI. El caso del pedido sin descuento rige desde 2026-12-14.
+- **Desde:** 2026-11-18. Decisión de BI. El caso de la actividad sin descuento rige desde
+  2026-12-14 y el del precio negociado desde 2026-12-15.
 
 ## Producto con margen 100 % {#validador-margen-100}
 
@@ -336,6 +351,8 @@ liberación automática) o **informa** (solo muestra un dato).
   - Si varios apoyos se cumplen, se muestra el de mayor holgura sobre su objetivo; si ninguno se
     cumple, el más cercano.
   - Un apoyo sin efecto nunca es el que cumple: la línea se decide por su margen.
+  - Los precios van en pesos enteros: una línea vendida a menos de $1 por debajo del precio que
+    alcanza el objetivo del apoyo lo cumple (desde 2026-12-15).
   - Los márgenes se comparan con seis decimales, para que un margen igual al objetivo no falle
     por redondeo.
   - Después de esto, una línea lista a la que le falta el impuesto al licor pasa a pendiente.

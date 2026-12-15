@@ -31,43 +31,66 @@ def test_a_full_value_supplier_counts_the_whole_support_without_discount() -> No
     assert result.effective_margin_pct == D("0.145000")
 
 
-def test_another_supplier_without_the_discount_gets_nothing() -> None:
-    result = decide(False)
+def test_another_supplier_counts_the_support_by_price_not_by_discount() -> None:
+    # BI, 2026-12-15: the price tells. Cost 1, list 1,25 (20 % optimal), negotiated 1,20; sold
+    # at 1,1111 (10 % margin): the customer got it all, with or without the discount field.
+    without = decide(False)
+    with_field = decide(False, discount_pct=D("0.02"))
 
-    assert result.status == "pendiente_validacion"
-    assert result.effective_margin_pct == D("0.100000")
-    assert "no trae el descuento" in result.detail
-    assert result.checks[0].no_effect is True
-
-
-def test_another_supplier_counts_the_discount_the_order_carries() -> None:
-    # 2 % off the gross price is 2 / 98 of the net price: 10 % + 2,0408 % = 12,0408 %.
-    partial = decide(False, discount_pct=D("0.02"))
-
-    assert partial.effective_margin_pct == D("0.120408")
-    assert partial.reason == "no_cumple_acuerdo"
-    assert "trae 2,00 % de descuento" in partial.detail
+    assert without.reason == "cumple_con_apoyo"
+    assert without.effective_margin_pct == D("0.145000")
+    assert with_field.effective_margin_pct == D("0.145000")
 
 
-def test_a_discount_over_the_support_counts_only_the_support() -> None:
-    # 10 % off is 11,1 % of the net price, more than the 4,5 % support.
-    result = decide(False, discount_pct=D("0.10"))
+def test_a_percent_support_counts_the_points_the_customer_got() -> None:
+    # 30 % over the list price (1,25): negotiated at 0,875 of the cost. Sold at 0,90 the
+    # customer got 28 %: the supplier pays 28 %, not 30 %.
+    thirty = agreement(
+        calc_method="pct_precio_lista", supplier_value=D("0.30"), dwh_unit_cost=D("100")
+    )
+
+    result = decide(False, support=thirty, margin_pct=D("-0.111111"))
+
+    assert "el cliente recibió 28,00 % de 30,00 %" in result.detail
+    assert result.effective_margin_pct == D("0.277778")
+    # A full-value supplier pays the 30 % whatever the price: 0,375 x 1,1111 = 41,67 points.
+    assert decide(True, support=thirty, margin_pct=D("-0.111111")).effective_margin_pct == D(
+        "0.305556"
+    )
+
+
+def test_a_money_support_is_lost_above_the_negotiated_price() -> None:
+    # Net cost 90 on a cost of 100 with JDH's 10 % minimum: negotiated price = cost exactly.
+    net = agreement(
+        calc_method="costo_neto",
+        supplier_value=D("90"),
+        reference_cost=D("100"),
+        supported_margin_pct=D("0.10"),
+    )
+
+    at_price = decide(False, support=net, margin_pct=D("0"))
+    above = decide(False, support=net, margin_pct=D("0.10"))
+
+    assert at_price.reason == "cumple_con_apoyo"
+    assert at_price.effective_margin_pct == D("0.100000")
+    assert above.checks[0].no_effect is True
+    assert "se pierde el apoyo" in above.checks[0].detail
+    assert above.effective_margin_pct == D("0.100000")
+    # The full-value suppliers keep it.
+    assert decide(True, support=net, margin_pct=D("0.10")).effective_margin_pct == D("0.190000")
+
+
+def test_a_line_sold_less_than_a_peso_below_the_supported_price_meets_it() -> None:
+    # PV-02633539, 13953 (McCain): 24 % on the cost with a 16,9067 % minimum. Supported price
+    # $27.467,22; sold at $27.467 without discount.
+    mccain = agreement(supplier_value=D("0.24"), supported_margin_pct=D("0.169067"))
+
+    result = decide(
+        False, support=mccain, unit_price=D("27467"), quantity=D("12"), margin_pct=D("-0.093344")
+    )
 
     assert result.reason == "cumple_con_apoyo"
-    assert result.effective_margin_pct == D("0.145000")
-
-
-def test_the_supplier_never_pays_past_the_optimal_margin() -> None:
-    # 15 % of the cost is 13,5 % of the net price: 23,5 % would pass the 20 % optimal.
-    big = agreement(supplier_value=D("0.15"), target_margin_pct=D("0.14"))
-
-    capped = decide(False, support=big, discount_pct=D("0.20"))
-    full = decide(True, support=big, discount_pct=D("0.20"))
-
-    assert capped.effective_margin_pct == D("0.200000")
-    assert "hasta el margen óptimo 20,00 %" in capped.detail
-    # The full-value suppliers are not capped.
-    assert full.effective_margin_pct == D("0.235000")
+    assert result.effective_margin_pct == D("0.169059")
 
 
 TEMPORARY = agreement(

@@ -342,9 +342,9 @@ cambia cuando hay un apoyo.
     la Excepción margen mínimo autorizado JDH si el apoyo la trae; si no, el margen del propio
     apoyo (el garantizado en un % Margen Garantizado); si no, el margen óptimo del producto.
   - En el validador, salvo para los proveedores que liquidan a valor completo
-    ({{proveedores_liquidacion_completa}}), solo cuenta el descuento que trae la línea, hasta el
-    valor del apoyo y sin pasar del margen óptimo. El detalle está en
-    [Validador de pedidos](validador-pedidos.md).
+    ({{proveedores_liquidacion_completa}}), solo cuenta lo que le llegó al cliente según el precio
+    del pedido frente al precio negociado del apoyo. Las actividades temporales cuentan con el
+    descuento de la línea. El detalle está en [Validador de pedidos](validador-pedidos.md).
   - En el validador, una cantidad pedida menor que la mínima pactada en el apoyo no cumple. En
     el Cotizador la línea solo avisa que el apoyo está condicionado.
 - **Ejemplo:** el de la regla [% Margen Garantizado](apoyos-proveedores.md#apoyo-margen-garantizado):

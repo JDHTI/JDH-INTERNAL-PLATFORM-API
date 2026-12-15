@@ -188,10 +188,10 @@ class BranchRule:
 class SettlementSupplier:
     """A supplier that settles its supports at their full value (BI, 2026-12-14).
 
-    The order validator recomposes a line of these suppliers (Unilever, Familia, Kimberly)
-    with the whole support, whether the order carries the discount or not. Any other supplier
-    pays only the discount the order carries, up to the support, and never past the product's
-    optimal margin (see ``order_validation.domain.rules.recognized_share``).
+    The order validator recomposes a line of these suppliers (Familia, Kimberly since
+    2026-12-15) with the whole support, whatever the price it was sold at. Any other supplier
+    pays only what reached the customer: the order's price against the negotiated price (see
+    ``order_validation.domain.rules.transferred_support``).
     """
 
     supplier_code: str
