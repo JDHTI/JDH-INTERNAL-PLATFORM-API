@@ -26,6 +26,8 @@ REASONS = (
     "precio_libre",  # the warehouse's average cost is 0 or 1: the price is not checked
     "margen_100_con_existencias",  # 100 % margin, but the warehouse has stock: releasable
     "falta_impuesto_licor",  # it complies, but the product's liquor tax is missing in the line
+    # a discount while the reference's temporary activity is not in force (2026-12-15)
+    "descuento_mal_montado",
     "acuerdo_en_revision",  # it would comply, but the agreement still has data issues
     "no_cumple_acuerdo",  # there is an agreement and the order does not meet it
     "acuerdo_no_evaluable",  # there is an agreement, but it cannot be checked per order
@@ -48,6 +50,7 @@ REASON_LABELS = {
     "precio_libre": "Costo 0 o 1: precio libre",
     "margen_100_con_existencias": "Margen 100 % con existencias",
     "falta_impuesto_licor": "Falta el impuesto al licor",
+    "descuento_mal_montado": "Retenido por descuento mal montado",
     "acuerdo_en_revision": "Apoyo pendiente de revisión",
     "no_cumple_acuerdo": "No cumple las condiciones del apoyo",
     "acuerdo_no_evaluable": "Apoyo no evaluable por pedido",

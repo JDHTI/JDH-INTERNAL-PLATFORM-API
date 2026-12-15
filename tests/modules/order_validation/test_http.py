@@ -128,7 +128,7 @@ def test_bad_files_are_422_with_a_spanish_detail(client) -> None:
 def test_permissions_catalogs_and_outsiders(client) -> None:
     assert client.get(f"{BASE}/permissions").json() == {"can_manage": True}
     catalogs = client.get(f"{BASE}/catalogs").json()
-    assert len(catalogs["reasons"]) == 12 and catalogs["statuses"][0]["label"]
+    assert len(catalogs["reasons"]) == 13 and catalogs["statuses"][0]["label"]
     assert [item["value"] for item in catalogs["alerts"]] == [
         "margen_100",
         "bajo_objetivo",
