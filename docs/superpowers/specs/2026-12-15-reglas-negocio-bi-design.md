@@ -34,8 +34,11 @@ formato común.
   - De los que comparte con Abastecimiento, solo Ventas y márgenes y los de Productos.
   - Inventarios, ODC pendientes y Compras ingresadas no aplican todavía.
   - Los módulos que solo tiene Abastecimiento entran después.
-- **Barra lateral, en todas las áreas:** primero van los módulos propios del área. «Operación» y
-  «Documentación», que son secundarios, van al final.
+- **Barra lateral, en todas las áreas:** primero van los módulos propios del área.
+  - «Operación» y «Documentación» quedan al final como **módulos del sistema**: los que no son
+    requerimiento de ningún área. Al inicio son Proyectos y Gestor documental.
+  - Los módulos de un área que hoy están en «Operación» se reclasifican en secciones del área
+    (decisión del usuario, 2026-12-15).
 - **Revisión:** BI revisa después de publicar. Los ajustes se hacen en PR siguientes, sin
   bloquear la publicación.
 
@@ -211,20 +214,30 @@ Si Ajuste de criterios no responde, se muestra el valor por defecto del código 
 
 - **Ruta y navegación.** Ruta `/<area>/reglas-negocio`, categoría «Documentación», icono de
   libro.
-- **Orden de la barra lateral, en todas las áreas** (decisión del usuario: primero los módulos
-  propios del área, y Operación y Documentación al final):
-  1. Las secciones con al menos un módulo **propio** del área, en el orden de
-     `MODULE_CATEGORIES`. Un módulo es propio si el área está entre sus áreas por defecto en el
-     catálogo de la API.
-  2. Las secciones que solo tienen módulos prestados de otra área, en el mismo orden.
-  3. «Documentación», siempre de última.
-  - En `MODULE_CATEGORIES`, «Operación» pasa a estar justo antes de «Documentación». Así queda
-    al final de su grupo.
-  - **Mi decisión:** en un área donde «Operación» tiene módulos propios, queda en el grupo 1 y
-    al final de ese grupo, para que esos módulos no se vayan al fondo. Pasa en Calidad con
-    PQRSF y Planes de acción, en Comercial con Mapa comercial y en TI con Proyectos.
-  - Las áreas por defecto de cada módulo vienen de la API. Si `my_modules` o el catálogo de
-    áreas todavía no las exponen, la API las agrega en el PR 1.
+- **Barra lateral, en todas las áreas.** Primero los módulos propios del área. «Operación» y
+  «Documentación» quedan al final como secciones de los **módulos del sistema**, los que no son
+  requerimiento de ningún área.
+  - En `MODULE_CATEGORIES`, «Operación» pasa a estar justo antes de «Documentación». No hace
+    falta un orden distinto por área.
+  - Los módulos de un área que hoy están en «Operación» o «Documentación» se reclasifican así
+    (propuesta mía, sujeta al usuario):
+
+  | Módulo (área) | Sección hoy | Sección nueva |
+  |---|---|---|
+  | Proyectos (TI, del sistema) | Operación | Operación |
+  | Gestor documental (todas, del sistema) | Documentación | Documentación |
+  | Rutas de formación (todas) | Documentación | Documentación |
+  | Reglas de negocio (BI, nuevo) | — | Documentación |
+  | PQRSF, Planes de acción, Auditorías (Calidad) | Operación | Sistema de gestión |
+  | Mapa comercial (Comercial) | Operación | Gestión comercial |
+  | Solicitudes de soporte, Inventario de equipos (TI) | Operación | Soporte TI (nueva) |
+  | Pagos a proveedores, Conciliación bancaria (Tesorería) | Operación | Tesorería (nueva) |
+  | Cuentas por cobrar, Acuerdos de pago (Cartera) | Operación | Cartera (nueva) |
+  | Causación, Cierres mensuales (Contabilidad) | Operación | Contabilidad (nueva) |
+  | Campañas, Material POP (Mercadeo) | Operación / Documentación | Mercadeo (nueva) |
+
+  - Las secciones nuevas van antes de «Reportes» en `MODULE_CATEGORIES`. Las de Tesorería,
+    Cartera, Contabilidad y Mercadeo hoy solo tienen filas «Próximamente».
 - **Diseño:**
   - **A la izquierda:** el índice de documentos, con sus reglas desplegables.
   - **Arriba:** un buscador que filtra por título y texto en todas las reglas. La página carga
