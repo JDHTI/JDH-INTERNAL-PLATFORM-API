@@ -97,6 +97,14 @@ servicio con un `PermissionPolicy(areas, área, módulo)` inyectado desde
 la API y en la UI está en la skill
 [`modulo-con-permisos`](../.claude/skills/modulo-con-permisos/SKILL.md).
 
+## Reglas de negocio
+
+Si un cambio toca una regla de un módulo de BI, en el mismo PR se actualiza su ficha en
+`docs/reglas/`: qué hace, dónde aplica, el cálculo, las excepciones y desde cuándo. Esos
+documentos son los que BI lee en «Reglas de negocio», y deben decir lo que hace el código. El
+formato está en [`business-rules.md`](business-rules.md), y
+`tests/modules/business_rules/test_content.py` lo valida.
+
 ## Modelos y Alembic
 
 Importa los modelos del módulo desde un registro controlado antes de generar
