@@ -48,12 +48,15 @@ El registro está en `app/modules/jobs/domain/registry.py` y el trabajo de cada 
   solo en los días en que corre su secuencia.
 - **A hora fija (`scheduled`).** Una tarea sin secuencia y con hora (`at` en el registro y en
   `GET /jobs`) corre todos los días a esa hora local. Si la API arranca después de esa hora y la
-  tarea no ha corrido desde entonces, corre al arrancar. Hoy son dos:
+  tarea no ha corrido desde entonces, corre al arrancar. Hoy son estas:
   - `supplier-supports-rollover`, a las 00:05;
   - `quotations-stale-drafts`, a las 00:15 (2026-11-23): borra por completo las cotizaciones de
     cliente en borrador que nunca se enviaron a validación (`confirmed_at` vacío) y tienen más de
     30 días de creadas. Una que se envió y volvió a borrador no se borra. Las actualizaciones de
-    lista nunca entran.
+    lista nunca entran;
+  - `notifications-purge`, a las 00:25 (2026-12-14): borra de forma definitiva de las campanas lo
+    que cada persona eliminó y lo que leyó hace más de 30 días, y después los avisos que ya nadie
+    conserva, con su adjunto (`docs/notifications.md`).
 - **Al arrancar (`startup`).** Cierra como fallidas las corridas que un proceso detenido dejó abiertas,
   y corre lo que tenga datos más frescos que su último éxito.
 - **A mano (`manual`).** `POST /jobs/{key}/run`.

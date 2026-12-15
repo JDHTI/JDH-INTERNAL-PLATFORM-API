@@ -27,16 +27,63 @@ carga de la ingesta y los mismos nombres de campo en la campana.
    - `EMPLEADOS` toma ids de empleado.
    - `GET /notifications/ingest/audiences` lista las sedes y las áreas con su tamaño, para el editor de
      Strapi.
-6. **Personas sin empleado.** Un invitado o el usuario de desarrollo tienen la campana vacía.
+6. **Personas sin empleado.** Un invitado o el usuario de desarrollo no reciben las de Strapi.
+
+## Avisos de la plataforma (campana del espacio de trabajo)
+
+Los módulos avisan a otras áreas con `NotificationService.notify(tipo, ...)` (fuente `PLATAFORMA`).
+- **Tipos.** Están en código, en `notifications/domain/catalog.py`. Cada tipo dice qué áreas lo
+  reciben por defecto y qué páginas abre.
+- **Destinatarios.** En cada área, las personas activas que pueden leer uno de los módulos del tipo.
+  Quien hizo la acción no lo recibe, y una persona en dos áreas lo recibe una sola vez.
+- **Ruteo.** TI podrá cambiar las áreas (tablas `notification_routes` y `notification_type_settings`).
+  Sin una fila, aplica el valor por defecto del catálogo.
+- **Hoy hay un tipo:** `costos.alza-aprobada`, que se envía al aprobar un alza de proveedor
+  (`docs/costos.md`). Por defecto va a Comercial.
+- **Tiempo real.** `WS /notifications/live` empuja `notification.created`, `notification.read` y
+  `notification.dismissed` a las pestañas abiertas. `ambito=workspace|general` separa las dos
+  campanas.
+
+## Cuánto dura una notificación (2026-12-14)
+
+Aplica a las dos campanas:
+- **No leída:** se queda hasta que la persona la lea o la elimine.
+- **Leída:** sale de la campana 30 días después de leída.
+- **Eliminar:** puede ser una sola, todas las leídas o, con `todas=true`, la campana completa con
+  las no leídas incluidas. Desaparece de inmediato y no vuelve.
+- **Purga diaria:** el job `notifications-purge` (00:25, `docs/jobs.md`) borra de forma definitiva:
+  - las filas eliminadas y las leídas hace más de 30 días;
+  - los avisos enviados que ya nadie conserva, con su adjunto. Un aviso con menos de un día de
+    creado se espera, porque sus destinatarios pueden estar entrando todavía.
+  - Una programada que aún no sale nunca se borra.
+
+Como la purga corre una vez al día, una leída puede verse hasta 31 días.
+
+## Notificaciones de prueba de TI (temporal, 2026-12-14)
+
+Sirven para probar la campana, el tiempo real y el push:
+- **Envío.** Un administrador de la plataforma manda un título, un mensaje y un adjunto opcional a
+  todas las personas activas de un área. Por defecto también le llega a quien la envía
+  (`incluirme`).
+- **Formato.** Son avisos `PLATAFORMA` de tipo `ti.prueba`, que no están en el catálogo ni en el
+  ruteo.
+- **Adjunto.** Admite los mismos archivos que el soporte de un alza: PDF, imagen, Excel o Word, de
+  hasta 10 MB, con antivirus. Se guarda en `notificaciones/{id}/adjunto` del bucket. Solo lo
+  descargan quienes tienen la notificación en su campana.
 
 ## Endpoints (`/api/v1/notifications`)
 
 | Método y ruta | Quién | Respuesta |
 | --- | --- | --- |
-| `GET` (`page`, `pageSize` 1–50, `soloNoLeidas`) | autenticado | `{items: [{id, titulo, resumen, href, fuente, leida, creada_en}], total, page, pageSize, no_leidas}` |
-| `GET /count` | autenticado | `{no_leidas}` |
+| `GET` (`page`, `pageSize` 1–50, `soloNoLeidas`, `ambito`) | autenticado | `{items: [{id, titulo, resumen, href, fuente, tipo, datos, leida, creada_en}], total, page, pageSize, no_leidas}` |
+| `GET /count` (`ambito`) | autenticado | `{no_leidas}` |
 | `PATCH /{id}/read` | autenticado | 204 |
-| `PATCH /read` | autenticado | 204; marca todas |
+| `PATCH /read` (`ambito`) | autenticado | 204; marca todas |
+| `DELETE /{id}` | autenticado | 204; la quita de la campana de quien llama |
+| `DELETE` (`ambito`, `todas`) | autenticado | 204; quita las leídas o, con `todas=true`, todas |
+| `GET /{id}/attachment` (`inline`) | quien la tiene en su campana | el archivo; 404 si no es suya o no tiene adjunto |
+| `POST /test` (multipart: `area`, `titulo` ≤200, `mensaje` ≤500, `incluirme`, `adjunto?`) | administrador | `{id, area, destinatarios}`; 403, 404 si el área no existe, 422 |
+| `WS /live` | autenticado | campanas en tiempo real |
 | `GET /push/public-key` | autenticado | `{clave}`; `null` si push está apagado |
 | `POST /push/subscriptions` | autenticado | 204. Recibe `{endpoint, p256dh, auth, expirationTime?}` |
 | `DELETE /push/subscriptions?endpoint=` | autenticado | 204 |
@@ -44,6 +91,8 @@ carga de la ingesta y los mismos nombres de campo en la campana.
 | `GET /ingest/audiences` | Strapi (secreto) | `{sedes: [{id, nombre, empleados}], areas: [{nombre, empleados}]}` |
 
 `href` lleva a la página de la vista general: `/noticias/{slug}`, `/eventos/{slug}` o `/perfil`.
+En un aviso de la plataforma, `href` es la página del módulo de cada persona y `datos` trae los
+valores del aviso. Si hay adjunto, `datos.adjunto` trae `{nombre, tipo, tamano}`.
 
 ## Push
 

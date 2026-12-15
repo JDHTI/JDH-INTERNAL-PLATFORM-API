@@ -15,6 +15,7 @@ from app.core.errors import ConflictError, InvalidInputError
 from app.modules.notifications.application.live import NotificationLive
 from app.modules.notifications.application.service import NotificationService
 from app.modules.notifications.domain.entities import FeedItem, PushSubscription, Routing, Status
+from tests.modules.costs.fakes import FakeGuard, FakeStorage
 
 NOW = datetime(2026, 11, 4, 15, 0, tzinfo=UTC)
 
@@ -242,11 +243,31 @@ class FakeRepository:
             if row.read_at is None and notification_id in (None, row.notification_id):
                 row.read_at = now
 
-    async def dismiss(self, person, notification_id, sources, now):
+    async def purge(self, read_before, orphaned_before):
+        kept = [
+            row
+            for row in self.rows
+            if row.dismissed_at is None and (row.read_at is None or row.read_at >= read_before)
+        ]
+        removed = len(self.rows) - len(kept)
+        self.rows = kept
+        held = {row.notification_id for row in kept}
+        orphans = [
+            n
+            for n in self.notifications.values()
+            if n.status in (Status.ENVIADA, Status.CANCELADA)
+            and n.created_at < orphaned_before
+            and n.id not in held
+        ]
+        for notification in orphans:
+            del self.notifications[notification.id]
+        return removed, orphans
+
+    async def dismiss(self, person, notification_id, sources, now, include_unread=False):
         removed = 0
         for row in self._open(person, sources):
             wanted = (
-                row.read_at is not None
+                (include_unread or row.read_at is not None)
                 if notification_id is None
                 else row.notification_id == notification_id
             )
@@ -257,6 +278,10 @@ class FakeRepository:
 
     async def routing(self, type_key):
         return self.routes.get(type_key)
+
+    async def received(self, person, notification_id):
+        mine = [row for row in self._open(person, None) if row.notification_id == notification_id]
+        return self.notifications[notification_id] if mine else None
 
     async def unread_by_source(self, person):
         counts: dict = {}
@@ -331,6 +356,7 @@ class World:
         self.areas = FakeAreas()
         self.channel = FakeChannel()
         self.live = NotificationLive(self.channel, max_per_user=2)
+        self.storage = FakeStorage()
         self.now = NOW
         self.service = NotificationService(
             self.repository,
@@ -339,6 +365,8 @@ class World:
             self.areas,
             self.live,
             clock=lambda: self.now,
+            storage=self.storage,
+            guard=FakeGuard(),
         )
 
 

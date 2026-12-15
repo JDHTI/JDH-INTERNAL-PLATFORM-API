@@ -16,6 +16,7 @@ from tests.modules.notifications.conftest import World
 BASE = "/api/v1/notifications"
 SECRET = "s" * 40
 ANA = principal("ana@jdh.com.co")
+ADMIN = principal("ti@jdh.com.co", admin=True)
 
 
 @pytest.fixture
@@ -128,6 +129,36 @@ def test_the_workspace_bell_shows_platform_notices_and_removes_them(client) -> N
     general = test_client.get(BASE, params={"ambito": "general"}).json()["items"][0]
     assert test_client.delete(f"{BASE}/{general['id']}").status_code == 204
     assert test_client.get(BASE).json()["total"] == 0
+
+
+def test_ti_sends_a_test_notice_with_an_attachment(client) -> None:
+    test_client, world = client
+    world.areas.area("comercial", (ANA.user_id, None))
+    form = {"area": "comercial", "titulo": "Prueba", "mensaje": "Hola"}
+    attachment = {"adjunto": ("circular.pdf", b"%PDF-1.7 x", "application/pdf")}
+
+    refused = test_client.post(f"{BASE}/test", data=form, files=attachment)
+    test_client.app.dependency_overrides[get_current_principal] = lambda: ADMIN
+    sent = test_client.post(f"{BASE}/test", data=form, files=attachment)
+    missing = test_client.post(f"{BASE}/test", data={**form, "area": "otra"})
+    test_client.app.dependency_overrides[get_current_principal] = lambda: ANA
+
+    assert refused.status_code == 403 and missing.status_code == 404
+    assert sent.status_code == 200
+    assert sent.json()["area"] == "comercial" and sent.json()["destinatarios"] == 2
+    item = test_client.get(BASE, params={"ambito": "workspace"}).json()["items"][0]
+    assert item["tipo"] == "ti.prueba" and item["resumen"] == "Hola"
+    assert item["datos"]["adjunto"]["nombre"] == "circular.pdf"
+    download = test_client.get(f"{BASE}/{item['id']}/attachment", params={"inline": True})
+    assert download.status_code == 200 and download.content == b"%PDF-1.7 x"
+    assert download.headers["content-type"] == "application/pdf"
+    assert download.headers["content-disposition"].startswith("inline;")
+    # Unread: only emptying the whole bell takes it.
+    assert test_client.delete(BASE, params={"ambito": "workspace"}).status_code == 204
+    assert test_client.get(f"{BASE}/{item['id']}/attachment").status_code == 200
+    emptied = test_client.delete(BASE, params={"ambito": "workspace", "todas": True})
+    assert emptied.status_code == 204
+    assert test_client.get(f"{BASE}/{item['id']}/attachment").status_code == 404
 
 
 def test_push_subscriptions(client) -> None:

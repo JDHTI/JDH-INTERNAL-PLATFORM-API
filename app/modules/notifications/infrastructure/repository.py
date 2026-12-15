@@ -383,6 +383,7 @@ class SqlAlchemyNotificationRepository:
         notification_id: UUID | None,
         sources: tuple[Source, ...] | None,
         now: datetime,
+        include_unread: bool = False,
     ) -> int:
         """Take one notification, or every read one, out of a person's bell.
 
@@ -391,6 +392,8 @@ class SqlAlchemyNotificationRepository:
             notification_id (UUID | None): The notification; ``None`` for every read one.
             sources (tuple[Source, ...] | None): Only these sources (one bell).
             now (datetime): Removal instant.
+            include_unread (bool): With ``None`` as the notification, the unread ones too
+                (the whole bell).
 
         Returns:
             int: How many were removed.
@@ -398,13 +401,69 @@ class SqlAlchemyNotificationRepository:
 
         conditions = self._mine(person, sources)
         if notification_id is None:
-            conditions.append(_R.read_at.is_not(None))
+            if not include_unread:
+                conditions.append(_R.read_at.is_not(None))
         else:
             conditions.append(_R.notification_id == notification_id)
         async with self.database.session_factory() as session:
             result = await session.execute(update(_R).where(*conditions).values(dismissed_at=now))
             await session.commit()
             return int(result.rowcount or 0)
+
+    async def purge(
+        self, read_before: datetime, orphaned_before: datetime
+    ) -> tuple[int, list[Notification]]:
+        """Delete for good what left the bells, in one transaction.
+
+        First the rows a person removed and the ones read before ``read_before``; then the
+        notifications left without any recipient that were sent (or cancelled) and created
+        before ``orphaned_before``. A scheduled one keeps waiting for its time.
+
+        Args:
+            read_before (datetime): A read row older than this goes.
+            orphaned_before (datetime): A notification without recipients created before
+                this goes (the margin keeps one whose recipients are being added).
+
+        Returns:
+            tuple[int, list[Notification]]: Rows deleted and the notifications deleted.
+        """
+
+        async with self.database.session_factory() as session, session.begin():
+            rows = await session.execute(
+                delete(_R).where(or_(_R.dismissed_at.is_not(None), _R.read_at < read_before))
+            )
+            orphans = (
+                await session.scalars(
+                    select(_N).where(
+                        _N.status.in_([Status.ENVIADA.value, Status.CANCELADA.value]),
+                        _N.created_at < orphaned_before,
+                        ~select(_R.id).where(_R.notification_id == _N.id).exists(),
+                    )
+                )
+            ).all()
+            if orphans:
+                await session.execute(delete(_N).where(_N.id.in_([n.id for n in orphans])))
+            return int(rows.rowcount or 0), [_notification(model) for model in orphans]
+
+    async def received(self, person: Person, notification_id: UUID) -> Notification | None:
+        """The notification, when it is in the person's bell (not removed).
+
+        Args:
+            person (Person): The person.
+            notification_id (UUID): The notification.
+
+        Returns:
+            Notification | None: The notification; ``None`` when it is not theirs.
+        """
+
+        async with self.database.session_factory() as session:
+            model = await session.scalar(
+                select(_N)
+                .join(_R, _R.notification_id == _N.id)
+                .where(*self._mine(person, None), _R.notification_id == notification_id)
+                .limit(1)
+            )
+            return _notification(model) if model else None
 
     async def routing(self, type_key: str) -> Routing | None:
         """Where TI sends a type of notice.
