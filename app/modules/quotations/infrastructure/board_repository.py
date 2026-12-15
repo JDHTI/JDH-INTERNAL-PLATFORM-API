@@ -29,6 +29,7 @@ from app.modules.quotations.domain.board import (
     NO_LIST_PRICE,
     NOT_LISTED,
     TARGET_TOLERANCE,
+    UNDER_THRESHOLD,
     BoardFilter,
     BoardKey,
     BoardRow,
@@ -122,6 +123,19 @@ def _stable(variation: Decimal) -> ColumnElement[bool]:
     )
 
 
+def _under_threshold(variation: Decimal) -> ColumnElement[bool]:
+    """A new price, not loaded, less than ``variation`` of the current one away from it,
+    either way (:data:`UNDER_THRESHOLD`). It compares the prices, not the stored
+    ``variation_pct``, the way :func:`_up` does."""
+
+    return and_(
+        L.load_id.is_(None),
+        L.new_price.is_not(None),
+        L.last_price > 0,
+        func.abs(L.new_price - L.last_price) < L.last_price * variation,
+    )
+
+
 def _chip_conditions(variation: Decimal) -> dict[str, ColumnElement[bool]]:
     up = _up(variation)
     return {
@@ -140,6 +154,7 @@ def _chip_conditions(variation: Decimal) -> dict[str, ColumnElement[bool]]:
             L.is_active,
             or_(L.below_target, L.cost.is_(None), L.problems.contains(["precio_marcador"])),
         ),
+        UNDER_THRESHOLD: _under_threshold(variation),
     }
 
 

@@ -338,7 +338,9 @@ class WarehouseQuotationSource:
         - Only warehouses with stock (``existencia > 0``) give the inventory cost
           (2026-11-19). When none of the plan's warehouses has any, their last average cost
           is kept, marked ``inventory_stocked=False``, so the line is not left without cost;
-          :func:`pricing.prefer_stocked` drops it when another center has stock.
+          :func:`pricing.prefer_stocked` drops it when another center has stock. When some
+          has stock but only a placeholder cost, there is no inventory cost (2026-12-15):
+          the quotation sets it, never a warehouse at zero.
         """
 
         if not skus:
@@ -385,14 +387,16 @@ class WarehouseQuotationSource:
             " AS costo_inv_existencia,"
             ' max(round(f."costo_prom_unit_ins"))'
             ' FILTER (WHERE round(f."costo_prom_unit_ins") > 1)'
-            ' AS costo_inv, sum(f."existencia") AS existencia,'
+            ' AS costo_inv, bool_or(f."existencia" > 0) AS con_existencia,'
+            ' sum(f."existencia") AS existencia,'
             ' sum(f."cant_disponible") AS disponible, max(f."foto_at") AS foto'
             f' FROM {self._view("inventario_fecha")} f JOIN prod pr USING ("producto_key")'
             " WHERE f.\"bodega\" = ANY(CASE WHEN pr.\"linea\" IN ('CONGELADOS', 'REFRIGERADOS')"
             " THEN $4::text[] ELSE $3::text[] END)"
             " GROUP BY 1"
             ') SELECT pr."sku", pr."linea", pr."estado", c.costo_cot, c.costo_descartado,'
-            " i.costo_inv_existencia, i.costo_inv, i.existencia, i.disponible, i.foto"
+            " i.costo_inv_existencia, i.costo_inv, i.con_existencia, i.existencia,"
+            " i.disponible, i.foto"
             ' FROM prod pr LEFT JOIN cot_ok c USING ("producto_key")'
             ' LEFT JOIN inv i USING ("producto_key")',
             list(skus),
@@ -409,12 +413,20 @@ class WarehouseQuotationSource:
             snapshot = row["foto"]
             stocked = _decimal(row.get("costo_inv_existencia"))
             any_cost = _decimal(row["costo_inv"])
+            if row.get("con_existencia"):
+                # A warehouse has stock: only those set the cost, and when their cost is a
+                # placeholder (11772, 2026-12-15: BTA9 with 1 unit at $0.75) there is no
+                # inventory cost; the warehouses at zero never stand in for it.
+                inventory, inventory_stocked = stocked, True
+            else:
+                inventory = stocked if stocked is not None else any_cost
+                inventory_stocked = None if any_cost is None else stocked is not None
             result[sku] = CostInfo(
                 sku=sku,
                 quote_cost=_decimal(row["costo_cot"]),
                 discarded_quote=_decimal(row["costo_descartado"]),
-                inventory_cost=stocked if stocked is not None else any_cost,
-                inventory_stocked=None if any_cost is None else stocked is not None,
+                inventory_cost=inventory,
+                inventory_stocked=inventory_stocked,
                 stock=_decimal(row["existencia"]),
                 available=_decimal(row.get("disponible")),
                 product_line=row["linea"],

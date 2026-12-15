@@ -150,6 +150,24 @@ async def test_the_trends_take_the_threshold_of_the_filter() -> None:
     assert Decimal("0.02") in compiled.params.values()
 
 
+async def test_the_under_threshold_chip_compares_the_new_price_with_the_threshold() -> None:
+    """2026-12-14: «bajo_umbral» is a new price, not loaded, less than the threshold away from
+    the current one either way; the threshold reaches the SQL as a bound value."""
+
+    database = _Database()
+    repository = SqlAlchemyBoardRepository(database)
+
+    await repository.rows(
+        [uuid4()], BoardFilter(chip="bajo_umbral", variation=Decimal("0.03")), 1, 9
+    )
+
+    compiled = database.statements[-1][0].compile(dialect=postgresql.dialect())
+    page = str(compiled)
+    assert "abs(quotation_lines.new_price - quotation_lines.last_price) <" in page
+    assert "quotation_lines.load_id IS NULL" in page
+    assert Decimal("0.03") in compiled.params.values()
+
+
 async def test_the_stock_filter_can_be_turned_off() -> None:
     """2026-11-25: «Con existencia» is a quick filter, on by default; off, the rows the sync
     read at 0 show too, in the page and in the counts."""

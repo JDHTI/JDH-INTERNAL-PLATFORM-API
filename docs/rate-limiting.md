@@ -484,6 +484,8 @@ Agregar una `Rule` en `app/core/rate_policy.py` y regenerar la tabla de abajo co
 | `GET` | `/v1/price-list-updates/main/rows` | `read` |  |
 | `POST` | `/v1/price-list-updates/main/sync` | `relaxed` |  |
 | `GET` | `/v1/price-list-updates/staging` | `read` |  |
+| `GET` | `/v1/price-list-updates/staging/file.{fmt}` | `read` |  |
+| `POST` | `/v1/price-list-updates/staging/loads` | `relaxed` |  |
 | `GET` | `/v1/price-list-updates/staging/{price_list_id}/file.{fmt}` | `read` |  |
 | `POST` | `/v1/price-list-updates/staging/{price_list_id}/loads` | `relaxed` |  |
 | `GET` | `/v1/price-list-updates/{quotation_id}/lines/{sku}/insight` | `read` |  |

@@ -169,6 +169,26 @@ async def test_the_main_lists_only_go_through_listas_principales(service, lister
     assert [item.code for item in main] == ["001"]
 
 
+async def test_a_main_list_never_takes_a_support(service, supports) -> None:
+    """BI, 2026-12-15: one customer's tactical support priced a whole main list (21674 on
+    list 001 with DARTUL's 15 %). The main lists take none, not even a general one."""
+
+    supports.clients = {NIT: CustomerScope(NIT, channels=WHOLESALE)}
+    supports.items += [
+        agreement(supplier_value=Decimal("0.05"), product_sku="2537"),
+        agreement(supplier_value=Decimal("0.15"), product_sku="2537", customer_nit=NIT),
+    ]
+
+    detail = await service.create_list_update(
+        person(MAIN_MANAGER), price_list_id="001", kind="principal"
+    )
+
+    assert detail.lines
+    for line in detail.lines:
+        assert line.support is None and line.support_options == ()
+        assert line.margin_basis != "apoyo"
+
+
 async def test_by_customer_it_updates_its_list_with_its_own_last_sales(
     service, lister, warehouse
 ) -> None:

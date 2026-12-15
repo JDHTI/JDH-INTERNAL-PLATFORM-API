@@ -34,10 +34,15 @@ cuentas; sus reglas están en [Apoyos de proveedores](apoyos-proveedores.md).
     unidad): no se usa, se muestra aparte y la línea avisa «cotización descartada».
   - Solo dan costo de inventario las bodegas con existencia. Si ninguna bodega tiene existencia,
     se conserva su último costo promedio para que la línea no quede sin costo.
+  - Si alguna bodega tiene existencia pero su costo es de 1 peso o menos, no hay costo de
+    inventario y el costo sale de la cotización del proveedor. Las bodegas sin existencia nunca
+    lo reemplazan. Ejemplo: la 11772 tiene 1 unidad en BTA9 a $0,75 y OCC1 y OCC14 en cero con
+    $251.946; el costo es la cotización, $11.372.
   - Sin ningún valor utilizable la línea queda «sin costo» y la regla no la puede evaluar.
 - **Ejemplo:** cotización 10.250,40, inventario 10.180 y sin alza pendiente. Gana la cotización:
   techo 10.251. Con un incremento de 0,4 % el costo queda en 10.292,00.
-- **Desde:** Sin fecha registrada. Las bodegas sin existencia dejan de dar costo el 2026-11-19.
+- **Desde:** Sin fecha registrada. Las bodegas sin existencia dejan de dar costo el 2026-11-19,
+  y dejan de reemplazar a una bodega con existencia y costo de 1 peso el 2026-12-15.
 
 ## Bodegas de las que sale el costo {#bodegas-del-costo}
 

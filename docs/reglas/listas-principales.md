@@ -7,9 +7,20 @@ orden: 50
 
 Listas principales reúne en un solo tablero las 14 listas que maneja BI: las generales (1, 001,
 002, 003, 004, 005 y 009), las mayoristas (1M, 10T, 10U, 11N, 10N y 1DR) y la de Market (35P).
-Cada fila es una referencia en una lista. El costo, el margen objetivo, el margen mínimo y el
-apoyo de cada fila salen de las reglas de [Costos y márgenes](costos-y-margenes.md) y de
-[Apoyos de proveedores](apoyos-proveedores.md).
+Cada fila es una referencia en una lista. El costo, el margen objetivo y el margen mínimo de cada
+fila salen de las reglas de [Costos y márgenes](costos-y-margenes.md). Las listas principales no
+aplican apoyos de proveedores.
+
+## Sin apoyos de proveedores {#listas-sin-apoyos}
+
+- **Qué hace:** las listas principales se precian sin apoyos. Ningún apoyo, sea de un cliente, de un grupo empresarial o general, cambia el precio mínimo, el precio óptimo ni el margen de una fila. El margen «con apoyo» de una fila es igual al margen sin apoyo.
+- **Dónde aplica:** Listas principales › tablero (precios sugeridos, márgenes, tendencias y chips).
+- **Excepciones:**
+  - El cliente con un apoyo recibe su precio por cotización, y el Validador de pedidos recompone su margen con el apoyo.
+  - Actualización de listas (las demás listas) sigue mostrando y aplicando los apoyos de sus clientes.
+  - Las filas se recalculan en la siguiente sincronización; los precios ya cargados en SIESA no cambian solos.
+- **Ejemplo:** la 21674 en la lista 001 tomaba el apoyo de 15 % de DARTUL S.A.S., un solo restaurante: el óptimo bajó a $27.136 y el margen para los demás clientes quedó en 6,5 %. Sin apoyo, el óptimo es el costo al margen objetivo: 25.372,08 / 0,82 = $30.942.
+- **Desde:** 2026-12-15. Decisión de BI. Antes se aplicaba el apoyo más barato entre los que cubrían al menos a un cliente de la lista.
 
 ## Una actualización vigente por lista {#listas-tablero-actualizacion-vigente}
 
@@ -34,19 +45,18 @@ apoyo de cada fila salen de las reglas de [Costos y márgenes](costos-y-margenes
 
 ## Precio piso {#listas-precio-piso}
 
-- **Qué hace:** el piso de cada fila es su precio mínimo: el precio más bajo cuyo margen con apoyo llega al margen mínimo de la fila. Se calcula con el costo más alto de la fila y descuenta el apoyo del proveedor, igual que el motor de precios.
+- **Qué hace:** el piso de cada fila es su precio mínimo: el precio más bajo cuyo margen llega al margen mínimo de la fila. Se calcula con el costo más alto de la fila, sin apoyos (ver [Sin apoyos de proveedores](#listas-sin-apoyos)).
 - **Dónde aplica:** Listas principales › tablero (tendencias y chips de margen).
 - **Cálculo:**
   ```formula
-  precio mínimo = (costo − apoyo) / (1 − margen mínimo), redondeado hacia arriba al peso
+  precio mínimo = costo / (1 − margen mínimo), redondeado hacia arriba al peso
   costo = el mayor entre cotización, inventario y alza pendiente, por el factor de la familia de la lista
   ```
 - **Excepciones:**
   - Una fila sin costo o sin margen mínimo no tiene precio mínimo y no entra en ninguna tendencia.
-  - Con un margen garantizado por el proveedor sin mínimo propio, la fila no tiene precio mínimo: se juzga por su margen con apoyo.
-  - El detalle del costo, del margen mínimo y del apoyo está en [Costos y márgenes](costos-y-margenes.md) y [Apoyos de proveedores](apoyos-proveedores.md).
-- **Ejemplo:** costo 8.000, apoyo 400 y margen mínimo 19 %: precio mínimo = 7.600 / 0,81 = 9.383.
-- **Desde:** 2026-12-02. Antes el piso era el costo llevado al margen mínimo sin descontar el apoyo, y 401 filas con apoyo que ya cubrían el mínimo salían en «sube» (BI: «me aparecen referencias que en realidad bajan»).
+  - El detalle del costo y del margen mínimo está en [Costos y márgenes](costos-y-margenes.md).
+- **Ejemplo:** costo 8.000 y margen mínimo 19 %: precio mínimo = 8.000 / 0,81 = 9.877.
+- **Desde:** 2026-12-02. Del 2026-12-02 al 2026-12-15 el piso descontaba el apoyo del proveedor; desde el 2026-12-15 las listas principales no aplican apoyos.
 
 ## Umbral de variación {#listas-umbral-variacion}
 
@@ -164,7 +174,7 @@ apoyo de cada fila salen de las reglas de [Costos y márgenes](costos-y-margenes
   - Mayoristas (1M, 10T, 10U, 11N, 10N y 1DR): Margen Mayorista.
   - Market (35P): Margen Market Apartadó.
 - **Dónde aplica:** Listas principales › tablero (margen objetivo, margen mínimo, precio mínimo y precio óptimo).
-- **Excepciones:** si la fila tiene un apoyo con margen requerido, ese margen reemplaza al de la familia (ver [Apoyos de proveedores](apoyos-proveedores.md)).
+- **Excepciones:** ninguna. Desde el 2026-12-15 un apoyo con margen requerido ya no reemplaza al de la familia, porque las listas principales no aplican apoyos.
 - **Desde:** 2026-11-26. Antes salía del canal con más clientes en la lista: la 1DR tomaba Food Service y 1.564 de sus 1.644 filas aparecían bajo el mínimo.
 
 ## Bodegas y existencia de cada lista {#listas-bodegas-de-cada-lista}
@@ -236,13 +246,14 @@ apoyo de cada fila salen de las reglas de [Costos y márgenes](costos-y-margenes
 
 - **Qué hace:** las filas validadas y sin cargar de cada lista esperan en «Por cargar». Quien valida descarga sus archivos, los carga en SIESA y marca la carga.
   - **Archivos:** el libro de Excel (hojas «Precios» e «Impuestos en valor») o el plano (registros 0126 de precio y 0127 de impuesto en valor). Llevan el precio nuevo de cada referencia en su unidad y, si tiene impuesto licor, su valor.
+  - **Un solo archivo para todas las listas:** por defecto se descarga un archivo con todas las listas que tienen filas por cargar, ordenado por lista y referencia. Cada fila lleva su lista, así que una referencia pendiente en dos listas sale dos veces. Si hace falta actualizar una sola lista, se descarga el archivo de esa lista.
   - **Fecha de activación:** mañana si no se da; nunca anterior a hoy.
-  - **Marcar como cargado:** las filas quedan «cargada» con la fecha de activación y quien cargó.
+  - **Marcar como cargado:** las filas quedan «cargada» con la fecha de activación y quien cargó. Con el archivo de todas las listas se guarda una carga por lista, todas a la vez: si una fila ya no está por cargar, no se marca ninguna.
 - **Dónde aplica:** Listas principales › por cargar.
 - **Excepciones:**
   - Si una referencia quedó validada dos veces en la lista, sale la validación más reciente.
   - Si una fila salió de «Por cargar» después de descargar los archivos (le cambiaron el precio o ya se cargó), la carga se rechaza completa y hay que volver a descargar.
-- **Desde:** Sin fecha registrada.
+- **Desde:** Sin fecha registrada. El archivo único de todas las listas rige desde el 2026-12-15.
 
 ## Última venta {#listas-ultima-venta}
 

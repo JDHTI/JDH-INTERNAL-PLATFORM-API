@@ -277,7 +277,15 @@ class ListReviewService:
             raise InvalidInputError("La fecha de activación no puede ser anterior a hoy")
         return activation
 
-    async def _staged_list(self, kind: str, price_list_id: str) -> list[StagedItem]:
+    async def _staged_list(self, kind: str, price_list_id: str | None) -> list[StagedItem]:
+        """The staging of one list, or of every list of the kind with ``None`` (BI,
+        2026-12-14: one file with every list pending)."""
+
+        if price_list_id is None:
+            items = await self.repository.staged(kind)
+            if not items:
+                raise NotFoundError("No hay ítems por cargar")
+            return items
         items = await self.repository.staged(kind, price_list_id.strip())
         if not items:
             raise NotFoundError(f"La lista {price_list_id} no tiene ítems por cargar")
@@ -285,19 +293,23 @@ class ListReviewService:
 
     @staticmethod
     def _export(items: Sequence[StagedItem], activation: date) -> PriceListExport:
-        """The staged items as SIESA's two pages; a SKU staged twice takes its latest."""
+        """The staged items as SIESA's two pages, by list and SKU; a SKU staged twice on the
+        same list takes its latest."""
 
-        latest: dict[str, StagedItem] = {}
+        latest: dict[tuple[str, str], StagedItem] = {}
         for item in items:
-            current = latest.get(item.line.sku)
+            key = (item.price_list_id, item.line.sku)
+            current = latest.get(key)
             stamp = item.line.reviewed_at or datetime.min.replace(tzinfo=UTC)
             if current is None or stamp >= (
                 current.line.reviewed_at or datetime.min.replace(tzinfo=UTC)
             ):
-                latest[item.line.sku] = item
+                latest[key] = item
         rows: list[ExportRow] = []
         taxes: list[ExportTaxRow] = []
-        for item in sorted(latest.values(), key=lambda value: value.line.sku):
+        for item in sorted(
+            latest.values(), key=lambda value: (value.price_list_id, value.line.sku)
+        ):
             line = item.line
             unit = line.unit or ""
             rows.append(
@@ -320,34 +332,39 @@ class ListReviewService:
         self,
         principal: Principal,
         kind: str,
-        price_list_id: str,
+        price_list_id: str | None,
         fmt: str,
         activation_date: date | None,
     ) -> ExportFile:
-        """The staging of one list as the SIESA workbook (``xlsx``) or import file (``txt``).
+        """The staging of one list, or of every list of the kind with ``None``, as the SIESA
+        workbook (``xlsx``) or import file (``txt``).
 
         Raises:
             ForbiddenError: The caller does not validate the kind.
-            NotFoundError: The list has nothing to load.
+            NotFoundError: The list (or every list) has nothing to load.
         """
 
         await self._require_kind(principal, kind, validate=True)
         activation = self._activation(activation_date)
         items = await self._staged_list(kind, price_list_id)
         export = self._export(items, activation)
-        code = items[0].price_list_id
         stamp = activation.strftime("%Y%m%d")
+        codes = sorted({item.price_list_id for item in items})
+        if price_list_id is None and len(codes) > 1:
+            workbook_name = f"ACTUALIZACION LISTAS_{stamp}.xlsx"
+            flat_name = f"precios-listas-staging-{stamp}.txt"
+        else:
+            workbook_name = f"ACTUALIZACION LISTA {codes[0]}_{stamp}.xlsx"
+            flat_name = f"precios-lista{codes[0]}-staging-{stamp}.txt"
         if fmt == "xlsx":
             return ExportFile(
-                await asyncio.to_thread(self.workbook.write, export),
-                f"ACTUALIZACION LISTA {code}_{stamp}.xlsx",
-                _XLSX,
+                await asyncio.to_thread(self.workbook.write, export), workbook_name, _XLSX
             )
         if fmt != "txt":
             raise InvalidInputError("Formato desconocido: xlsx o txt")
         return ExportFile(
             await asyncio.to_thread(self.flat_file.write, export),
-            f"precios-lista{code}-staging-{stamp}.txt",
+            flat_name,
             "text/plain; charset=us-ascii",
         )
 
@@ -372,6 +389,44 @@ class ListReviewService:
 
         await self._require_kind(principal, kind, validate=True)
         activation = self._activation(activation_date)
+        chosen = await self._chosen(kind, price_list_id, line_ids)
+        load = self._load(principal, kind, chosen, activation)
+        return await self.repository.create_load(load, [item.line.id for item in chosen])
+
+    async def load_all(
+        self,
+        principal: Principal,
+        kind: str,
+        line_ids: Sequence[UUID],
+        activation_date: date | None,
+    ) -> list[PriceListLoad]:
+        """Mark the given staged items of every list as loaded in SIESA (BI, 2026-12-14: the
+        items of the one file with every list): one load per list, all in one transaction.
+
+        Raises:
+            ForbiddenError: The caller does not validate the kind.
+            NotFoundError: Nothing is pending.
+            ConflictError: An item is not in the staging any more.
+        """
+
+        await self._require_kind(principal, kind, validate=True)
+        activation = self._activation(activation_date)
+        chosen = await self._chosen(kind, None, line_ids)
+        by_list: dict[str, list[StagedItem]] = {}
+        for item in chosen:
+            by_list.setdefault(item.price_list_id, []).append(item)
+        loads = [
+            (self._load(principal, kind, items, activation), [item.line.id for item in items])
+            for _, items in sorted(by_list.items())
+        ]
+        return await self.repository.create_loads(loads)
+
+    async def _chosen(
+        self, kind: str, price_list_id: str | None, line_ids: Sequence[UUID]
+    ) -> list[StagedItem]:
+        """The staged items of ``line_ids``, in their order; one that left the staging
+        refuses them all."""
+
         wanted = list(dict.fromkeys(line_ids))
         if not wanted:
             raise InvalidInputError("Elige los ítems que se cargaron")
@@ -383,7 +438,14 @@ class ListReviewService:
                 "Hay ítems que ya no están por cargar: recarga la lista y descarga los archivos "
                 "de nuevo"
             )
-        chosen = [by_id[line_id] for line_id in wanted]
+        return [by_id[line_id] for line_id in wanted]
+
+    @staticmethod
+    def _load(
+        principal: Principal, kind: str, chosen: Sequence[StagedItem], activation: date
+    ) -> PriceListLoad:
+        """The record of one list's load: what it wrote, as it was written."""
+
         rows = tuple(
             {
                 "quotation_id": str(item.quotation_id),
@@ -399,7 +461,7 @@ class ListReviewService:
             }
             for item in chosen
         )
-        load = PriceListLoad(
+        return PriceListLoad(
             id=uuid4(),
             kind=kind,
             price_list_id=chosen[0].price_list_id,
@@ -410,7 +472,6 @@ class ListReviewService:
             created_by=principal.email,
             created_at=datetime.now(UTC),
         )
-        return await self.repository.create_load(load, wanted)
 
     async def loads(self, principal: Principal, kind: str, limit: int = 30) -> list[PriceListLoad]:
         """The latest loads of the kind, newest first."""

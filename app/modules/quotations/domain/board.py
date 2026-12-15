@@ -18,7 +18,11 @@ from app.modules.quotations.domain.entities import QuotationLine
 # The filters of the review and of where the list price leaves the margin (the UI's chips).
 REVIEW_CHIPS = ("sin_marcar", "por_validar", "validada", "cargada")
 MARGIN_CHIPS = ("alza", "objetivo", "encima", "alerta")
-CHIPS = REVIEW_CHIPS + MARGIN_CHIPS
+# A new price that moves the current one less than the threshold (:data:`MIN_INCREASE`) either
+# way, not loaded yet (BI, 2026-12-14: SKU 10360 of list 002 was validated at +0,38 %). The
+# board only points it out: it can still be validated and loaded.
+UNDER_THRESHOLD = "bajo_umbral"
+CHIPS = REVIEW_CHIPS + MARGIN_CHIPS + (UNDER_THRESHOLD,)
 # What goes up and what down (BI, 2026-11-26): the current price under the minimum price goes
 # up. A row without a current price is in none: it is «sin precio»; one without a cost or a
 # minimum margin, in none either. «transicion» (2026-12-04) is a price that would go down but
@@ -199,6 +203,7 @@ __all__ = [
     "TRENDS",
     "SORTS",
     "TARGET_TOLERANCE",
+    "UNDER_THRESHOLD",
     "BoardFacets",
     "BoardFilter",
     "BoardKey",
