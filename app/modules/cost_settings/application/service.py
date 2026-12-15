@@ -470,7 +470,7 @@ class CostSettingsService:
         return supplier
 
     async def remove_settlement_supplier(self, principal: Principal, supplier_code: str) -> None:
-        """The supplier goes back to the general rule: only the discount the order carries.
+        """The supplier goes back to the general rule: only what reached the customer, by price.
 
         Raises:
             NotFoundError: The supplier is not marked.

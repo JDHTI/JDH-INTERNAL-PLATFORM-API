@@ -184,7 +184,8 @@ class OrderValidationService:
             inventory (InventorySource | None): Average cost and stock of each product in the
                 warehouse of its line (2026-11-27). Without it, those rules do not act.
             settlements (SettlementSource | None): Which suppliers settle their supports at
-                full value (2026-12-14); the rest count only the discount the order carries.
+                full value (2026-12-14); the rest count only what reached the customer, by
+                price (2026-12-15).
                 Without it every supplier counts in full, as before.
         """
 

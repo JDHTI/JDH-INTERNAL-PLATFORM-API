@@ -355,7 +355,7 @@ async def add_settlement_supplier(
     service: CostSettingsService = _service,
 ) -> SettlementSupplierResponse:
     """``manage`` only. The order validator recomposes the lines of this supplier with the whole
-    support, whether the order carries the discount or not (Unilever, Familia, Kimberly). 422
+    support, whatever the price it was sold at (Familia, Kimberly). 422
     when the code is not in the commercial master; 409 when it is already in the list."""
 
     return _settlement(

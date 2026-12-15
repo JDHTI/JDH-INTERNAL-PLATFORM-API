@@ -237,8 +237,9 @@ class OrderResponse(BaseModel):
     total_amount: Decimal | None
     margin_pct: Decimal | None = Field(
         description="Recomposed margin of the order: each line with the part of its support its "
-        "supplier settles (the whole support for the suppliers in Ajuste de criterios, the "
-        "discount the order carries for the rest). The same as recomposed_margin_pct"
+        "supplier settles (the whole support for the suppliers in Ajuste de criterios, what "
+        "reached the customer by price for the rest, the line's discount for temporary "
+        "activities). The same as recomposed_margin_pct"
     )
     recomposed_margin_pct: Decimal | None = Field(
         default=None, description="«Margen recompuesto PV»: the same value as margin_pct"

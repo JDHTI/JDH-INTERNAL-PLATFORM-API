@@ -478,18 +478,17 @@ def recognized_support(
     full_support: bool,
     temporary: bool = False,
 ) -> tuple[Decimal, str | None]:
-    """The part of a support the order recomposes, as a fraction of the line's net price.
+    """The part of a support the order's discount recomposes, as a fraction of the line's net
+    price. Since 2026-12-15 only temporary activities use it; the other supports of the
+    suppliers that do not settle at full value go by price (:func:`transferred_support`).
 
-    How each supplier settles (BI, 2026-12-14):
-
-    - **Full value** (Unilever, Familia, Kimberly: Ajuste de criterios): the whole support,
-      whether the order carries the discount or not.
-    - **Any other supplier**: only the discount the order carries, up to the support. The
-      discount of the line (``% Dcto``, on the gross price) over the net price is
-      ``d / (1 − d)``; the support over the net price is ``full``. And the supplier never pays
-      past the product's optimal margin: a margin over it is left at it (or at the line's own
-      margin when that is already higher).
-    - **Temporary activities** (``actividad_temporal``, same day): SIESA carries their discount
+    - **Full value** (Familia, Kimberly: Ajuste de criterios): the whole support.
+    - **Discount**: only the discount the order carries, up to the support. The discount of the
+      line (``% Dcto``, on the gross price) over the net price is ``d / (1 − d)``; the support
+      over the net price is ``full``. And the supplier never pays past the product's optimal
+      margin: a margin over it is left at it (or at the line's own margin when that is already
+      higher).
+    - **Temporary activities** (``actividad_temporal``, 2026-12-14): SIESA carries their discount
       at the foot of the invoice, which is how they are told apart. So for every supplier,
       the full-value ones too, only the discount the line carries counts (from 0 up to the
       activity's value); a line without it gets nothing. The optimal-margin cap stays only
@@ -530,6 +529,89 @@ def recognized_support(
     return recognized, why
 
 
+# Methods whose value is a percentage: the customer may get part of it (BI, 2026-12-15).
+PERCENT_METHODS = ("pct_costo", "pct_precio_lista")
+# Price gaps below this share of the price are rounding, not a support withheld (the same
+# tolerance as the settlement's discount points).
+PRICE_TOLERANCE = Decimal("0.0001")
+
+
+def negotiated_price(
+    share: Decimal, authorized: Decimal | None, listed: Decimal | None
+) -> Decimal | None:
+    """The supported (negotiated) price as a share of the cost, or ``None`` when unknown.
+
+    The price the support was negotiated for, as the settlement takes it: ``(cost − support) /
+    (1 − authorized minimum)`` when the support has JDH's authorized minimum margin, else the
+    list price minus the support. ``listed`` is the list price over the cost.
+    """
+
+    if authorized is not None and authorized < ONE:
+        return (ONE - share) / (ONE - authorized)
+    if listed is not None:
+        return listed - share
+    return None
+
+
+def transferred_support(
+    agreement: Agreement,
+    share: Decimal,
+    margin: Decimal,
+    optimal: Decimal | None,
+) -> tuple[Decimal, str | None]:
+    """The part of a support the customer got, as a fraction of the line's net price.
+
+    For the suppliers that do not settle at full value (BI, 2026-12-15), whatever discount field
+    the order carries: the order's net price against the negotiated price (:func:`negotiated_price`)
+    tells how much of the support reached the customer.
+
+    - **% supports** (on cost or on list price): the supplier pays the points the customer got,
+      as the settlement does: ``% real = % − max(0, negotiated discount − granted discount)``,
+      both over the list price at the optimal margin. 30 % negotiated and 28 % given: 28 %.
+    - **Money supports** (per unit, net cost, net price): sold above the negotiated price, the
+      support of that item is lost.
+    - A % Margen Garantizado is paid in full: the supplier guarantees its margin at any price.
+
+    Without a negotiated price (no authorized minimum and no optimal margin) the whole support
+    counts.
+
+    Args:
+        agreement (Agreement): The support.
+        share (Decimal): The supplier's money as a share of the cost (:func:`share_of_cost`).
+        margin (Decimal): The line's margin without the support, on its net price.
+        optimal (Decimal | None): The product's optimal margin for the customer.
+
+    Returns:
+        tuple[Decimal, str | None]: The fraction recognized and why it is less than the whole.
+    """
+
+    full = share * (ONE - margin)
+    method = agreement.calc_method
+    if full <= ZERO or margin >= ONE or method == GUARANTEED_METHOD:
+        return full, None
+    listed = ONE / (ONE - optimal) if optimal is not None and optimal < ONE else None
+    negotiated = negotiated_price(share, agreement.supported_margin_pct, listed)
+    if negotiated is None or negotiated <= ZERO:
+        return full, None
+    sold = ONE / (ONE - margin)
+    over = (sold - negotiated) / negotiated
+    if method in PERCENT_METHODS:
+        value = agreement.supplier_value
+        if listed is None or not value or value <= ZERO:
+            return full, None
+        gap = max(ZERO, (sold - negotiated) / listed)
+        if gap < PRICE_TOLERANCE:
+            return full, None
+        settled = max(ZERO, value - gap)
+        return full * settled / value, (
+            f"vendido {pct(over)} por encima del precio apoyado: el cliente recibió "
+            f"{pct(settled)} de {pct(value)}"
+        )
+    if over <= PRICE_TOLERANCE:
+        return full, None
+    return ZERO, f"vendido {pct(over)} por encima del precio apoyado: se pierde el apoyo"
+
+
 def check(
     agreement: Agreement,
     line: OrderLine,
@@ -543,10 +625,13 @@ def check(
         line (OrderLine): The order line; its margin and price are known.
         reference (Decimal | None): The product's margin for the channel of the order.
         full_support (bool): Whether the line's supplier settles its supports at full value;
-            otherwise only the discount the order carries counts (:func:`recognized_support`).
+            otherwise only what reached the customer counts, by price
+            (:func:`transferred_support`). Temporary activities count by the discount the line
+            carries for every supplier (:func:`recognized_support`).
 
     Returns:
-        AgreementCheck: ``cumple``, ``no_cumple`` or ``no_evaluable`` with the margins.
+        AgreementCheck: ``cumple``, ``no_cumple`` or ``no_evaluable`` with the margins. A line
+        sold less than one peso below the price that reaches the target meets it.
     """
 
     margin = line.margin_pct or ZERO
@@ -607,20 +692,32 @@ def check(
         )
     full = share * (ONE - margin)
     temporary = agreement.kind == TEMPORARY_ACTIVITY
-    recognized, why = recognized_support(
-        full, line, margin, reference, full_support, temporary=temporary
-    )
+    if temporary:
+        # SIESA carries the activity as the discount at the foot of the invoice.
+        recognized, why = recognized_support(
+            full, line, margin, reference, full_support, temporary=True
+        )
+    elif full_support:
+        recognized, why = full, None
+    else:
+        recognized, why = transferred_support(agreement, share, margin, reference)
     effective = margin + recognized
     what = f"Margen con apoyo ({how}; {why})" if why else f"Margen con apoyo ({how})"
-    result = _compare(agreement, effective, required, what, "objetivo")
-    if full > ZERO and recognized <= ZERO and not line.discount_pct:
-        # Only the discount the order carries counts, and this one carries none.
-        missing = "de la actividad temporal" if temporary else "del apoyo"
-        return replace(
-            result,
-            no_effect=True,
-            detail=f"Apoyo sin efecto: el pedido no trae el descuento {missing}. {result.detail}",
-        )
+    result = _compare(agreement, effective, required, what, "objetivo", _peso_slack(line, required))
+    if full > ZERO and recognized <= ZERO:
+        if temporary and not line.discount_pct:
+            # Only the discount the order carries counts, and this one carries none.
+            return replace(
+                result,
+                no_effect=True,
+                detail=(
+                    "Apoyo sin efecto: el pedido no trae el descuento de la actividad temporal. "
+                    f"{result.detail}"
+                ),
+            )
+        if not temporary:
+            # Sold above the negotiated price: the customer did not get the support.
+            return replace(result, no_effect=True, detail=f"Apoyo sin efecto: {result.detail}")
     if share <= ZERO and method != GUARANTEED_METHOD:
         # A supported cost above today's cost (or a zero value) brings no money: checked and
         # listed, but never the reason a line is released (BI, 2026-11-18). A guaranteed margin
@@ -655,10 +752,26 @@ def _outcome(
     )
 
 
+def _peso_slack(line: OrderLine, required: Decimal) -> Decimal:
+    """The margin one peso of the net price is worth: prices go in whole pesos, so a line sold
+    less than $1 below the price that reaches its target meets it (PV-02633539 sold 13953 at
+    $27.467 against a supported price of $27.467,22, 2026-12-15)."""
+
+    if line.unit_price is None or required >= ONE:
+        return ZERO
+    net = line.unit_price * (ONE - (line.discount_pct or ZERO))
+    return (ONE - required) / net if net > ONE else ZERO
+
+
 def _compare(
-    agreement: Agreement, effective: Decimal, required: Decimal, what: str, target: str
+    agreement: Agreement,
+    effective: Decimal,
+    required: Decimal,
+    what: str,
+    target: str,
+    slack: Decimal = ZERO,
 ) -> AgreementCheck:
-    complies = effective.quantize(QUANTUM) >= required.quantize(QUANTUM)
+    complies = (effective + slack).quantize(QUANTUM) >= required.quantize(QUANTUM)
     sign = "≥" if complies else "<"
     return _outcome(
         agreement,

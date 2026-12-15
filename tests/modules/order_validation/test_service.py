@@ -42,7 +42,7 @@ async def test_upload_validates_every_line_and_counts_orders(service, source, ma
     assert batch.pending_order_count == 1
 
 
-async def test_only_the_full_value_suppliers_count_a_support_without_discount(
+async def test_a_support_counts_by_price_not_by_the_discount_field(
     service, source, manager
 ) -> None:
     class Settlements:
@@ -57,16 +57,17 @@ async def test_only_the_full_value_suppliers_count_a_support_without_discount(
     service.settlements = Settlements(["359"])
     full = await service.upload(manager, "Pedidos Retenidos.xlsx", report())
     service.settlements = Settlements([])
-    by_discount = await service.upload(manager, "Pedidos Retenidos.xlsx", report())
+    by_price = await service.upload(manager, "Pedidos Retenidos.xlsx", report())
 
-    # The report carries no discount: supplier 359 counts its support only when it settles
-    # at full value.
+    # The report carries no discount (BI, 2026-12-15): it no longer matters. Without a
+    # negotiated price to compare with (no authorized minimum, no optimal margin), supplier
+    # 359 counts its whole support whether it settles at full value or not.
     assert full.ready_line_count == 2
-    assert by_discount.ready_line_count == 0
-    page = await service.orders(by_discount.id, sort="file")
+    assert by_price.ready_line_count == 2
+    page = await service.orders(by_price.id, sort="file")
     order = page.items[0]
     assert order.file_margin_pct is not None
-    assert order.margin_pct == order.file_margin_pct
+    assert order.margin_pct is not None and order.margin_pct > order.file_margin_pct
 
 
 async def test_orders_group_lines_and_filter(service, source, manager) -> None:

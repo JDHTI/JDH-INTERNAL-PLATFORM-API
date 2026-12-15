@@ -176,24 +176,23 @@ fórmulas completas están en [Costos y márgenes](costos-y-margenes.md),
 ## Proveedores que liquidan el apoyo completo {#ajuste-proveedores-liquidacion-completa}
 
 - **Qué hace:** marca los proveedores cuyos apoyos el Validador de pedidos reconoce completos,
-  traiga o no el pedido el descuento, y sin el tope del margen óptimo. Los demás proveedores solo
-  reconocen el descuento que el comercial montó en el pedido.
+  sea cual sea el precio al que se vendió. Los demás proveedores solo reconocen lo que le llegó
+  al cliente: el precio del pedido frente al precio negociado del apoyo.
 - **Dónde aplica:** Validador de pedidos › margen recompuesto de la línea y del pedido; Ajuste de
   criterios › proveedores que liquidan completo.
 - **Excepciones:**
   - Se agrega un proveedor por su código del maestro de proveedores comerciales; un código que no
     está en el maestro no se acepta, ni uno ya agregado.
-  - Quitarlo lo devuelve a la regla general: solo cuenta el descuento del pedido.
+  - Quitarlo lo devuelve a la regla general: solo cuenta lo que le llegó al cliente por precio.
   - Las Actividades descuento temporal no cambian con esta lista: cuentan solo con el descuento
     de la línea para todos los proveedores.
   - No cambia la Liquidación de apoyos, que cobra el apoyo de cada venta según su tipo.
   - La regla completa está en
     [Recomposición del margen según cómo liquida el proveedor](validador-pedidos.md#validador-recomposicion-liquidacion).
 - **Parámetro:** {{proveedores_liquidacion_completa}} (Ajuste de criterios).
-- **Pendiente:** BI pidió incluir a Kimberly, pero su código de proveedor comercial no está
-  definido; se agrega desde esta pantalla cuando BI lo indique.
-- **Desde:** 2026-12-14. Decisión de BI: Unilever, Familia y Kimberly liquidan el apoyo completo.
-  La lista arrancó con Familia (233) y Unilever (399, 1111 y 1126).
+- **Desde:** 2026-12-14. Decisión de BI: la lista arrancó con Familia (233) y Unilever (399, 1111
+  y 1126). Desde 2026-12-15 solo Familia (233) y Kimberly (COLPAPEL TISSUE, 1098) liquidan
+  completo; Unilever pasó a la regla general.
 
 ## Cuándo rige un cambio {#ajuste-cuando-rige}
 
