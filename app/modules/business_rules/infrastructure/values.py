@@ -25,20 +25,23 @@ class CostSettingsValues:
     """The parameters, the settlement suppliers and the branch rules in force."""
 
     def __init__(
-        self, service: _Settings, repository: _Suppliers, defaults: Mapping[str, Decimal]
+        self,
+        service: _Settings,
+        repository: _Suppliers,
+        defaults: Mapping[str, Decimal] | None = None,
     ) -> None:
         """Create the source.
 
         Args:
             service (_Settings): Ajuste de criterios' service (``current``).
             repository (_Suppliers): Its repository, for the suppliers' names.
-            defaults (Mapping[str, Decimal]): The parameters' defaults, shown when the values
-                cannot be read.
+            defaults (Mapping[str, Decimal] | None): The parameters' defaults, shown when the
+                values cannot be read; the service's own (``defaults``) when not given.
         """
 
         self.service = service
         self.repository = repository
-        self.defaults = dict(defaults)
+        self.defaults = dict(defaults if defaults is not None else service.defaults)  # type: ignore[attr-defined]
 
     async def values(self) -> RuleValues:
         """The values in force; the defaults (``live`` false) when the database fails.
