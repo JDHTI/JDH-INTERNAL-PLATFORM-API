@@ -7,6 +7,7 @@ from app.modules.app_monitoring.presentation.router import board_router as monit
 from app.modules.app_monitoring.presentation.router import router as app_monitoring_router
 from app.modules.areas.presentation.permissions_router import router as permissions_router
 from app.modules.areas.presentation.router import router as areas_router
+from app.modules.business_rules.presentation.router import router as business_rules_router
 from app.modules.commercial_budget.presentation.router import router as commercial_budget_router
 from app.modules.commercial_budget.presentation.vendor_master_router import (
     router as vendor_master_router,
@@ -122,6 +123,7 @@ v1_router.include_router(
     support_settlements_router, prefix="/support-settlements", tags=["support-settlements"]
 )
 v1_router.include_router(cost_settings_router, prefix="/cost-settings", tags=["cost-settings"])
+v1_router.include_router(business_rules_router, prefix="/business-rules", tags=["business-rules"])
 v1_router.include_router(service_level_router, prefix="/service-level", tags=["service-level"])
 v1_router.include_router(
     supplier_service_level_router,

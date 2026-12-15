@@ -28,6 +28,9 @@ from app.modules.areas.infrastructure.policies import (
     UnrestrictedAreaAccess,
 )
 from app.modules.areas.infrastructure.repository import SqlAlchemyAreaRepository
+from app.modules.business_rules.application.service import BusinessRulesService
+from app.modules.business_rules.infrastructure.files import FolderDocuments
+from app.modules.business_rules.infrastructure.values import CostSettingsValues
 from app.modules.commercial_budget.application.service import BudgetService
 from app.modules.commercial_budget.application.vendor_master import VendorMasterService
 from app.modules.commercial_budget.infrastructure.budget_file import (
@@ -740,6 +743,19 @@ class V1Container(containers.DeclarativeContainer):
             PermissionPolicy, areas=area_service, area_slug=None, module="ajuste-costos"
         ),
         threshold_default=config.quotations.max_points_below_target,
+    )
+    # --- Reglas de negocio: the rule documents of docs/reglas (2026-12-15) ---
+    # ``read`` on ``reglas-negocio`` (BI by default); the documents show the values of Ajuste
+    # de criterios in force. A Singleton: the documents are read once per process.
+    business_rule_documents = providers.Singleton(FolderDocuments)
+    business_rules_service = providers.Factory(
+        BusinessRulesService,
+        documents=business_rule_documents,
+        values=providers.Factory(
+            CostSettingsValues,
+            service=cost_settings_service,
+            repository=cost_settings_repository,
+        ),
     )
     price_increase_repository = providers.Factory(
         SqlAlchemyPriceIncreaseRepository, database=database

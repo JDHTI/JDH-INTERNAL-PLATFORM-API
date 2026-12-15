@@ -100,6 +100,9 @@ Si alguno de los puertos publicados ya está ocupado, cambia los valores
 - El ajuste de criterios (BI) vive en `/api/v1/cost-settings`: el factor de costo por familia, el
   umbral de negociación y la sucursal del proveedor por C.O. (Team Foods en Antioquia, Lactalis
   en Centro), con su historial. Ver [`docs/ajuste-costos.md`](docs/ajuste-costos.md).
+- Las reglas de negocio de BI viven en `/api/v1/business-rules`: los documentos de
+  `docs/reglas/`, con los valores vigentes de Ajuste de criterios. Ver
+  [`docs/business-rules.md`](docs/business-rules.md).
 - El nivel de servicio (Abastecimiento) vive en `/api/v1/service-level`: las líneas de los
   pedidos cumplidos copiadas del DWH, el motivo y el responsable de cada pendiente, los KPIs por
   pedido, línea, cantidad y valor, el tablero por C.O. y la clasificación ABCD de producto y

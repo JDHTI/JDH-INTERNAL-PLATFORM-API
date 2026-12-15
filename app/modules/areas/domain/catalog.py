@@ -391,6 +391,15 @@ MODULES: tuple[Module, ...] = (
         "Criterios de BI: factor de costo por familia, umbral de negociación y sucursal del "
         "proveedor por C.O.",
     ),
+    # Reglas de negocio (2026-12-15): what each rule of BI's modules does, where it applies and
+    # how it is calculated, read from docs/reglas. ``read`` only: the documents change with the
+    # code, in the same pull request.
+    Module(
+        "reglas-negocio",
+        "Reglas de negocio",
+        ("bi",),
+        "Qué hace, dónde aplica y cómo se calcula cada regla de los módulos de BI",
+    ),
     Module(
         MASTERS_MODULE,
         "Maestros",

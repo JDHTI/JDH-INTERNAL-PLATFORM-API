@@ -18,6 +18,8 @@ COPY alembic ./alembic
 COPY alembic.ini ./alembic.ini
 # Operational scripts (directory sync, intranet import, owner) run inside the container.
 COPY scripts ./scripts
+# The business rules of BI's modules, which Reglas de negocio serves (2026-12-15).
+COPY docs/reglas ./docs/reglas
 
 RUN useradd --create-home --uid 10001 appuser && chown -R appuser:appuser /app
 USER appuser

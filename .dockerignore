@@ -9,3 +9,5 @@ __pycache__
 .env
 tests
 docs
+# The business rules are read by the API (Reglas de negocio, 2026-12-15).
+!docs/reglas

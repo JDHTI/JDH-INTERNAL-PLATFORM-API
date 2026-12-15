@@ -172,6 +172,8 @@ Agregar una `Rule` en `app/core/rate_policy.py` y regenerar la tabla de abajo co
 | `GET` | `/v1/auth/me/photo` | `read` |  |
 | `POST` | `/v1/auth/me/photo/refresh` | `strict` | Llama a Microsoft Graph en cada solicitud |
 | `POST` | `/v1/auth/refresh` | `relaxed` |  |
+| `GET` | `/v1/business-rules` | `read` |  |
+| `GET` | `/v1/business-rules/{slug}` | `read` |  |
 | `GET` | `/v1/clientes` | `read` |  |
 | `DELETE` | `/v1/commercial-budget/hidden/{salesperson_code}` | `relaxed` |  |
 | `PUT` | `/v1/commercial-budget/hidden/{salesperson_code}` | `relaxed` |  |

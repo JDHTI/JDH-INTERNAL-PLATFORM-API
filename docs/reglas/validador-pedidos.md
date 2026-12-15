@@ -1,0 +1,480 @@
+---
+titulo: Validador de pedidos
+resumen: Cuándo un pedido retenido por SIESA se libera o queda retenido, y cómo se recompone su margen con los apoyos de los proveedores.
+modulos: [validador-pedidos]
+orden: 70
+---
+
+El validador lee el reporte de pedidos retenidos de SIESA y decide, línea por línea y pedido por
+pedido, cuáles quedan **listos para liberación** y cuáles quedan **pendientes de validación**, con
+el motivo. Cada regla dice su efecto: **libera**, **retiene**, **alerta** (avisa y frena la
+liberación automática) o **informa** (solo muestra un dato).
+
+## Lectura del archivo de pedidos retenidos {#validador-lectura-archivo}
+
+- **Qué hace:** lee el reporte de SIESA y convierte cada fila en una línea de pedido. Efecto:
+  informa.
+- **Dónde aplica:** Validador de pedidos › subir archivo y revalidar.
+- **Cálculo:**
+  ```formula
+  margen de la línea = Margen promedio del reporte / 100      (2,2212 = 2,22 %)
+  descuento de la línea = Descuento promedio del reporte / 100  (15 = 15 %)
+  ```
+- **Excepciones:**
+  - Acepta Excel (.xlsx, .xlsm) y CSV. Un .xls se guarda antes como .xlsx.
+  - Las columnas se buscan por su encabezado, en cualquier orden, y el encabezado puede estar
+    debajo de un título (dentro de las primeras 15 filas). Si el libro tiene varias hojas, se usa
+    la primera que trae el encabezado.
+  - Columnas obligatorias: Nro documento (el pedido), Cliente factura (NIT), Referencia, Precio
+    unit., Margen promedio y PROVEEDOR. Del proveedor se toma el código comercial: «359 - LOCERIA
+    COLOMBIANA S.A.» es el 359.
+  - Columnas opcionales: Fecha (define la vigencia de los apoyos; sin fecha se usa el día de la
+    validación), Vlr. imp. IMPTOLIC (impuesto al licor que trae la línea), Descuento promedio
+    (también Descuento, Dcto promedio o Porcentaje descuento) y Bodega (de ella salen el costo
+    promedio y las existencias).
+  - Una celda ilegible no descarta la fila: el valor queda vacío y la línea sale pendiente por
+    datos incompletos.
+  - Al validar se lee el inventario de SIESA del día. Si no responde, el archivo no se valida,
+    porque sin el costo de la bodega las reglas de margen 100 % y precio libre decidirían mal.
+- **Parámetro:** tamaño máximo de 10 MB y 10.000 líneas por archivo (configuración del servidor;
+  los cambia TI).
+- **Desde:** Sin fecha registrada. Las columnas Descuento promedio y Bodega se leen desde
+  2026-11-27.
+
+## Datos incompletos en el archivo {#validador-datos-incompletos}
+
+- **Qué hace:** deja pendiente la línea a la que le falta el proveedor, el precio o el margen.
+  Efecto: retiene.
+- **Dónde aplica:** Validador de pedidos › detalle del pedido (motivo «Datos incompletos en el
+  archivo»).
+- **Excepciones:** el margen del pedido no rescata un pedido con una línea así; solo lo libera
+  una persona.
+- **Desde:** Sin fecha registrada.
+
+## Margen de referencia de la línea {#validador-margen-referencia}
+
+- **Qué hace:** elige el margen óptimo del producto contra el que se compara cada línea: el de la
+  lista de unidad de negocio del cliente (Food service, Mayoristas, Masivo Food o Market
+  Apartadó). Cómo se elige esa lista está en [Costos y márgenes](costos-y-margenes.md). Efecto:
+  informa.
+- **Dónde aplica:** Validador de pedidos › detalle del pedido (el margen con el que se comparó
+  cada línea).
+- **Excepciones:**
+  - Si la línea del archivo trae CANAL, ese canal decide entre Food service y Mayoristas, por
+    encima del canal mayoritario del cliente en el maestro.
+  - Un cliente de un vendedor del equipo MASIVO FOOD cuya línea viene por el canal Mayoristas y
+    Distribuidores o Subdistribuidor usa el margen Mayoristas. Salsamentarias no entra en esta
+    regla y conserva el margen Masivo Food.
+  - Un cliente que no está en el maestro se decide solo por el canal del archivo: Mayoristas y
+    Distribuidores, Subdistribuidor y Salsamentarias usan el margen Mayoristas; cualquier otro
+    canal, el de Food service.
+  - Masivo Food y Market Apartadó caen en el margen Food service cuando el producto no tiene ese
+    margen. Mayoristas nunca cae en otro.
+  - Un producto sin margen para esa lista no se puede comparar, y el detalle lo dice.
+- **Desde:** Sin fecha registrada. El margen Mayoristas para las sucursales mayoristas de clientes
+  Masivo Food rige desde 2026-12-14.
+
+## Qué apoyos aplican a una línea {#validador-apoyos-aplicables}
+
+- **Qué hace:** escoge del maestro de apoyos los que cubren la línea en la fecha del pedido.
+  Efecto: informa.
+- **Dónde aplica:** Validador de pedidos › detalle del pedido (todos los apoyos evaluados, con su
+  resultado).
+- **Excepciones:**
+  - Cuentan los apoyos del mismo proveedor comercial, más los que no tienen proveedor pero son de
+    la misma referencia. Solo los tipos Apoyo táctico, Actividad descuento temporal y Excepción
+    margen JDH; no los anulados ni los desactivados.
+  - Deben estar vigentes en la fecha del pedido. Un apoyo que cubriría la línea en otra fecha la
+    deja pendiente como «Apoyo fuera de vigencia».
+  - Alcance: cliente, referencia y bodega deben ser iguales; canal, regional y unidad de negocio
+    se comparan con los del archivo y los del cliente en el maestro. Un campo vacío en el apoyo
+    significa «todos». «RESTAURANTE» cubre «RESTAURANTES».
+  - Con el cliente desconocido, un apoyo restringido por regional o unidad de negocio no aplica.
+  - Una línea de una bodega promocional solo toma los apoyos que dicen cubrir bodegas
+    promocionales.
+  - Jerarquía de cliente: el apoyo del NIT deja fuera al del grupo empresarial. El archivo no trae
+    la sucursal, así que un apoyo de NIT-sucursal no aplica. Los apoyos sin cliente (por canal,
+    regional…) se evalúan todos.
+  - El apoyo de un grupo empresarial cubre a todos los clientes del grupo, también a los que
+    entraron después de cargarlo.
+  - Las condiciones especiales del libro de apoyos no se aplican: siguen documentadas, pero
+    algunas no se pueden automatizar.
+- **Desde:** Sin fecha registrada. El apoyo por grupo empresarial rige desde 2026-11-20 y la
+  jerarquía NIT-sucursal, NIT y grupo desde 2026-11-24.
+
+## Margen objetivo de un apoyo {#validador-margen-objetivo-apoyo}
+
+- **Qué hace:** fija el margen que la línea debe alcanzar con el apoyo para cumplirlo. Efecto:
+  informa.
+- **Dónde aplica:** Validador de pedidos › detalle del pedido (margen objetivo de cada apoyo).
+- **Cálculo:**
+  ```formula
+  margen objetivo = el primero que exista de:
+    mínimo autorizado JDH del apoyo
+    margen pactado del apoyo (en un % Margen Garantizado, el margen garantizado)
+    margen mínimo del apoyo
+    margen lista del apoyo
+    margen de referencia de la línea
+  ```
+- **Excepciones:**
+  - Sin ninguno de esos márgenes, el apoyo no es evaluable.
+  - Si el apoyo pide una cantidad mínima y el pedido trae menos, no cumple.
+  - En un % Margen Garantizado el objetivo es su margen garantizado. La línea lo alcanza si se
+    vendió al mínimo del proveedor o por encima; vendida por debajo, no lo alcanza (ver
+    [Apoyo completo de la línea](validador-pedidos.md#validador-apoyo-completo)).
+  - Excepción de margen mínimo: se cumple si el margen de la línea, sin apoyo, alcanza el mínimo
+    autorizado.
+  - Puntos de margen: se cumple si el margen de la línea alcanza el margen lista menos los puntos
+    pactados.
+  - Rebate sobre ventas: no es evaluable por pedido, porque se liquida por periodo.
+- **Desde:** Sin fecha registrada. El margen garantizado como objetivo del % Margen Garantizado
+  rige desde 2026-11-18 (decisión de BI).
+
+## Apoyo completo de la línea {#validador-apoyo-completo}
+
+- **Qué hace:** convierte el apoyo en puntos de margen sobre el precio de la línea. El reporte
+  trae precio y margen, no costo, así que cada apoyo se lleva a una proporción del costo y nunca
+  se mezcla la unidad del apoyo (caja o unidad) con la del pedido. Efecto: informa.
+- **Dónde aplica:** Validador de pedidos › detalle del pedido (margen con apoyo de cada apoyo
+  evaluado).
+- **Cálculo:**
+  ```formula
+  costo de la línea = precio × (1 − margen de la línea)
+  apoyo completo (puntos sobre el precio) = (apoyo / costo) × (1 − margen de la línea)
+  ```
+- **Excepciones:**
+  - El costo con el que se calcula el apoyo es el costo DWH del apoyo, el mismo del cotizador.
+    Sin él, valen el costo y el precio de lista guardados en el apoyo. Cómo vale cada tipo de
+    apoyo está en [Apoyos de proveedores](apoyos-proveedores.md).
+  - % Margen Garantizado: paga la proporción fija (margen garantizado − mínimo del proveedor) /
+    (1 − mínimo del proveedor) del costo. Si el apoyo no trae su propio mínimo, usa el mínimo
+    apoyado por proveedor de Ajuste de criterios. Una línea vendida por debajo de ese mínimo queda
+    por debajo del margen garantizado.
+- **Parámetro:** Mínimo apoyado por proveedor: {{parametro:minimo_apoyado_proveedor}} (Ajuste de
+  criterios).
+- **Ejemplo:** línea al 10 % de margen con un apoyo del 10 % sobre el costo: el apoyo completo es
+  0,10 × 0,90 = 9 puntos.
+- **Desde:** Sin fecha registrada. El mínimo del proveedor en el % Margen Garantizado rige desde
+  2026-11-23, y el mínimo general de Ajuste de criterios desde 2026-12-10.
+
+## Recomposición del margen según cómo liquida el proveedor {#validador-recomposicion-liquidacion}
+
+- **Qué hace:** suma al margen de la línea la parte del apoyo que el proveedor reconoce, según
+  cómo liquida sus apoyos. Efecto: informa.
+- **Dónde aplica:** Validador de pedidos › vista general (columna «Margen recompuesto PV») y
+  detalle del pedido (margen con apoyo de cada línea).
+- **Cálculo:**
+  ```formula
+  apoyo reconocido = mín(apoyo completo, descuento de la línea / (1 − descuento de la línea))
+  margen recompuesto = margen de la línea + apoyo reconocido
+  tope (proveedores que no liquidan completo): margen recompuesto ≤ margen óptimo
+  ```
+- **Excepciones:**
+  - Proveedores que liquidan completo ({{proveedores_liquidacion_completa}}): se reconoce el
+    apoyo completo aunque el pedido no traiga el descuento, y sin el tope del margen óptimo.
+  - Los demás proveedores: solo cuenta el descuento que el comercial montó en el pedido, hasta el
+    apoyo completo. Sin descuento, el apoyo no aporta.
+  - El descuento del reporte está sobre el precio bruto y el apoyo sobre el precio neto; por eso
+    se divide por (1 − descuento).
+  - Tope: el apoyo reconocido nunca lleva la línea por encima del margen óptimo del producto
+    para el cliente. Si la línea ya está por encima de ese margen, el apoyo no le suma nada.
+  - Las actividades temporales tienen su propia regla:
+    [Actividades temporales](validador-pedidos.md#validador-actividades-temporales).
+- **Parámetro:** proveedores que liquidan el apoyo completo, en Ajuste de criterios.
+- **Ejemplo:** apoyo de $1.000 sobre un precio bruto de $10.000. Con 6 % de descuento en el
+  pedido se reconocen $600; con 12 %, los $1.000; sin descuento, nada. Si el proveedor liquida
+  completo, se reconocen los $1.000 en los tres casos.
+- **Desde:** 2026-12-14. Decisión de BI: los proveedores que no liquidan completo solo reconocen
+  lo que el comercial montó en el pedido, y nunca por encima del margen óptimo.
+
+## Actividades temporales {#validador-actividades-temporales}
+
+- **Qué hace:** una Actividad descuento temporal solo cuenta con el descuento de pie de factura
+  de SIESA que trae la línea, desde 0 hasta el valor de la actividad. Se aplica a todos los
+  proveedores, también a los que liquidan completo. Efecto: informa.
+- **Dónde aplica:** Validador de pedidos › detalle del pedido (margen con apoyo y detalle «actividad
+  temporal»).
+- **Cálculo:**
+  ```formula
+  apoyo reconocido = mín(valor de la actividad, descuento de la línea / (1 − descuento de la línea))
+  ```
+- **Excepciones:**
+  - Sin descuento en la línea la actividad no aporta: sale como «Apoyo sin efecto: el pedido no
+    trae el descuento de la actividad temporal» y nunca libera la línea.
+  - El tope del margen óptimo solo se aplica a los proveedores que no liquidan completo.
+- **Ejemplo:** proveedor que liquida completo, línea al 10 % con una actividad de 9 puntos. Con
+  3 % de descuento en la línea suma 3,09 puntos (margen 13,09 %); sin descuento queda en 10 %.
+- **Desde:** 2026-12-14. Decisión de BI: SIESA lleva estas actividades como descuento a pie de
+  factura, y así se distinguen.
+
+## Apoyo sin efecto {#validador-apoyo-sin-efecto}
+
+- **Qué hace:** un apoyo que en la línea aporta $0 se evalúa y se muestra, pero nunca es el
+  motivo de liberación. La línea se decide por su propio margen. Efecto: retiene si la línea no
+  alcanza su margen; si lo alcanza, libera por su margen, no por el apoyo.
+- **Dónde aplica:** Validador de pedidos › detalle del pedido (detalle «Apoyo sin efecto»).
+- **Excepciones:**
+  - Es sin efecto un costo apoyado por encima del costo de hoy, un apoyo con valor 0, o un apoyo
+    que solo cuenta con el descuento del pedido cuando la línea no trae descuento.
+  - Un % Margen Garantizado que no paga nada (su margen garantizado no supera el mínimo del
+    proveedor) no es sin efecto: la línea se compara igual contra el margen garantizado.
+- **Desde:** 2026-11-18. Decisión de BI. El caso del pedido sin descuento rige desde 2026-12-14.
+
+## Producto con margen 100 % {#validador-margen-100}
+
+- **Qué hace:** una línea con margen 100 % (o más) no trae costo. Con existencias en la bodega
+  del pedido queda lista para liberación; sin existencias queda pendiente con «Margen 100 %,
+  revisar», y el pedido solo se libera con aprobación manual. Efecto: libera con existencias;
+  retiene y alerta sin ellas.
+- **Dónde aplica:** Validador de pedidos › detalle del pedido (motivo y alerta «Margen 100 %,
+  revisar»).
+- **Excepciones:**
+  - Esta línea no cuenta en el margen del pedido, tenga o no existencias: lo inflaría.
+  - Sin existencias, el pedido no se libera ni por sus líneas ni por su margen.
+  - La existencia manda sobre el costo: una línea al 100 % con costo 0 y sin existencias queda
+    retenida y no pasa a precio libre.
+  - Basta con existencias mayores que 0 en la bodega; no se pide que alcancen para la cantidad
+    pedida.
+  - Archivos validados antes de 2026-11-27 no tienen existencias leídas: se tratan como sin
+    existencias hasta revalidarlos.
+- **Desde:** 2026-11-27 para la liberación con existencias. La retención sin existencias no tiene
+  fecha registrada.
+
+## Costo 0 o 1: precio libre {#validador-precio-libre}
+
+- **Qué hace:** si el costo promedio de la referencia en la bodega del pedido está entre 0 y 1
+  peso (SIESA pone esos valores cuando no hay costo), no se valida el precio de venta: la línea
+  queda lista con cualquier precio. Efecto: libera.
+- **Dónde aplica:** Validador de pedidos › detalle del pedido (motivo «Costo 0 o 1: precio
+  libre»).
+- **Excepciones:**
+  - La línea no cuenta en el margen del pedido, porque lo inflaría.
+  - Un costo desconocido (la referencia no está en esa bodega) no es precio libre.
+  - Si al producto le falta el impuesto al licor, la línea sigue retenida.
+- **Desde:** 2026-11-27.
+
+## Impuesto al licor faltante {#validador-impuesto-licor}
+
+- **Qué hace:** un producto con impuesto al consumo de licor en el maestro debe traerlo en la
+  línea (columna Vlr. imp. IMPTOLIC). Si falta, la línea queda pendiente con «Falta el impuesto
+  al licor» aunque cumpla el margen o el apoyo, y el pedido no se libera por su margen. Efecto:
+  retiene y alerta.
+- **Dónde aplica:** Validador de pedidos › detalle del pedido (motivo y alerta «Falta el impuesto
+  al licor», con el valor por unidad que debería traer).
+- **Excepciones:**
+  - Falta cuando la columna llega vacía o en 0, o cuando el archivo no la trae (formato anterior).
+  - Una línea que ya estaba pendiente por otra razón conserva su motivo, pero sigue marcada y
+    sigue frenando el pedido.
+  - Si la línea trae el impuesto, o el producto no lo tiene, no hay marca.
+  - Solo una persona puede liberar el pedido, con aprobación manual.
+- **Desde:** Sin fecha registrada.
+
+## Decisión de cada línea {#validador-decision-linea}
+
+- **Qué hace:** decide si la línea queda lista para liberación o pendiente, con un motivo. Las
+  reglas se aplican en este orden y gana la primera que se cumple. Efecto: libera o retiene.
+- **Dónde aplica:** Validador de pedidos › detalle del pedido (estado y motivo de cada línea).
+- **Cálculo:**
+  ```formula
+  1. falta proveedor, precio o margen           → pendiente: Datos incompletos
+  2. margen 100 %                               → lista con existencias; si no, pendiente
+  3. costo de la bodega entre 0 y 1             → lista: precio libre
+  4. un apoyo activo se cumple                  → lista: Cumple con el apoyo pactado
+  5. margen de la línea ≥ margen de referencia  → lista: Cumple el margen del producto
+  6. se cumpliría con un apoyo en revisión      → pendiente: Apoyo pendiente de revisión
+  7. hay apoyo y no se cumple                   → pendiente: No cumple las condiciones del apoyo
+  8. hay apoyo y no se puede evaluar            → pendiente: Apoyo no evaluable por pedido
+  9. un apoyo la cubriría en otra fecha         → pendiente: Apoyo fuera de vigencia
+  10. ningún apoyo la cubre                     → pendiente: Sin apoyo registrado
+  ```
+- **Excepciones:**
+  - Si varios apoyos se cumplen, se muestra el de mayor holgura sobre su objetivo; si ninguno se
+    cumple, el más cercano.
+  - Un apoyo sin efecto nunca es el que cumple: la línea se decide por su margen.
+  - Los márgenes se comparan con seis decimales, para que un margen igual al objetivo no falle
+    por redondeo.
+  - Después de esto, una línea lista a la que le falta el impuesto al licor pasa a pendiente.
+- **Desde:** Sin fecha registrada.
+
+## Costo del pedido distinto del costo de la bodega {#validador-costo-distinto}
+
+- **Qué hace:** compara el costo que implica el archivo con el costo promedio de la referencia en
+  la bodega del pedido (el costo con el que SIESA margina) y avisa si se alejan. No retiene el
+  pedido. Efecto: informa.
+- **Dónde aplica:** Validador de pedidos › detalle del pedido (alerta «El costo del pedido no es
+  el costo promedio de la bodega»).
+- **Cálculo:**
+  ```formula
+  costo del pedido = precio × (1 − descuento) × (1 − margen de la línea)
+  avisa si |costo del pedido − costo promedio de la bodega| > 1 % del costo promedio
+  ```
+- **Excepciones:**
+  - No se calcula en líneas con margen 100 %, sin precio o margen, ni con costo de bodega 0 o 1.
+  - Causas típicas: un costo que cambió, otra unidad (caja contra unidad) o un descuento que el
+    archivo no trae.
+- **Ejemplo:** una línea a $74.924 con 15 % de descuento y 5,12 % de margen tiene un costo de
+  $60.422, el de la bodega: no avisa.
+- **Desde:** 2026-11-27.
+
+## Descuento promedio del pedido {#validador-descuento-pedido}
+
+- **Qué hace:** muestra el descuento de cada línea y el del pedido, ponderado por valor sobre las
+  líneas que lo traen. Efecto: informa.
+- **Dónde aplica:** Validador de pedidos › vista general y detalle del pedido.
+- **Cálculo:**
+  ```formula
+  descuento del pedido = Σ(precio × cantidad × descuento) / Σ(precio × cantidad)
+  ```
+- **Desde:** 2026-11-27.
+
+## Margen PV y margen recompuesto PV {#validador-margen-pv}
+
+- **Qué hace:** cada pedido muestra dos márgenes. El **Margen PV** es el del archivo de SIESA, sin
+  apoyos. El **Margen recompuesto PV** suma a cada línea su apoyo reconocido. La liberación por
+  margen se evalúa siempre sobre el recompuesto. Efecto: informa.
+- **Dónde aplica:** Validador de pedidos › vista general (columnas «Margen PV» y «Margen
+  recompuesto PV») y detalle del pedido.
+- **Cálculo:**
+  ```formula
+  Margen PV = Σ(precio × cantidad × margen de la línea) / Σ(precio × cantidad)
+  Margen recompuesto PV = Σ(precio × cantidad × margen con apoyo) / Σ(precio × cantidad)
+  objetivo del pedido = Σ(precio × cantidad × margen objetivo) / Σ(precio × cantidad), solo líneas con objetivo
+  ```
+- **Excepciones:**
+  - Una línea suma con su margen con apoyo cuando la decidió un apoyo activo con dinero, lo cumpla
+    o no. Un apoyo en revisión, vencido o no evaluable no cuenta, ni las excepciones de margen
+    mínimo o de puntos de margen, que no traen dinero.
+  - Quedan fuera de los dos márgenes las líneas sin precio, cantidad o margen, las de margen 100 %
+    y las de precio libre.
+- **Ejemplo:** en «Pedidos Retenidos 2», el pedido PV-02592133 tenía 0,94 % de Margen PV y todas
+  sus líneas por encima del 19,97 % con apoyo; su Margen recompuesto PV es 24,07 %.
+- **Desde:** 2026-12-14 para el Margen PV junto al recompuesto. El margen del pedido con apoyos no
+  tiene fecha registrada.
+
+## Umbral de margen del pedido {#validador-umbral-pedido}
+
+- **Qué hace:** suma unos puntos al margen recompuesto del pedido completo y libera el pedido si
+  así alcanza su objetivo. Nunca se suma al margen de una línea, y las líneas conservan su motivo.
+  Efecto: libera.
+- **Dónde aplica:** Validador de pedidos › vista general (campo del umbral, margen con umbral y
+  marca de los pedidos que libera el umbral).
+- **Cálculo:**
+  ```formula
+  se libera si: margen recompuesto PV + umbral ≥ objetivo del pedido
+  ```
+- **Excepciones:**
+  - El margen del pedido se evalúa siempre: con umbral 0 cuenta el margen solo.
+  - Solo rescata pedidos pendientes únicamente por margen: sus líneas pendientes son «Sin apoyo
+    registrado» o «No cumple las condiciones del apoyo», con un margen objetivo contra el cual
+    comparar. Ver [Lo que el margen no rescata](validador-pedidos.md#validador-no-rescatables).
+  - El pedido se marca como liberado por el umbral cuando su margen solo no alcanzaba el objetivo.
+    Junto al campo se ve cuántos pedidos del archivo libera el umbral y no liberaría el margen
+    solo.
+- **Parámetro:** el umbral es de cada archivo, en puntos de margen, de 0 a 20 (por defecto 0). Se
+  fija al subir el archivo o al revalidar, y se puede probar o guardar después desde la vista
+  general sin revalidar las líneas. No está en Ajuste de criterios.
+- **Ejemplo:** con umbral 0,5, un pedido al 19,5 % frente a un objetivo de 20 % queda listo.
+- **Desde:** Sin fecha registrada.
+
+## Tolerancia de líneas por debajo del objetivo {#validador-tolerancia}
+
+- **Qué hace:** libera un pedido cuyo margen recompuesto (sin umbral) es 18 % o más aunque tenga
+  hasta 2 líneas por debajo de su objetivo, si ninguna está a más de 4 puntos de él. Efecto:
+  libera.
+- **Dónde aplica:** Validador de pedidos › vista general (pedido listo por tolerancia).
+- **Cálculo:**
+  ```formula
+  se libera si: margen recompuesto PV ≥ 18 %
+                y líneas por debajo de su objetivo entre 1 y 2
+                y ninguna a más de 4 puntos de su objetivo
+  ```
+- **Excepciones:**
+  - Como el umbral, solo aplica a pedidos pendientes únicamente por margen.
+  - Se prueba después del umbral: si el margen con umbral ya alcanza el objetivo, el pedido sale
+    liberado por margen.
+- **Parámetro:** 18 %, 2 líneas y 4 puntos son valores de la configuración del servidor (los
+  cambia TI). Los vigentes se ven en la página «Reglas» del validador.
+- **Ejemplo:** objetivo 12 %, una línea al 8 % y el pedido al 18 % o más: pasa. Con 3 líneas por
+  debajo, o una a más de 4 puntos, queda retenido.
+- **Desde:** Sin fecha registrada.
+
+## Línea muy por debajo de su objetivo {#validador-bajo-objetivo}
+
+- **Qué hace:** si una línea pendiente está a más de 4 puntos por debajo de su margen objetivo
+  (con su apoyo), el pedido no se libera por su margen, ni por el umbral ni por la tolerancia.
+  Solo una persona puede aprobarlo. Efecto: alerta.
+- **Dónde aplica:** Validador de pedidos › detalle del pedido (alerta «Producto muy por debajo de
+  su margen objetivo»).
+- **Cálculo:**
+  ```formula
+  puntos por debajo = margen objetivo − margen con apoyo de la línea
+  alerta si: puntos por debajo > 4
+  ```
+- **Excepciones:** exactamente 4 puntos aún se tolera. No aplica a líneas listas ni a las de
+  margen 100 %.
+- **Parámetro:** 4 puntos, de la configuración del servidor (los cambia TI). El valor vigente se
+  ve en la página «Reglas» del validador.
+- **Desde:** Sin fecha registrada.
+
+## Lo que el margen del pedido no rescata {#validador-no-rescatables}
+
+- **Qué hace:** ni el umbral ni la tolerancia liberan un pedido que necesita a una persona.
+  Efecto: retiene.
+- **Dónde aplica:** Validador de pedidos › vista general (el pedido sigue «Pendiente de
+  validación»).
+- **Excepciones:** el pedido queda pendiente, sea cual sea su margen, si tiene:
+  - una línea sin el impuesto al licor que debe;
+  - una línea con margen 100 % sin existencias;
+  - una línea pendiente por otra razón que no sea margen: datos incompletos, apoyo en revisión,
+    fuera de vigencia o no evaluable;
+  - una línea pendiente sin margen objetivo contra el cual comparar, o sin precio o cantidad;
+  - una línea a más de 4 puntos por debajo de su objetivo;
+  - o si el pedido no tiene margen ni objetivo calculables.
+- **Desde:** Sin fecha registrada.
+
+## Cuándo se libera un pedido {#validador-liberacion-pedido}
+
+- **Qué hace:** decide el estado del pedido completo. Un pedido está listo para liberación si
+  todas sus líneas lo están, si su margen (con el umbral) alcanza el objetivo o si entra en la
+  tolerancia. Si no, queda pendiente de validación. Efecto: libera o retiene.
+- **Dónde aplica:** Validador de pedidos › vista general (estado del pedido y por qué se libera:
+  líneas, margen, tolerancia o manual).
+- **Cálculo:**
+  ```formula
+  1. aprobado a mano                       → liberado (manual)
+  2. una línea al 100 % sin existencias    → pendiente
+  3. todas las líneas listas               → listo (líneas)
+  4. margen + umbral ≥ objetivo            → listo (margen)
+  5. tolerancia                            → listo (tolerancia)
+  6. lo demás                              → pendiente
+  ```
+- **Excepciones:** en la vista general el pedido solo dice su estado; las alertas se ven en el
+  desglose de cada referencia del detalle.
+- **Desde:** Sin fecha registrada.
+
+## Aprobación manual {#validador-aprobacion-manual}
+
+- **Qué hace:** quien gestiona el validador marca pedidos como liberados, pendientes o listos, en
+  bloque y con una nota opcional. Efecto: libera.
+- **Dónde aplica:** Validador de pedidos › vista general (selección de pedidos y «Liberado»).
+- **Excepciones:**
+  - Se marcan todos los pedidos enviados o ninguno: si uno ya está liberado, no se marca ninguno.
+  - La marca es del pedido: sus líneas conservan su estado y motivo.
+  - Revalidar el archivo conserva las marcas. Quitar la marca devuelve el pedido a lo que diga la
+    validación.
+  - Es la única forma de liberar un pedido con un producto en margen 100 % sin existencias, sin
+    el impuesto al licor o con una línea a más de 4 puntos de su objetivo.
+- **Desde:** Sin fecha registrada.
+
+## Orden de los pedidos {#validador-orden-pedidos}
+
+- **Qué hace:** por defecto lista primero los pedidos con alguna línea sin apoyo, y dentro de cada
+  grupo por margen recompuesto de menor a mayor; los pedidos sin margen van al final. Dentro de
+  cada pedido van primero las líneas sin apoyo y luego por su margen del archivo, de menor a
+  mayor. Efecto: informa.
+- **Dónde aplica:** Validador de pedidos › vista general y detalle del pedido.
+- **Excepciones:**
+  - También se puede ordenar por margen del pedido (de menor a mayor o al revés) o por
+    consecutivo, el número del PV: PV-02592133 es 2592133 y PV-9 va antes que PV-10.
+  - Los pedidos sin margen, o los documentos leídos sin número, van al final en los dos sentidos.
+- **Desde:** Sin fecha registrada. El orden por margen y por consecutivo desde 2026-11-23.
