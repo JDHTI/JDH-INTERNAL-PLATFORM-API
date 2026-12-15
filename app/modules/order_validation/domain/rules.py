@@ -81,6 +81,62 @@ AMOUNT_METHODS = pricing.AMOUNT_METHODS
 # Supports SIESA carries as a discount at the foot of the invoice (BI, 2026-12-14): they count
 # only for the discount the order line carries, whatever the supplier.
 TEMPORARY_ACTIVITY = "actividad_temporal"
+# A line with a discount whose reference has temporary activities, none in force on the day of
+# the validation (BI, 2026-12-15).
+BADLY_SET_DISCOUNT = "descuento_mal_montado"
+# Where a line's discount comes from, for the screens.
+DISCOUNT_ACTIVITY = "actividad_temporal"
+DISCOUNT_CUSTOMER = "cliente"
+DISCOUNT_BADLY_SET = "mal_montado"
+
+
+def _temporary(agreement: Agreement) -> bool:
+    return agreement.kind == TEMPORARY_ACTIVITY
+
+
+def _day(value: date | None) -> str:
+    return value.strftime("%d/%m/%Y") if value else "sin fecha"
+
+
+def badly_set_discount(
+    line: OrderLine, scopes: Sequence[tuple[Agreement, str]], today: date
+) -> str | None:
+    """Why a line's discount is badly set, or ``None`` when it is not.
+
+    SIESA carries a temporary activity as a discount at the foot of the invoice. When the line
+    carries a discount and its reference has temporary activities for it (``scopes``: each
+    support with :func:`scope_of` on ``today``, the day of the validation), one must be in
+    force. If none is, the latest one tells why: it ended, or it has not started.
+    """
+
+    if not line.discount_pct or line.discount_pct <= ZERO:
+        return None
+    activities = [item for item, scope in scopes if _temporary(item) and scope != OUT_OF_SCOPE]
+    if not activities or any(_temporary(item) and scope == APPLIES for item, scope in scopes):
+        return None
+    latest = max(
+        activities,
+        key=lambda item: (item.valid_to or date.max, item.valid_from or date.min),
+    )
+    verb = "rige" if latest.valid_from is not None and latest.valid_from > today else "rigió"
+    return (
+        f"Descuento mal montado: la línea trae {pct(line.discount_pct)} de descuento y la "
+        f"actividad temporal de la referencia {verb} del {_day(latest.valid_from)} al "
+        f"{_day(latest.valid_to)}, no en el día de la validación"
+    )
+
+
+def discount_source(line: OrderLine, result: LineResult) -> str | None:
+    """Where a line's discount comes from: a temporary activity in force, the customer (no
+    activity in the master) or badly set (the activity is not in force). ``None`` without one."""
+
+    if not line.discount_pct or line.discount_pct <= ZERO:
+        return None
+    if result.reason == BADLY_SET_DISCOUNT:
+        return DISCOUNT_BADLY_SET
+    if any(item.kind == TEMPORARY_ACTIVITY for item in result.checks):
+        return DISCOUNT_ACTIVITY
+    return DISCOUNT_CUSTOMER
 
 
 def pct(value: Decimal | None) -> str:
@@ -766,13 +822,30 @@ def _decide(
         )
 
     day = line.order_date or today
-    scopes = [(item, scope_of(item, line, customer, day)) for item in agreements]
+    # A temporary activity is measured on the day of the validation (BI, 2026-12-15): an order
+    # released after the activity ended is billed with a discount nobody pays back.
+    scopes = [
+        (item, scope_of(item, line, customer, today if _temporary(item) else day))
+        for item in agreements
+    ]
+    held = badly_set_discount(line, scopes, today)
     applicable = most_specific(
         (item for item, scope in scopes if scope == APPLIES), agreement_level
     )
     out_of_date = [item for item, scope in scopes if scope == OUT_OF_DATE]
     checks = tuple(check(item, line, reference, full_support) for item in applicable)
     label = _BASIS_LABEL.get(basis or "", "margen del producto")
+
+    if held is not None:
+        # No other support releases it: the discount was set without an activity to back it.
+        return LineResult(
+            status=vocabulary.PENDING,
+            reason=BADLY_SET_DISCOUNT,
+            detail=held,
+            effective_margin_pct=_round(line.margin_pct),
+            required_margin_pct=_round(reference),
+            checks=checks,
+        )
 
     # A support without effect ($0) never releases a line: the line stands on its own margin.
     effective_checks = [item for item in checks if not item.no_effect]
@@ -936,11 +1009,15 @@ def order_discount(lines: Iterable[OrderLine]) -> Decimal | None:
 
 
 def _amount(line: OrderLine) -> Decimal | None:
-    """Sales of a line that carries a cost, or `None` when it cannot be weighted."""
+    """Net sales of a line that carries a cost, or `None` when it cannot be weighted.
+
+    Net of the discount at the foot of the invoice (BI, 2026-12-15): SIESA's margin is taken on
+    the net price, so ``1 − Σ cost / Σ net sales`` weights each margin by its net sales.
+    """
 
     if line.unit_price is None or line.quantity is None or line.margin_pct is None:
         return None
-    amount = line.unit_price * line.quantity
+    amount = line.unit_price * (ONE - (line.discount_pct or ZERO)) * line.quantity
     return None if amount <= ZERO or is_full_margin(line) else amount
 
 
@@ -992,13 +1069,14 @@ def _far_below(line: OrderLine, result: LineResult, policy: OrderPolicy) -> bool
 def order_margins(
     lines: Iterable[tuple[OrderLine, LineResult]],
 ) -> tuple[Decimal | None, Decimal | None]:
-    """General margin of an order and its target, weighted by amount.
+    """General margin of an order and its target, weighted by net sales.
 
-    ``1 - sum(cost) / sum(sales)`` with each line's cost taken as ``price x quantity x
-    (1 - margin)`` is the amount-weighted average of the line margins, each one with its support
-    when a support decided the line (:func:`line_margin`). Lines with no price, quantity or
-    margin, lines that carry no cost (100 % margin) and lines at a free price (cost 0 or 1,
-    2026-11-27) are left out. The target is weighted the same way over the lines that have one.
+    ``1 - sum(cost) / sum(net sales)`` with each line's cost taken as ``net price x quantity x
+    (1 - margin)`` is the weighted average of the line margins (:func:`_amount`), each one with
+    its support when a support decided the line (:func:`line_margin`). Lines with no price,
+    quantity or margin, lines that carry no cost (100 % margin) and lines at a free price (cost 0
+    or 1, 2026-11-27) are left out. The target is weighted the same way over the lines that have
+    one.
 
     Returns:
         tuple[Decimal | None, Decimal | None]: The order margin and the weighted target;

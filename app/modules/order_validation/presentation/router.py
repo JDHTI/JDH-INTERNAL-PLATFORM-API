@@ -49,6 +49,7 @@ Reason = Literal[
     "precio_libre",
     "margen_100_con_existencias",
     "falta_impuesto_licor",
+    "descuento_mal_montado",
     "acuerdo_en_revision",
     "no_cumple_acuerdo",
     "acuerdo_no_evaluable",
@@ -58,6 +59,7 @@ Reason = Literal[
     "datos_incompletos",
 ]
 ReleaseBasis = Literal["lineas", "margen", "tolerancia", "manual"]
+DiscountSource = Literal["actividad_temporal", "cliente", "mal_montado"]
 AlertCode = Literal["margen_100", "bajo_objetivo", "falta_impuesto_licor", "costo_distinto"]
 # The Salsamentarias margin was removed on 2026-11-23 (those customers use Mayoristas).
 MarginBasis = Literal["lista", "mayoristas", "masivo_food", "market"]
@@ -150,6 +152,12 @@ class LineResponse(BaseModel):
         default=None,
         description="Average discount at the foot of the invoice, as a fraction (the file's "
         "column, in points); null when the file does not carry it",
+    )
+    discount_source: DiscountSource | None = Field(
+        default=None,
+        description="Where the line's discount comes from: a temporary activity in force on the "
+        "validation day, the customer (the reference has no temporary activity in the master) or "
+        "badly set (its activity is not in force; the line is held). Null without a discount",
     )
     inventory_cost: Decimal | None = Field(
         default=None,
@@ -395,6 +403,7 @@ def _line(item: StoredLine, order: OrderView) -> LineResponse:
         order_margin_pct=order.line_margins.get(item.id),
         points_below_target=rules.points_below_target(line, result),
         discount_pct=line.discount_pct,
+        discount_source=rules.discount_source(line, result),  # type: ignore[arg-type]
         inventory_cost=result.inventory_cost,
         inventory_stock=result.inventory_stock,
         inventory_date=result.inventory_date,

@@ -160,6 +160,7 @@ y documentadas, pero el validador las ignora.
 | `margen_100_con_existencias` | **listo** | el margen de la línea es 100 % y la referencia tiene existencias en la bodega del pedido (2026-11-27) |
 | `margen_100` | pendiente | el margen de la línea es 100 % (no trae costo) y no hay existencias en la bodega; retiene el pedido entero (ver [Producto con margen 100 %](#producto-con-margen-100-)) |
 | `precio_libre` | **listo** | el costo promedio de la bodega es 0 o 1 (hasta $1): no se valida el precio de venta (2026-11-27) |
+| `descuento_mal_montado` | pendiente | la línea trae descuento y la referencia tiene actividades temporales, pero ninguna vigente el día de la validación; manda sobre cualquier apoyo y el margen del pedido no la rescata (2026-12-15) |
 | `falta_impuesto_licor` | pendiente | cumpliría el margen o el apoyo, pero el producto tiene impuesto al licor y la línea no lo trae; manda sobre los dos motivos de abajo |
 | `cumple_con_apoyo` | **listo** | un apoyo activo que aplica se cumple; se muestra el de mayor holgura |
 | `cumple_margen_lista` | **listo** | el margen de la línea ya alcanza el margen del producto para el canal |
@@ -174,6 +175,19 @@ margen del producto se comparó; el margen Salsamentarias se eliminó el 2026-11
 el de mayoristas, así que una línea guardada antes con `salsamentarias` llega con `null`) y todos los apoyos evaluados (`checks`). Las líneas se
 resumen en dos grupos: **sin apoyo** (`sin_acuerdo`, `without_support_line_count` del pedido) y
 **cumplen** (las listas, `ready_line_count`, con su descripción detallada en `detail`).
+
+### Descuentos y actividades temporales (2026-12-15)
+
+Las actividades temporales (`actividad_temporal`) se miden contra el **día de la validación**
+(`calendar.today()`), no contra la fecha del pedido; los demás apoyos siguen con la fecha del
+pedido. Revalidar vuelve a leer el maestro. Cada línea trae `discount_source`:
+
+- `actividad_temporal`: el descuento sale de una actividad vigente ese día.
+- `cliente`: la referencia no tiene actividades temporales que cubran la línea; el descuento se
+  le dio al cliente. El margen del archivo ya es sobre el precio neto, así que no se recalcula.
+- `mal_montado`: la referencia tiene actividades, ninguna vigente; la línea queda
+  `descuento_mal_montado`.
+- `null`: la línea no trae descuento.
 
 ### Impuesto al licor
 
@@ -195,8 +209,9 @@ la línea llega con la columna vacía o en 0— la línea sale con `liquor_tax: 
 - Un archivo sin la columna (formato anterior) se trata como si el impuesto faltara.
 ### Margen general del pedido (con apoyos)
 
-Cada pedido trae `margin_pct`: el margen del conjunto de sus líneas, ponderado por valor
-(`precio × cantidad`), que equivale a `1 − Σcosto / Σventas`, **con cada línea a su margen con
+Cada pedido trae `margin_pct`: el margen del conjunto de sus líneas, ponderado por venta neta
+(`precio × (1 − descuento) × cantidad`, desde 2026-12-15), que equivale a
+`1 − Σcosto / Σventas netas`, **con cada línea a su margen con
 apoyo** cuando un apoyo activo con dinero la decidió (`pct_costo`, `costo_neto`, `valor_unidad`,
 `precio_neto`, `pct_precio_lista`), lo cumpla o no: una línea al 1 % en el archivo que el apoyo
 lleva al 22 % suma como 22 %. Un apoyo en revisión, vencido o no evaluable no cuenta, ni las

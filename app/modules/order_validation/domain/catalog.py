@@ -67,8 +67,29 @@ def catalog(policy: OrderPolicy) -> tuple[Section, ...]:
                     "Qué apoyos aplican",
                     "Del mismo proveedor, activos (no anulados ni desactivados), vigentes en la "
                     "fecha del pedido y con el alcance de la línea: cliente, referencia, bodega, "
-                    "canal, regional y unidad de negocio (vacío = todos). Las condiciones "
+                    "canal, regional y unidad de negocio (vacío = todos). Las actividades "
+                    "temporales se miden contra el día en que se valida el archivo, no contra la "
+                    "fecha del pedido: al volver a validar se leen otra vez. Las condiciones "
                     "especiales del libro no se aplican.",
+                    INFORMS,
+                ),
+                Rule(
+                    "descuento_mal_montado",
+                    "Retenido por descuento mal montado",
+                    "Si la línea trae descuento y la referencia tiene actividades temporales en el "
+                    "maestro, pero ninguna está vigente el día de la validación (la última venció "
+                    "o todavía no empieza), la línea queda pendiente aunque otro apoyo la haga "
+                    "cumplir, y el pedido no se libera por su margen; solo una persona puede "
+                    "aprobarlo.",
+                    HOLDS,
+                ),
+                Rule(
+                    "descuento_cliente",
+                    "Descuento al cliente",
+                    "Si la línea trae descuento y la referencia no tiene actividades temporales en "
+                    "el maestro, el descuento se le dio al cliente: no se recompone con nada. El "
+                    "margen del archivo ya viene después del descuento (SIESA margina sobre el "
+                    "precio neto), así que la línea se evalúa con él.",
                     INFORMS,
                 ),
                 Rule(
@@ -155,11 +176,11 @@ def catalog(policy: OrderPolicy) -> tuple[Section, ...]:
                     "margen_pedido",
                     "Margen del pedido con apoyos",
                     "El margen del pedido es el promedio de los márgenes de sus líneas ponderado "
-                    "por valor (precio × cantidad), y cada línea cuenta con su apoyo cuando un "
-                    "apoyo activo con dinero la decidió: una línea al 1 % que el apoyo lleva al "
-                    "22 % suma como 22 %. No cuentan las líneas sin precio, cantidad o margen, "
-                    "las de margen 100 % ni las de precio libre. El objetivo del pedido se pondera "
-                    "igual.",
+                    "por su venta neta (precio × (1 − descuento) × cantidad), y cada línea "
+                    "cuenta con su apoyo cuando un apoyo activo con dinero la decidió: una línea "
+                    "al 1 % que el apoyo lleva al 22 % suma como 22 %. No cuentan las líneas sin "
+                    "precio, cantidad o margen, las de margen 100 % ni las de precio libre. El "
+                    "objetivo del pedido se pondera igual.",
                     INFORMS,
                 ),
                 Rule(
@@ -205,8 +226,8 @@ def catalog(policy: OrderPolicy) -> tuple[Section, ...]:
                     "Lo que el margen no rescata",
                     "El margen del pedido no libera un pedido con una línea pendiente por otra "
                     "razón (datos incompletos, apoyo en revisión, vencido o no evaluable), sin "
-                    "margen de referencia, sin el impuesto al licor o con margen 100 % sin "
-                    "existencias.",
+                    "margen de referencia, sin el impuesto al licor, con un descuento mal montado "
+                    "o con margen 100 % sin existencias.",
                     HOLDS,
                 ),
             ),

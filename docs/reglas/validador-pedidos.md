@@ -86,6 +86,9 @@ liberación automática) o **informa** (solo muestra un dato).
     margen JDH; no los anulados ni los desactivados.
   - Deben estar vigentes en la fecha del pedido. Un apoyo que cubriría la línea en otra fecha la
     deja pendiente como «Apoyo fuera de vigencia».
+  - Las actividades temporales se miden contra el día en que se valida el archivo, no contra la
+    fecha del pedido. Al revalidar se vuelven a leer, así que un pedido validado el último día de
+    la actividad y revalidado al día siguiente ya no la toma.
   - Alcance: cliente, referencia y bodega deben ser iguales; canal, regional y unidad de negocio
     se comparan con los del archivo y los del cliente en el maestro. Un campo vacío en el apoyo
     significa «todos». «RESTAURANTE» cubre «RESTAURANTES».
@@ -207,6 +210,47 @@ liberación automática) o **informa** (solo muestra un dato).
 - **Desde:** 2026-12-14. Decisión de BI: SIESA lleva estas actividades como descuento a pie de
   factura, y así se distinguen.
 
+## Retenido por descuento mal montado {#validador-descuento-mal-montado}
+
+- **Qué hace:** si la línea trae descuento y la referencia tiene actividades temporales en el
+  maestro, pero ninguna está vigente el día en que se valida el archivo, la línea queda pendiente
+  con «Retenido por descuento mal montado». Efecto: retiene.
+- **Dónde aplica:** Validador de pedidos › detalle del pedido (motivo de la línea y chip «Descuento
+  mal montado» junto al descuento).
+- **Cálculo:**
+  ```formula
+  retiene si: descuento de la línea > 0
+              y la referencia tiene actividades temporales que cubren la línea
+              y ninguna está vigente el día de la validación
+  ```
+- **Excepciones:**
+  - Se mira la última actividad de la referencia: si venció, el detalle dice cuándo rigió; si
+    todavía no empieza, desde cuándo rige.
+  - Retiene aunque otro apoyo (por ejemplo, un táctico del cliente) haga cumplir la línea. Ningún
+    apoyo recompone la línea: cuenta con el margen del archivo.
+  - El margen del pedido no la rescata, ni con umbral ni con tolerancia. Solo una persona puede
+    liberar el pedido, con aprobación manual.
+  - Sin descuento en la línea, una actividad vencida no retiene nada: la línea se decide como
+    cualquier otra.
+- **Ejemplo:** la actividad de Unilever sobre la referencia 1001 rigió del 03/12/2026 al
+  14/12/2026. Un pedido del 14 con 10 % de descuento, validado el 15, queda retenido.
+- **Desde:** 2026-12-15. Decisión de BI.
+
+## Descuento al cliente {#validador-descuento-cliente}
+
+- **Qué hace:** si la línea trae descuento y la referencia no tiene actividades temporales en el
+  maestro, el descuento se le dio al cliente. No se recompone con ningún apoyo de actividad, y la
+  línea se decide con su margen. Efecto: informa.
+- **Dónde aplica:** Validador de pedidos › detalle del pedido (chip «Descuento al cliente» junto al
+  descuento).
+- **Excepciones:**
+  - El margen del archivo ya viene después del descuento: SIESA margina sobre el precio neto. Así
+    que no se vuelve a descontar.
+  - Si un descuento sale de una actividad temporal vigente, la chip dice «Actividad temporal».
+- **Ejemplo:** referencia a $74.924 con 10 % de descuento y costo de $60.433: el precio neto es
+  $67.431 y el margen del archivo, 10,38 %. Sin el descuento sería 19,34 %.
+- **Desde:** 2026-12-15. Decisión de BI.
+
 ## Apoyo sin efecto {#validador-apoyo-sin-efecto}
 
 - **Qué hace:** un apoyo que en la línea aporta $0 se evalúa y se muestra, pero nunca es el
@@ -279,13 +323,14 @@ liberación automática) o **informa** (solo muestra un dato).
   1. falta proveedor, precio o margen           → pendiente: Datos incompletos
   2. margen 100 %                               → lista con existencias; si no, pendiente
   3. costo de la bodega entre 0 y 1             → lista: precio libre
-  4. un apoyo activo se cumple                  → lista: Cumple con el apoyo pactado
-  5. margen de la línea ≥ margen de referencia  → lista: Cumple el margen del producto
-  6. se cumpliría con un apoyo en revisión      → pendiente: Apoyo pendiente de revisión
-  7. hay apoyo y no se cumple                   → pendiente: No cumple las condiciones del apoyo
-  8. hay apoyo y no se puede evaluar            → pendiente: Apoyo no evaluable por pedido
-  9. un apoyo la cubriría en otra fecha         → pendiente: Apoyo fuera de vigencia
-  10. ningún apoyo la cubre                     → pendiente: Sin apoyo registrado
+  4. descuento sin actividad temporal vigente   → pendiente: Retenido por descuento mal montado
+  5. un apoyo activo se cumple                  → lista: Cumple con el apoyo pactado
+  6. margen de la línea ≥ margen de referencia  → lista: Cumple el margen del producto
+  7. se cumpliría con un apoyo en revisión      → pendiente: Apoyo pendiente de revisión
+  8. hay apoyo y no se cumple                   → pendiente: No cumple las condiciones del apoyo
+  9. hay apoyo y no se puede evaluar            → pendiente: Apoyo no evaluable por pedido
+  10. un apoyo la cubriría en otra fecha        → pendiente: Apoyo fuera de vigencia
+  11. ningún apoyo la cubre                     → pendiente: Sin apoyo registrado
   ```
 - **Excepciones:**
   - Si varios apoyos se cumplen, se muestra el de mayor holgura sobre su objetivo; si ninguno se
@@ -336,11 +381,14 @@ liberación automática) o **informa** (solo muestra un dato).
   recompuesto PV») y detalle del pedido.
 - **Cálculo:**
   ```formula
-  Margen PV = Σ(precio × cantidad × margen de la línea) / Σ(precio × cantidad)
-  Margen recompuesto PV = Σ(precio × cantidad × margen con apoyo) / Σ(precio × cantidad)
-  objetivo del pedido = Σ(precio × cantidad × margen objetivo) / Σ(precio × cantidad), solo líneas con objetivo
+  venta neta = precio × (1 − descuento) × cantidad
+  Margen PV = Σ(venta neta × margen de la línea) / Σ(venta neta)
+  Margen recompuesto PV = Σ(venta neta × margen con apoyo) / Σ(venta neta)
+  objetivo del pedido = Σ(venta neta × margen objetivo) / Σ(venta neta), solo líneas con objetivo
   ```
 - **Excepciones:**
+  - Se pondera por la venta neta porque SIESA da el margen de cada línea sobre el precio neto del
+    descuento. Ponderar por el valor bruto le daba más peso a las líneas con descuento.
   - Una línea suma con su margen con apoyo cuando la decidió un apoyo activo con dinero, lo cumpla
     o no. Un apoyo en revisión, vencido o no evaluable no cuenta, ni las excepciones de margen
     mínimo o de puntos de margen, que no traen dinero.
@@ -348,8 +396,8 @@ liberación automática) o **informa** (solo muestra un dato).
     y las de precio libre.
 - **Ejemplo:** en «Pedidos Retenidos 2», el pedido PV-02592133 tenía 0,94 % de Margen PV y todas
   sus líneas por encima del 19,97 % con apoyo; su Margen recompuesto PV es 24,07 %.
-- **Desde:** 2026-12-14 para el Margen PV junto al recompuesto. El margen del pedido con apoyos no
-  tiene fecha registrada.
+- **Desde:** 2026-12-14 para el Margen PV junto al recompuesto; la ponderación por venta neta,
+  desde 2026-12-15. El margen del pedido con apoyos no tiene fecha registrada.
 
 ## Umbral de margen del pedido {#validador-umbral-pedido}
 
@@ -424,6 +472,7 @@ liberación automática) o **informa** (solo muestra un dato).
   validación»).
 - **Excepciones:** el pedido queda pendiente, sea cual sea su margen, si tiene:
   - una línea sin el impuesto al licor que debe;
+  - una línea retenida por descuento mal montado;
   - una línea con margen 100 % sin existencias;
   - una línea pendiente por otra razón que no sea margen: datos incompletos, apoyo en revisión,
     fuera de vigencia o no evaluable;
