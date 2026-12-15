@@ -90,6 +90,10 @@ asesores veían el histórico de alzas con sus costos.
 - **Director y Coordinador:** `read` en las cuatro claves `productos-*`.
 - **Módulos nuevos:** un módulo que se encienda después en Comercial ya no les llega solo a los
   asesores: hay que concedérselo en `/ti/administracion/permisos`.
+- **Márgenes para el asesor** (migración `0124_advisor_product_margins`, 2026-12-15): el Asesor
+  comercial recibe `productos-margenes: read` y ve los márgenes generales de cada producto. El
+  usuario aceptó que el margen y el precio de lista permiten deducir el costo. No recibe ninguna
+  vista de alzas.
 
 Los directores del maestro comercial, nacionales y «Coordinador y Director», llevan el rol
 **Líder de área** de Comercial (decisión de Daniel, 2026-11-24). Ven todo por ese rol, no por su
