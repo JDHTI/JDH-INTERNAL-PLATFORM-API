@@ -357,7 +357,9 @@ Agregar una `Rule` en `app/core/rate_policy.py` y regenerar la tabla de abajo co
 | `DELETE` | `/v1/notifications/push/subscriptions` | `relaxed` |  |
 | `POST` | `/v1/notifications/push/subscriptions` | `relaxed` |  |
 | `PATCH` | `/v1/notifications/read` | `relaxed` |  |
+| `POST` | `/v1/notifications/test` | `relaxed` |  |
 | `DELETE` | `/v1/notifications/{notification_id}` | `relaxed` |  |
+| `GET` | `/v1/notifications/{notification_id}/attachment` | `read` |  |
 | `PATCH` | `/v1/notifications/{notification_id}/read` | `relaxed` |  |
 | `GET` | `/v1/order-validations` | `read` |  |
 | `POST` | `/v1/order-validations` | `relaxed` |  |

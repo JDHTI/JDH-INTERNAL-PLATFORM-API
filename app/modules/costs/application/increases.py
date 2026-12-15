@@ -62,6 +62,7 @@ from app.modules.costs.domain.ports import (
     IncreaseRepository,
     LedgerEntry,
     LedgerRow,
+    Notifier,
     ObjectStorage,
     SupplierItemSource,
     WorkbookReader,
@@ -210,6 +211,7 @@ class IncreaseService:
         support_guard: FileGuard | None = None,
         area_slug: str = "abastecimiento",
         increment: CostIncrement | None = None,
+        notifier: Notifier | None = None,
     ) -> None:
         """Create the service.
 
@@ -230,6 +232,8 @@ class IncreaseService:
             area_slug (str): The area whose folder of the bucket keeps the supports.
             increment (CostIncrement | None): The quoter's increment on the cost of the
                 General lists, which a notice may add to its prices (0,4 %).
+            notifier (Notifier | None): Tells the areas TI routes an approval to;
+                ``None``, nobody.
         """
 
         self.repository = repository
@@ -247,6 +251,7 @@ class IncreaseService:
         self.support_guard = support_guard
         self.area_slug = area_slug
         self.increment = increment
+        self.notifier = notifier
 
     async def _require_manager(self, principal: Principal) -> None:
         await self.access.require_manage(
@@ -955,7 +960,41 @@ class IncreaseService:
         now = self.clock()
         ids = await self.ledger.record(entries, principal.email, now)
         await self.repository.decide(request.id, APPROVED, principal.email, now, note, ids)
+        await self._announce_approval(principal, request, accepted)
         return await self.get(request.id)
+
+    async def _announce_approval(
+        self, principal: Principal, request: IncreaseRequest, accepted: Sequence[RequestLine]
+    ) -> None:
+        """Tell the areas TI routes ``costos.alza-aprobada`` to; a failure only logs, the
+        approval is already stored."""
+
+        if self.notifier is None:
+            return
+        supplier = request.supplier_name or request.supplier_code
+        skus = len({line.sku for line in accepted})
+        since = min(line.increased_on for line in accepted if line.increased_on is not None)
+        products = "1 producto" if skus == 1 else f"{skus} productos"
+        try:
+            await self.notifier.notify(
+                "costos.alza-aprobada",
+                key=f"alza:{request.id}:aprobada",
+                title=f"Alza de precios: {supplier}",
+                summary=f"{products}, vigencia desde {since:%d/%m/%Y}",
+                params={"request_id": str(request.id)},
+                data={
+                    "solicitud_id": str(request.id),
+                    "proveedor_codigo": request.supplier_code,
+                    "proveedor": supplier,
+                    "productos": skus,
+                    "vigencia_desde": since.isoformat(),
+                },
+                actor=principal,
+            )
+        except Exception:
+            logger.warning(
+                "Could not announce the approval of increase %s", request.id, exc_info=True
+            )
 
     @staticmethod
     def _observations(line: RequestLine) -> str | None:

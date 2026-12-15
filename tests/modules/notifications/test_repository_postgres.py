@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import os
 import uuid
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 
 import pytest
 from sqlalchemy import text
@@ -154,6 +154,50 @@ async def test_both_bells_by_user_or_employee_and_removal(world) -> None:
     assert (await repository.feed(ana, None, False, 0, 10))[1] == 0
     assert (await repository.feed(guest, None, False, 0, 10))[1] == 1
     assert await repository.recipients(platform.id) == [ana.employee_id]
+
+
+async def test_received_is_the_notice_only_while_it_is_in_the_bell(world) -> None:
+    repository = world["repository"]
+    ana, guest, tag = world["ana"], world["guest"], world["tag"]
+    notice = await repository.create(_notice(Source.PLATAFORMA, f"test-{tag}", "ti.prueba"))
+    await repository.add_user_recipients(notice.id, [Recipient(ana.user_id, ana.employee_id)])
+
+    assert (await repository.received(ana, notice.id)).data == {"productos": 3}
+    # Reached by employee alone (the user id of another session).
+    assert await repository.received(ana.__class__(guest.user_id, ana.employee_id), notice.id)
+    assert await repository.received(guest, notice.id) is None
+    await repository.dismiss(ana, notice.id, None, NOW)
+    assert await repository.received(ana, notice.id) is None
+
+
+async def test_emptying_and_the_purge(world) -> None:
+    repository, database = world["repository"], world["database"]
+    ana, guest, tag = world["ana"], world["guest"], world["tag"]
+    unread = await repository.create(_notice(Source.PLATAFORMA, f"u-{tag}", "ti.prueba"))
+    removed = await repository.create(_notice(Source.PLATAFORMA, f"r-{tag}", "ti.prueba"))
+    for notice in (unread, removed):
+        await repository.add_user_recipients(notice.id, [Recipient(ana.user_id, ana.employee_id)])
+    await repository.add_user_recipients(removed.id, [Recipient(guest.user_id)])
+
+    # Emptying the bell takes the unread ones too.
+    assert await repository.dismiss(guest, None, WORKSPACE, NOW) == 0
+    assert await repository.dismiss(guest, None, WORKSPACE, NOW, include_unread=True) == 1
+    await repository.dismiss(ana, removed.id, None, NOW)
+    # Make them a day old so the grace lets the orphan go.
+    await _scalar(
+        database,
+        "UPDATE notifications SET created_at = now() - interval '2 days' "
+        "WHERE idempotency_key IN (:u, :r) RETURNING id",
+        u=f"u-{tag}",
+        r=f"r-{tag}",
+    )
+
+    now = datetime.now(UTC)
+    rows, gone = await repository.purge(now - timedelta(days=30), now - timedelta(days=1))
+
+    assert rows >= 2 and removed.id in {n.id for n in gone}
+    assert unread.id not in {n.id for n in gone}
+    assert (await repository.feed(ana, None, False, 0, 10))[1] == 1
 
 
 async def test_routing_is_none_until_ti_chooses(world) -> None:

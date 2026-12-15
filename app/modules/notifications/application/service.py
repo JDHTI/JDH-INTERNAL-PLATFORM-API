@@ -17,7 +17,16 @@ Rules of the platform's notices (``notify``, ``ring``):
   and, in each, the active people who may read one of the type's modules; a person in two
   areas gets it once, through the first; whoever raised it does not get it.
 - The key makes a repeated call harmless.
-- A notice stays in the bell until the person removes it; nothing expires.
+
+How long a notice stays (2026-12-14, both bells): an unread one, until the person reads or
+removes it; a read one, 30 days. Removing one, every read one or the whole bell hides it at
+once; the daily job ``notifications-purge`` (00:25) deletes for good the removed and expired
+rows, and the notices nobody keeps any more with their attachment.
+
+TI's test notices (``send_test``, temporary, 2026-12-14): an administrator sends a message,
+with an optional attachment, to every active person of one area (and to themselves if they
+ask), to see the bells, the live channel and push work. They are ``PLATAFORMA`` notices of
+type ``ti.prueba``, outside the catalog and TI's routing.
 """
 
 from __future__ import annotations
@@ -26,12 +35,13 @@ import asyncio
 import logging
 import uuid
 from collections.abc import Callable, Mapping
+from dataclasses import dataclass
 from datetime import UTC, datetime, time, timedelta
 from typing import Any
 from uuid import UUID
 from zoneinfo import ZoneInfo
 
-from app.core.errors import ConflictError, InvalidInputError
+from app.core.errors import ConflictError, ForbiddenError, InvalidInputError, NotFoundError
 from app.modules.identity.domain.principal import Principal
 from app.modules.notifications.application.live import NotificationLive
 from app.modules.notifications.domain.catalog import path_for, require_type
@@ -53,8 +63,10 @@ from app.modules.notifications.domain.entities import (
 from app.modules.notifications.domain.ports import (
     Areas,
     Directory,
+    FileGuard,
     NotificationRepository,
     PushSender,
+    Storage,
 )
 
 logger = logging.getLogger(__name__)
@@ -64,6 +76,34 @@ LATE_LIMIT = timedelta(hours=24)
 DISPATCH_BATCH = 50
 PUSH_BATCH = 25
 REMINDER_HOUR = time(8, 0)
+TEST_TYPE = "ti.prueba"
+# A read notice leaves the bell this long after it was read (2026-12-14); an unread one stays.
+READ_RETENTION = timedelta(days=30)
+# A notice without recipients this old is deleted; younger, its recipients may be on the way.
+ORPHAN_GRACE = timedelta(days=1)
+
+
+@dataclass(frozen=True)
+class Upload:
+    """A file as it arrived, before the guard cleans it."""
+
+    filename: str
+    content: bytes
+
+
+@dataclass(frozen=True)
+class Attachment:
+    """A notice's attachment, ready to download."""
+
+    name: str
+    content_type: str
+    content: bytes
+
+
+def attachment_key(notification_id: UUID) -> str:
+    """Where a notice's attachment lives in the bucket."""
+
+    return f"notificaciones/{notification_id}/adjunto"
 
 
 def item_json(
@@ -106,6 +146,8 @@ class NotificationService:
         live: NotificationLive | None = None,
         timezone: str = "America/Bogota",
         clock: Callable[[], datetime] | None = None,
+        storage: Storage | None = None,
+        guard: FileGuard | None = None,
     ) -> None:
         """Create the service.
 
@@ -117,6 +159,8 @@ class NotificationService:
             live (NotificationLive | None): Tells the open sockets; ``None``, nobody.
             timezone (str): Zone of the reminders' 08:00.
             clock (Callable[[], datetime] | None): Current instant, for tests.
+            storage (Storage | None): The bucket of the attachments; ``None``, none.
+            guard (FileGuard | None): Type, size and antivirus of an attachment.
         """
 
         self.repository = repository
@@ -124,6 +168,8 @@ class NotificationService:
         self.push = push
         self.areas = areas
         self.live = live
+        self.storage = storage
+        self.guard = guard
         self.zone = ZoneInfo(timezone)
         self.clock = clock or (lambda: datetime.now(UTC))
 
@@ -213,27 +259,41 @@ class NotificationService:
         await self._tell_tabs(principal, "notification.read", notification_id, scope)
 
     async def _tell_tabs(
-        self, principal: Principal, kind: str, notification_id: UUID | None, scope: Scope | None
+        self,
+        principal: Principal,
+        kind: str,
+        notification_id: UUID | None,
+        scope: Scope | None,
+        every: bool = False,
     ) -> None:
         """Keep the caller's other tabs in step with a change made in one."""
 
         if self.live is not None:
-            event = {
+            event: dict[str, Any] = {
                 "type": kind,
                 "id": str(notification_id) if notification_id else None,
                 "ambito": scope.value if scope else None,
             }
+            if every:
+                # The whole bell was emptied, the unread ones too.
+                event["todas"] = True
             await self.live.publish([principal.user_id], event)
 
     async def dismiss(
-        self, principal: Principal, notification_id: UUID | None, scope: Scope | None = None
+        self,
+        principal: Principal,
+        notification_id: UUID | None,
+        scope: Scope | None = None,
+        include_unread: bool = False,
     ) -> int:
-        """Remove one notification, or every read one, from the caller's bell.
+        """Remove one notification, every read one, or (``include_unread``) every one from
+        the caller's bell. It is never shown again; the daily purge deletes it for good.
 
         Args:
             principal (Principal): The caller.
             notification_id (UUID | None): The notification; ``None`` for every read one.
             scope (Scope | None): Only one bell's; ``None``, both.
+            include_unread (bool): With ``None`` as the notification, empty the bell.
 
         Returns:
             int: How many were removed (0 when it was not the caller's).
@@ -244,10 +304,49 @@ class NotificationService:
             notification_id,
             SCOPE_SOURCES[scope] if scope else None,
             self.clock(),
+            include_unread,
         )
         if removed:
-            await self._tell_tabs(principal, "notification.dismissed", notification_id, scope)
+            await self._tell_tabs(
+                principal,
+                "notification.dismissed",
+                notification_id,
+                scope,
+                every=notification_id is None and include_unread,
+            )
         return removed
+
+    async def purge(self) -> dict[str, Any]:
+        """Delete for good what left the bells (job ``notifications-purge``, daily).
+
+        A notice the person removed, one read over ``READ_RETENTION`` ago, and a sent notice
+        nobody keeps any more, with its attachment. An unread notice stays until it is read
+        or removed.
+
+        Returns:
+            dict[str, Any]: Rows, notifications and attachments deleted.
+        """
+
+        now = self.clock()
+        rows, notifications = await self.repository.purge(now - READ_RETENTION, now - ORPHAN_GRACE)
+        attachments = 0
+        for notification in notifications:
+            if not (notification.data or {}).get("adjunto") or self.storage is None:
+                continue
+            try:
+                await self.storage.delete_object(attachment_key(notification.id))
+                attachments += 1
+            except Exception:
+                logger.warning(
+                    "Could not delete the attachment of notification %s",
+                    notification.id,
+                    exc_info=True,
+                )
+        return {
+            "destinatarios": rows,
+            "notificaciones": len(notifications),
+            "adjuntos": attachments,
+        }
 
     # ------------------------------------------------------------------ push
 
@@ -463,6 +562,104 @@ class NotificationService:
         if actor is not None:
             notification.created_by = actor.email
         return await self._send_to_users(notification, recipients, tuple(reached))
+
+    # ------------------------------------------------------------------ TI's test notices
+
+    async def send_test(
+        self,
+        principal: Principal,
+        area_slug: str,
+        title: str,
+        message: str,
+        upload: Upload | None = None,
+        include_me: bool = True,
+    ) -> NotifyResult:
+        """Send a test notice to every active person of an area (temporary, TI only).
+
+        Args:
+            principal (Principal): The caller; a platform administrator.
+            area_slug (str): The area whose people receive it.
+            title (str): Headline (up to 200 characters).
+            message (str): The message (up to 500 characters).
+            upload (Upload | None): An optional attachment (PDF, picture, Excel or Word).
+            include_me (bool): The caller receives it too, member of the area or not.
+
+        Returns:
+            NotifyResult: The notification and how many received it.
+
+        Raises:
+            ForbiddenError: The caller is not an administrator.
+            NotFoundError: No such area.
+            InvalidInputError: Nobody to send it to, or an attachment that cannot be kept.
+        """
+
+        if not principal.is_platform_admin:
+            raise ForbiddenError("Solo un administrador de TI envía notificaciones de prueba")
+        if self.areas is None:
+            raise RuntimeError("NotificationService.send_test needs the areas port")
+        title, message = title.strip(), message.strip()
+        if not title or not message:
+            raise InvalidInputError("Escribe el título y el mensaje")
+        audience = await self.areas.module_audience(area_slug, ())
+        if audience is None:
+            raise NotFoundError(f"El área {area_slug} no existe")
+        href = f"/{audience.slug}"
+        recipients: dict[UUID, tuple[UUID | None, str | None]] = {
+            user_id: (audience.area_id, href) for user_id, _ in audience.members
+        }
+        if include_me:
+            recipients.setdefault(principal.user_id, (None, href))
+        if not recipients:
+            raise InvalidInputError("El área no tiene personas activas a quién enviarla")
+        notification = self._platform_notice(
+            Source.PLATAFORMA,
+            TEST_TYPE,
+            f"prueba:{uuid.uuid4()}",
+            title,
+            message,
+            None,
+            [audience.slug],
+        )
+        notification.type_key = TEST_TYPE
+        notification.actor_user_id = principal.user_id
+        notification.created_by = principal.email
+        data: dict[str, Any] = {"prueba": True, "area": audience.slug}
+        if upload is not None and upload.content:
+            data["adjunto"] = await self._store_attachment(notification.id, upload)
+        notification.data = data
+        return await self._send_to_users(notification, recipients, (audience.slug,))
+
+    async def _store_attachment(self, notification_id: UUID, upload: Upload) -> dict[str, Any]:
+        """Clean the attachment and keep it in the bucket; returns what the bell shows."""
+
+        if self.storage is None or self.guard is None:
+            raise InvalidInputError("Los adjuntos de las notificaciones no están habilitados")
+        reason = self.guard.refuse(upload.filename, len(upload.content), 0, 0)
+        if reason:
+            raise InvalidInputError(f"El adjunto no se puede enviar: {reason}")
+        name, _, content_type, content = await self.guard.clean(upload.filename, upload.content)
+        await self.storage.put_object(attachment_key(notification_id), content, content_type)
+        return {"nombre": name, "tipo": content_type, "tamano": len(content)}
+
+    async def attachment(self, principal: Principal, notification_id: UUID) -> Attachment:
+        """The attachment of a notice in the caller's bell.
+
+        Raises:
+            NotFoundError: The notice is not the caller's, or it has no attachment.
+        """
+
+        notification = await self.repository.received(
+            await self._person(principal), notification_id
+        )
+        meta = (notification.data or {}).get("adjunto") if notification else None
+        if notification is None or not isinstance(meta, dict) or self.storage is None:
+            raise NotFoundError("La notificación no tiene adjunto")
+        content = await self.storage.get_object(attachment_key(notification.id))
+        return Attachment(
+            str(meta.get("nombre") or "adjunto"),
+            str(meta.get("tipo") or "application/octet-stream"),
+            content,
+        )
 
     def _platform_notice(
         self,

@@ -77,6 +77,19 @@ def _stale_drafts(build: Callable[[], StaleDrafts]) -> JobHandler:
     return handler
 
 
+class NotificationsPurge(Protocol):
+    """The bells' cleanup: removed and expired notices deleted for good."""
+
+    async def purge(self) -> Mapping[str, Any]: ...
+
+
+def _notifications_purge(build: Callable[[], NotificationsPurge]) -> JobHandler:
+    async def handler() -> Mapping[str, Any]:
+        return await build().purge()
+
+    return handler
+
+
 def _main_lists(build: Callable[[], MainListsSync]) -> JobHandler:
     async def handler() -> Mapping[str, Any]:
         return await build().sync_all()
@@ -184,6 +197,7 @@ def build_job_handlers(
     service_level: Callable[[], ServiceLevel] | None = None,
     supplier_service_level: Callable[[], SupplierServiceLevel] | None = None,
     sales_margins: Callable[[], SalesMargins] | None = None,
+    notifications: Callable[[], NotificationsPurge] | None = None,
 ) -> dict[str, JobHandler]:
     """Bind every job key of the registry to its work.
 
@@ -216,6 +230,8 @@ def build_job_handlers(
         extra["supplier-orders-history"] = _supplier_orders(supplier_service_level)
     if sales_margins is not None:
         extra["sales-margins-sync"] = _sales_margins(sales_margins)
+    if notifications is not None:
+        extra["notifications-purge"] = _notifications_purge(notifications)
     return {
         **extra,
         "masters-warm-identity": _warm(masters, "identidad"),

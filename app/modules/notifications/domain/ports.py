@@ -80,11 +80,22 @@ class NotificationRepository(Protocol):
         notification_id: UUID | None,
         sources: tuple[Source, ...] | None,
         now: datetime,
+        include_unread: bool = False,
     ) -> int:
-        """Take one notification (or, with ``None``, every read one) out of a person's bell."""
+        """Take one notification (or, with ``None``, every read one; with ``include_unread``,
+        every one) out of a person's bell."""
+
+    async def purge(
+        self, read_before: datetime, orphaned_before: datetime
+    ) -> tuple[int, list[Notification]]:
+        """Delete for good the removed rows, the ones read before ``read_before`` and the sent
+        notifications left without recipients; returns rows and notifications deleted."""
 
     async def routing(self, type_key: str) -> Routing | None:
         """Where TI sends a type of notice; ``None`` when it kept the catalog default."""
+
+    async def received(self, person: Person, notification_id: UUID) -> Notification | None:
+        """The notification, when it is in the person's bell (not removed)."""
 
     async def save_subscription(
         self,
@@ -136,6 +147,31 @@ class Areas(Protocol):
 
     async def module_audience(self, slug: str, modules: Sequence[str]) -> AreaAudience | None:
         """Active people of the area who may read one of the modules, each with the first."""
+
+
+class Storage(Protocol):
+    """The private bucket, where a notice's attachment is kept."""
+
+    async def put_object(self, key: str, body: bytes, content_type: str | None = None) -> None:
+        """Store an object."""
+
+    async def get_object(self, key: str) -> bytes:
+        """Read an object."""
+
+    async def delete_object(self, key: str) -> None:
+        """Delete an object."""
+
+
+class FileGuard(Protocol):
+    """Turns away and cleans an attachment (type, size, antivirus)."""
+
+    max_attachment_bytes: int
+
+    def refuse(self, name: str, size: int, count: int, total: int) -> str | None:
+        """Why a file is turned away before it is read, or ``None``."""
+
+    async def clean(self, name: str, content: bytes) -> tuple[str, str, str, bytes]:
+        """(name, extension, content type, bytes) ready to store."""
 
 
 class LiveSubscription(Protocol):

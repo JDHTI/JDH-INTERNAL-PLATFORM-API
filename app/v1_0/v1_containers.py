@@ -489,6 +489,27 @@ class V1Container(containers.DeclarativeContainer):
         areas=area_service,
         live=notification_live,
         timezone=config.notifications.timezone,
+        # The attachment of TI's test notices (2026-12-14): the same files and size as the
+        # supports of an increase (PDF, picture, Excel or Word, 10 MB).
+        storage=storage,
+        guard=providers.Factory(
+            AttachmentGuard,
+            image_processor=providers.Singleton(
+                PillowImageProcessor,
+                max_bytes=config.costs.support_max_bytes,
+                max_pixels=config.pqrsf.max_image_pixels,
+            ),
+            malware_scanner=providers.Singleton(
+                ClamAVScanner,
+                host=config.pqrsf.clamav_host,
+                port=config.pqrsf.clamav_port,
+                timeout=config.pqrsf.clamav_timeout,
+            ),
+            allowed_extensions=config.costs.support_extensions,
+            max_attachments=1,
+            max_attachment_bytes=config.costs.support_max_bytes,
+            max_total_attachment_bytes=config.costs.support_max_bytes,
+        ),
     )
     identity_service = providers.Factory(
         IdentityService,
@@ -1353,6 +1374,8 @@ class V1Container(containers.DeclarativeContainer):
         area_slug=config.costs.area_slug,
         # The quoter's 0,4 % a notice may add to its prices (2026-12-09).
         increment=cost_settings_service,
+        # An approval reaches the areas TI routes ``costos.alza-aprobada`` to (2026-12-14).
+        notifier=notification_service,
     )
     # --- Nivel de servicio (Abastecimiento): fulfilled orders, pending lines and their reasons ---
     service_level_repository = providers.Factory(
@@ -1671,6 +1694,7 @@ class V1Container(containers.DeclarativeContainer):
         service_level=service_level_service.provider,
         supplier_service_level=supplier_service_level_service.provider,
         sales_margins=sales_service.provider,
+        notifications=notification_service.provider,
     )
     job_service = providers.Factory(
         JobService,

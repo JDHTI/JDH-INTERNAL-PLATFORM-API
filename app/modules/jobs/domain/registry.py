@@ -134,6 +134,17 @@ JOBS: tuple[JobDefinition, ...] = (
         EVERY_DAY,
         at=time(0, 15),
     ),
+    # The bells (2026-12-14): a read notice lasts 30 days; a removed one is deleted for good.
+    # It reads no DWH data.
+    JobDefinition(
+        "notifications-purge",
+        "Notificaciones: limpiar las campanas",
+        "Borra de forma definitiva las notificaciones que cada persona eliminó o leyó hace más "
+        "de 30 días, y los avisos que ya nadie conserva con su adjunto. Corre a las 00:25",
+        None,
+        EVERY_DAY,
+        at=time(0, 25),
+    ),
     # After the supply load: the price lists and the inventory are the day's.
     JobDefinition(
         "main-lists-sync",

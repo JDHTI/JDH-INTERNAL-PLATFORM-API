@@ -79,6 +79,24 @@ class ObjectStorage(Protocol):
     async def delete_object(self, key: str) -> None: ...
 
 
+class Notifier(Protocol):
+    """The platform's notices to other areas (``NotificationService.notify``)."""
+
+    async def notify(
+        self,
+        type_key: str,
+        *,
+        key: str,
+        title: str,
+        summary: str | None = None,
+        params: Mapping[str, Any] | None = None,
+        data: Mapping[str, Any] | None = None,
+        actor: Principal | None = None,
+    ) -> Any:
+        """Tell the areas TI routes this type to; the key makes a repeat harmless."""
+        ...
+
+
 class FileGuard(Protocol):
     """Turns away and cleans the credit note files (type, size, antivirus)."""
 
@@ -357,6 +375,7 @@ __all__ = [
     "FileGuard",
     "ModulePolicy",
     "NewCreditNoteFile",
+    "Notifier",
     "NoveltyRepository",
     "ObjectStorage",
 ]

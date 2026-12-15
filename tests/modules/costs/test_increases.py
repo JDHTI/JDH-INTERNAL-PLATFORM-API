@@ -439,6 +439,57 @@ async def test_a_support_is_attached_replaced_and_removed_while_in_review() -> N
     assert (await increases.support(request.id))[1] == PDF
 
 
+class FakeNotifier:
+    def __init__(self, fail: bool = False) -> None:
+        self.fail = fail
+        self.calls: list[tuple[str, dict]] = []
+
+    async def notify(self, type_key, **fields):
+        self.calls.append((type_key, fields))
+        if self.fail:
+            raise ConnectionError("redis down")
+
+
+async def test_an_approval_tells_the_areas_ti_routes_it_to() -> None:
+    notifier = FakeNotifier()
+    increases = service(ledger=FakeLedger({"10042": D("0.18"), "9894": D("0.2")}))
+    increases.notifier = notifier
+    request = await increases.create(
+        PERSON,
+        "50",
+        [
+            LineInput("10042", D("23000"), increased_on=date(2026, 12, 5)),
+            LineInput("9894", D("60000"), increased_on=date(2026, 12, 1)),
+        ],
+    )
+    other = await increases.create(PERSON, "50", [LineInput("10042", D("1"), increased_on=TODAY)])
+    await increases.reject(PERSON, other.id, "No")
+    assert notifier.calls == []
+
+    await increases.approve(PERSON, request.id)
+
+    [(type_key, fields)] = notifier.calls
+    assert type_key == "costos.alza-aprobada"
+    assert fields["key"] == f"alza:{request.id}:aprobada" and fields["actor"] is PERSON
+    assert fields["title"].startswith("Alza de precios: ")
+    assert fields["summary"] == "2 productos, vigencia desde 01/12/2026"
+    assert fields["params"] == {"request_id": str(request.id)}
+    assert fields["data"]["productos"] == 2 and fields["data"]["vigencia_desde"] == "2026-12-01"
+
+
+async def test_a_failed_notice_does_not_undo_the_approval() -> None:
+    increases = service()
+    increases.notifier = FakeNotifier(fail=True)
+    request = await increases.create(
+        PERSON, "50", [LineInput("10042", D("23000"), increased_on=date(2026, 12, 1))]
+    )
+
+    approved = await increases.approve(PERSON, request.id)
+
+    assert approved.status == APPROVED
+    assert increases.notifier.calls[0][1]["summary"] == "1 producto, vigencia desde 01/12/2026"
+
+
 async def test_the_notice_takes_the_approved_lines_siesa_has() -> None:
     ledger = FakeLedger({"10042": D("0.18"), "9894": D("0.2")})
     increases = service(ledger=ledger)

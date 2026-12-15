@@ -170,8 +170,9 @@ async def test_the_rollover_runs_after_midnight_whatever_the_dwh(make_service, r
     await runs.finish(queued[0], RunStatus.SUCCESS, {}, on_time)
     # Once a day: a later start-up the same day does not run it again; the next day does.
     later = await make_service(clock=lambda: on_time + timedelta(hours=9)).timed()
-    # (by then the 00:15 cleanup of stale quotation drafts is due too)
-    assert [runs.items[i].job for i in later] == ["quotations-stale-drafts"]
+    # (by then the 00:15 cleanup of stale quotation drafts and the 00:25 one of the bells
+    # are due too)
+    assert [runs.items[i].job for i in later] == ["quotations-stale-drafts", "notifications-purge"]
     for run_id in later:
         await runs.mark_running(run_id, on_time)
         await runs.finish(run_id, RunStatus.SUCCESS, {}, on_time + timedelta(hours=9))

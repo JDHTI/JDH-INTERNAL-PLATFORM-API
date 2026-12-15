@@ -3,6 +3,7 @@
 - The bell and push are for anyone signed in (``router``).
 - Strapi's ingestion has no session: a shared secret in ``X-Jdh-Ingest-Secret`` guards
   the whole ``ingest_router``, compared in constant time; empty secret, ingestion off.
+- ``POST /test`` (temporary): TI's administrators send a test notice to one area.
 """
 
 from __future__ import annotations
@@ -12,17 +13,21 @@ import contextlib
 import hmac
 from datetime import date, datetime
 from typing import Any, Literal
+from urllib.parse import quote
 from uuid import UUID
 
 from dependency_injector.wiring import Provide, inject
 from fastapi import (
     APIRouter,
     Depends,
+    File,
+    Form,
     Header,
     HTTPException,
     Query,
     Request,
     Response,
+    UploadFile,
     WebSocket,
     WebSocketDisconnect,
     status,
@@ -42,6 +47,7 @@ from app.modules.notifications.application.live import NotificationLive, TooMany
 from app.modules.notifications.application.service import (
     MAX_PAGE_SIZE,
     NotificationService,
+    Upload,
     item_json,
 )
 from app.modules.notifications.domain.entities import AudienceType, IngestCommand, Scope, Source
@@ -149,6 +155,12 @@ class IngestResponse(BaseModel):
     recordatorioId: UUID | None  # noqa: N815
 
 
+class TestNoticeResponse(BaseModel):
+    id: UUID
+    area: str
+    destinatarios: int
+
+
 # --- The bell ---
 
 
@@ -213,12 +225,16 @@ async def read_all(
 @inject
 async def dismiss_read(
     scope: Scope | None = _scope,
+    every: bool = Query(
+        False, alias="todas", description="Vaciar la campana: también las no leídas"
+    ),
     principal: Principal = _principal,
     service: NotificationService = _service,
 ) -> Response:
-    """Elimina de la campana todas las ya leídas (las de una campana con `ambito`)."""
+    """Elimina de la campana todas las ya leídas, o con `todas=true` la vacía por completo
+    (las de una campana con `ambito`). El job diario las borra de forma definitiva."""
 
-    await service.dismiss(principal, None, scope)
+    await service.dismiss(principal, None, scope, include_unread=every)
     return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 
@@ -246,6 +262,56 @@ async def read_one(
 
     await service.mark_read(principal, notification_id)
     return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
+@router.get("/{notification_id}/attachment")
+@inject
+async def attachment(
+    notification_id: UUID,
+    inline: bool = Query(False, description="Abrirlo en el navegador"),
+    principal: Principal = _principal,
+    service: NotificationService = _service,
+) -> Response:
+    """El adjunto de una notificación de la campana de quien llama (404 si no es suya)."""
+
+    found = await service.attachment(principal, notification_id)
+    disposition = "inline" if inline else "attachment"
+    return Response(
+        content=found.content,
+        media_type=found.content_type,
+        headers={
+            "Content-Disposition": f"{disposition}; filename*=UTF-8''{quote(found.name)}",
+            "Cache-Control": "no-store",
+            "X-Content-Type-Options": "nosniff",
+        },
+    )
+
+
+# --- TI's test notices (temporary) ---
+
+_attachment = File(None, description="PDF, imagen, Excel o Word (opcional)")
+
+
+@router.post("/test", response_model=TestNoticeResponse)
+@inject
+async def send_test(
+    area: str = Form(min_length=1, max_length=100),
+    titulo: str = Form(min_length=1, max_length=200),
+    mensaje: str = Form(min_length=1, max_length=500),
+    incluirme: bool = Form(True),
+    adjunto: UploadFile | None = _attachment,
+    principal: Principal = _principal,
+    service: NotificationService = _service,
+) -> dict[str, Any]:
+    """Envía una notificación de prueba a todas las personas activas de un área (solo
+    administradores; temporal). `adjunto` es opcional: PDF, imagen, Excel o Word."""
+
+    upload = None
+    if adjunto is not None and adjunto.filename:
+        limit = service.guard.max_attachment_bytes if service.guard else 0
+        upload = Upload(adjunto.filename, await adjunto.read(limit + 1))
+    result = await service.send_test(principal, area, titulo, mensaje, upload, incluirme)
+    return {"id": result.id, "area": area, "destinatarios": result.recipients}
 
 
 # --- Live channel ---
@@ -321,7 +387,8 @@ async def live(
     Servidor → cliente: ``hello`` (no leídas por campana y cada cuánto hacer ping),
     ``notification.created`` (la notificación, como en el feed), ``notification.read`` y
     ``notification.dismissed`` (otra pestaña la leyó o la eliminó; ``id`` nulo = todas, con
-    su ``ambito``), ``sync.required`` (volver a pedir el feed) y ``pong``.
+    su ``ambito``; al eliminar, ``todas: true`` = también las no leídas), ``sync.required``
+    (volver a pedir el feed) y ``pong``.
     Cliente → servidor: ``{"type": "ping"}`` cada ``ping_every`` segundos.
     Cierres: 4401 sin sesión, 4403 origen no permitido, 4408 sin actividad, 4429 demasiadas
     pestañas, 4503 tiempo real apagado.
