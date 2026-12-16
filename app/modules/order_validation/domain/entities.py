@@ -380,6 +380,12 @@ class OrderPage:
     operation_centers: tuple[tuple[str, int], ...] = ()
     # Every salesperson of the file (the order header's) and how many orders they have, by name.
     salespeople: tuple[tuple[str, int], ...] = ()
+    # Every sales team of the file (its salespeople's team in the reps master, 2026-12-16) and
+    # how many orders it has, by name. Empty when the warehouse could not be read.
+    teams: tuple[tuple[str, int], ...] = ()
+    # The team of each order on the page, by document; an order whose salesperson is not in
+    # the reps master has none.
+    order_teams: dict[str, str] = field(default_factory=dict)
     # The first and last order date of the whole file, for the date filter; `None` without dates.
     first_date: date | None = None
     last_date: date | None = None

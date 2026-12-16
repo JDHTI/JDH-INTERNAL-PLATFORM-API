@@ -302,11 +302,13 @@ Cotizador.
   - La fecha de activación es mañana si no se da, y nunca anterior a hoy. Si pasa mientras espera
     la validación, al validar queda la fecha del día; si pasa mientras espera la carga, los
     archivos salen con la fecha de hoy.
+  - Al validar, quien valida puede cambiar la fecha de activación por hoy o un día posterior; si
+    no la cambia, queda la que pidió el asesor.
   - Validan los miembros de BI con el cotizador, quienes validan Actualización de listas y los
     administradores.
 - **Desde:** 2026-11-19 (BI valida solo la lista; la oferta no pasa por validación). Desde el
   2026-12-10 solo una cotización aceptada pide la lista. La fecha de activación vencida se
-  corrige desde el 2026-11-20.
+  corrige desde el 2026-11-20, y quien valida la escoge desde el 2026-12-16.
 
 ## Actualización o creación de la lista {#cotizador-actualizacion-o-creacion}
 

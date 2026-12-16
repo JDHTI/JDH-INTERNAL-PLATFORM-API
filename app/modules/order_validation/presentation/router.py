@@ -244,6 +244,10 @@ class OrderResponse(BaseModel):
     customer_nit: str | None
     customer_name: str | None
     salesperson: str | None
+    team: str | None = Field(
+        default=None,
+        description="Sales team of the salesperson in the reps master; null when not found",
+    )
     channel: str | None
     line_count: int
     ready_line_count: int
@@ -291,6 +295,14 @@ class SalespersonCount(BaseModel):
     order_count: int
 
 
+class TeamCount(BaseModel):
+    """A sales team of the file (its salespeople's team in the reps master) and how many
+    orders it has."""
+
+    name: str
+    order_count: int
+
+
 class OrderPageResponse(BaseModel):
     """A page of orders and the order count per status (before the status filter)."""
 
@@ -304,6 +316,9 @@ class OrderPageResponse(BaseModel):
     operation_centers: list[OperationCenterCount]
     # Every salesperson of the whole file, whatever the filters, by name.
     salespeople: list[SalespersonCount] = []
+    # Every sales team of the whole file, whatever the filters, by name; empty when the reps
+    # master could not be read.
+    teams: list[TeamCount] = []
     # The first and last order date of the whole file, whatever the filters (date picker bounds).
     first_date: date | None = None
     last_date: date | None = None
@@ -430,7 +445,7 @@ def _line(item: StoredLine, order: OrderView) -> LineResponse:
     )
 
 
-def _order(order: OrderView) -> OrderResponse:
+def _order(order: OrderView, team: str | None = None) -> OrderResponse:
     first = order.first
     return OrderResponse(
         document=order.document,
@@ -442,6 +457,7 @@ def _order(order: OrderView) -> OrderResponse:
         customer_nit=first.customer_nit,
         customer_name=first.customer_name,
         salesperson=first.salesperson,
+        team=team,
         channel=first.channel,
         line_count=len(order.lines),
         ready_line_count=order.ready_line_count,
@@ -623,6 +639,9 @@ async def list_orders(
     q: str | None = Query(default=None, max_length=100),
     operation_center: str | None = Query(default=None, max_length=20),
     salesperson: str | None = Query(default=None, max_length=150),
+    team: list[str] | None = Query(  # noqa: B008
+        default=None, description="Sales teams (repeat it: ?team=A&team=B)"
+    ),
     date_from: date | None = Query(default=None, description="Orders dated on or after this day"),  # noqa: B008
     date_to: date | None = Query(default=None, description="Orders dated on or before this day"),  # noqa: B008
     margin_threshold_points: Decimal | None = _TRY_THRESHOLD,
@@ -648,7 +667,9 @@ async def list_orders(
     `PUT /{id}/margin-threshold` saves them. `operation_center`
     keeps the orders of one C.O. factura; `operation_centers` lists every one in the file.
     `salesperson` keeps the orders of one salesperson (a `name` of `salespeople`, which lists
-    every salesperson in the file). `date_from` / `date_to` keep the orders dated in that range
+    every salesperson in the file). `team` keeps the orders of the salespeople of those sales
+    teams (a `name` of `teams`: the reps master's team of each salesperson; repeat it for
+    several). `date_from` / `date_to` keep the orders dated in that range
     (the order header's date; orders without one are left out); `first_date` / `last_date` are
     the bounds of the whole file.
     """
@@ -660,6 +681,7 @@ async def list_orders(
         q=q,
         operation_center=operation_center,
         salesperson=salesperson,
+        teams=team,
         date_from=date_from,
         date_to=date_to,
         margin_threshold_points=margin_threshold_points,
@@ -669,7 +691,7 @@ async def list_orders(
         size=size,
     )
     return OrderPageResponse(
-        items=[_order(item) for item in result.items],
+        items=[_order(item, result.order_teams.get(item.document)) for item in result.items],
         total=result.total,
         page=result.page,
         size=result.size,
@@ -682,6 +704,7 @@ async def list_orders(
         salespeople=[
             SalespersonCount(name=name, order_count=count) for name, count in result.salespeople
         ],
+        teams=[TeamCount(name=name, order_count=count) for name, count in result.teams],
         first_date=result.first_date,
         last_date=result.last_date,
     )

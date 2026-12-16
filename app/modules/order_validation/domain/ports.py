@@ -61,6 +61,19 @@ class SettlementSource(Protocol):
         ...
 
 
+class SellerTeamSource(Protocol):
+    """The sales team of each salesperson, from the reps master (the warehouse, read-only)."""
+
+    async def teams(self, names: Sequence[str]) -> dict[str, str]:
+        """The team of each salesperson, keyed by :func:`rules.seller_key` of the name; a name
+        the master does not have is left out.
+
+        Raises:
+            DependencyUnavailableError: The warehouse could not be read.
+        """
+        ...
+
+
 class BatchRepository(Protocol):
     """Uploaded files, their lines and the latest result of each line."""
 

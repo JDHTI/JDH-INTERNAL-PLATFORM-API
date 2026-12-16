@@ -10,7 +10,13 @@ from datetime import UTC, date, datetime
 from decimal import Decimal
 from uuid import UUID, uuid4
 
-from app.core.errors import ConflictError, ForbiddenError, InvalidInputError, NotFoundError
+from app.core.errors import (
+    ConflictError,
+    DependencyUnavailableError,
+    ForbiddenError,
+    InvalidInputError,
+    NotFoundError,
+)
 from app.modules.identity.domain.principal import Principal
 from app.modules.order_validation.domain import rules, vocabulary
 from app.modules.order_validation.domain.catalog import Section, catalog
@@ -32,6 +38,7 @@ from app.modules.order_validation.domain.ports import (
     InventorySource,
     ManagerPolicy,
     OrderFileReader,
+    SellerTeamSource,
     SettlementSource,
 )
 
@@ -168,6 +175,7 @@ class OrderValidationService:
         policy: OrderPolicy = rules.DEFAULT_POLICY,
         inventory: InventorySource | None = None,
         settlements: SettlementSource | None = None,
+        seller_teams: SellerTeamSource | None = None,
     ) -> None:
         """Create the service.
 
@@ -187,6 +195,8 @@ class OrderValidationService:
                 full value (2026-12-14); the rest count only what reached the customer, by
                 price (2026-12-15).
                 Without it every supplier counts in full, as before.
+            seller_teams (SellerTeamSource | None): The sales team of each salesperson, for the
+                team filter (2026-12-16). Without it the file has no teams.
         """
 
         self.repository = repository
@@ -199,6 +209,29 @@ class OrderValidationService:
         self.policy = policy
         self.inventory = inventory
         self.settlements = settlements
+        self.seller_teams = seller_teams
+
+    async def _teams_of(self, orders: Sequence[OrderView], wanted: bool) -> dict[str, str]:
+        """The team of each order of the file, by document. The teams are a filter: when the
+        warehouse does not answer the page comes without them, unless a team was asked for."""
+
+        if self.seller_teams is None:
+            if wanted:
+                raise DependencyUnavailableError("El filtro por equipo no está disponible")
+            return {}
+        try:
+            by_seller = await self.seller_teams.teams(
+                sorted({name for order in orders if (name := _seller(order))})
+            )
+        except DependencyUnavailableError:
+            if wanted:
+                raise
+            return {}
+        return {
+            order.document: team
+            for order in orders
+            if (team := by_seller.get(rules.seller_key(_seller(order))))
+        }
 
     async def _require_manager(self, principal: Principal) -> None:
         if not await self.managers.is_manager(principal):
@@ -559,6 +592,7 @@ class OrderValidationService:
         q: str | None = None,
         operation_center: str | None = None,
         salesperson: str | None = None,
+        teams: Sequence[str] | None = None,
         date_from: date | None = None,
         date_to: date | None = None,
         margin_threshold_points: Decimal | None = None,
@@ -579,6 +613,9 @@ class OrderValidationService:
             salesperson (str | None): Only the orders of this salesperson (the order header's
                 «Nombre vendedor cliente», exactly as ``salespeople`` lists it; case and spaces
                 are ignored).
+            teams (Sequence[str] | None): Only the orders of the salespeople of these sales
+                teams (the reps master's team, as ``teams`` lists them; case and spaces are
+                ignored, 2026-12-16).
             date_from (date | None): Only the orders dated on or after this day (the order
                 header's date, 2026-11-27); an order without a date is left out.
             date_to (date | None): Only the orders dated on or before this day.
@@ -618,6 +655,9 @@ class OrderValidationService:
         # The centers of the whole file, so the filter always offers all of them.
         centers = Counter(center for order in orders if (center := order.first.operation_center))
         sellers = Counter(name for order in orders if (name := _seller(order)))
+        team_filter = {key for team in teams or () if (key := rules.seller_key(team))}
+        order_teams = await self._teams_of(orders, bool(team_filter))
+        team_counts = Counter(order_teams.values())
         dates = [day for order in orders if (day := order.first.order_date)]
         if date_from or date_to:
             orders = [
@@ -638,6 +678,12 @@ class OrderValidationService:
             orders = [
                 order for order in orders if (_seller(order) or "").casefold() == seller_filter
             ]
+        if team_filter:
+            orders = [
+                order
+                for order in orders
+                if rules.seller_key(order_teams.get(order.document)) in team_filter
+            ]
         if reason:
             orders = [
                 order
@@ -656,8 +702,9 @@ class OrderValidationService:
         elif sort in ("margin_asc", "margin_desc"):
             orders = _by_margin(orders, descending=sort == "margin_desc")
         start = (page - 1) * size
+        items = orders[start : start + size]
         return OrderPage(
-            items=orders[start : start + size],
+            items=items,
             total=len(orders),
             page=page,
             size=size,
@@ -665,6 +712,10 @@ class OrderValidationService:
             threshold_released_count=threshold_released,
             operation_centers=tuple(sorted(centers.items())),
             salespeople=tuple(sorted(sellers.items(), key=lambda item: item[0].casefold())),
+            teams=tuple(sorted(team_counts.items(), key=lambda item: item[0].casefold())),
+            order_teams={
+                order.document: team for order in items if (team := order_teams.get(order.document))
+            },
             first_date=min(dates, default=None),
             last_date=max(dates, default=None),
         )

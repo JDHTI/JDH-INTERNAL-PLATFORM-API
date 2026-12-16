@@ -13,6 +13,7 @@ taken inside the support itself are used. Then ``amount / price = share x (1 - m
 
 from __future__ import annotations
 
+import unicodedata
 from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
 from dataclasses import replace
 from datetime import date
@@ -1122,6 +1123,14 @@ def warehouse_key(value: str | None) -> str:
     """A warehouse code as the inventory keys it (``mde1 `` is ``MDE1``)."""
 
     return " ".join((value or "").upper().split())
+
+
+def seller_key(value: str | None) -> str:
+    """A salesperson's name as the reps master and the file are matched: upper case, spaces
+    collapsed, no accents (``Muñoz  Ruíz`` is ``MUNOZ RUIZ``)."""
+
+    plain = unicodedata.normalize("NFKD", value or "")
+    return " ".join("".join(c for c in plain if not unicodedata.combining(c)).upper().split())
 
 
 def inventory_key(line: OrderLine) -> tuple[str, str] | None:

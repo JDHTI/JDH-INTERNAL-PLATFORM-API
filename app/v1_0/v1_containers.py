@@ -165,6 +165,7 @@ from app.modules.order_validation.infrastructure.order_file import SpreadsheetOr
 from app.modules.order_validation.infrastructure.repository import (
     SqlAlchemyOrderValidationRepository,
 )
+from app.modules.order_validation.infrastructure.seller_teams import WarehouseSellerTeams
 from app.modules.pqrsf.application.attachment_guard import AttachmentGuard
 from app.modules.pqrsf.application.case_attachments import CaseAttachmentService
 from app.modules.pqrsf.application.certificates import CertificateService
@@ -1019,6 +1020,11 @@ class V1Container(containers.DeclarativeContainer):
     order_validation_inventory = providers.Factory(
         WarehouseInventorySource, connection=data_provider, schema=settings.provided.DWH_SCHEMA
     )
+    # The sales team of each salesperson, for the team filter (2026-12-16); a singleton so the
+    # reps master is read once every ten minutes.
+    order_validation_seller_teams = providers.Singleton(
+        WarehouseSellerTeams, connection=data_provider, schema=settings.provided.DWH_SCHEMA
+    )
     order_validation_service = providers.Factory(
         OrderValidationService,
         repository=order_validation_repository,
@@ -1032,6 +1038,7 @@ class V1Container(containers.DeclarativeContainer):
         inventory=order_validation_inventory,
         # The suppliers that settle their supports at full value (Ajuste de criterios).
         settlements=cost_settings_service,
+        seller_teams=order_validation_seller_teams,
     )
     # --- Quoter (Comercial → Cotizador): live DWH reads plus the supports of the validator ---
     quotation_manager_policy = providers.Factory(
