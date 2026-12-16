@@ -3,8 +3,8 @@
 - **Asks**: whoever uses the quoter and does not review (BI reviews; it does not ask itself).
 - **Decides**: whoever manages ``apoyos`` in BI, or holds ``manage`` on the permission
   ``aprobacion-apoyos-internos`` in any area (designated reviewers); and, since 2026-12-16, the
-  coordinator or director the request is assigned to (the administrators, for a director whose
-  requests they decide).
+  director the request is assigned to (the administrators, for a director whose requests they
+  decide), and the configured reviewers (Johan Mazo), who decide every request as BI does.
 """
 
 from __future__ import annotations
@@ -167,6 +167,7 @@ class InternalRequestLinks:
         repository: InternalRequestRepository,
         managers: ManagerPolicy,
         designated: ManagerPolicy,
+        reviewer_emails: Sequence[str] = (),
     ) -> None:
         """Create it.
 
@@ -174,16 +175,21 @@ class InternalRequestLinks:
             repository (InternalRequestRepository): The requests.
             managers (ManagerPolicy): Supports managers (``apoyos`` in BI).
             designated (ManagerPolicy): ``manage`` on ``aprobacion-apoyos-internos``.
+            reviewer_emails (Sequence[str]): People who decide every request, as BI does
+                (2026-12-16: Johan Mazo).
         """
 
         self.repository = repository
         self.managers = managers
         self.designated = designated
+        self.reviewer_emails = {email.strip().lower() for email in reviewer_emails if email}
 
     async def is_reviewer(self, principal: Principal) -> bool:
         """Whether the caller approves or rejects internal requests."""
 
         if principal.is_platform_admin:
+            return True
+        if (principal.email or "").strip().lower() in self.reviewer_emails:
             return True
         return await self.managers.is_manager(principal) or await self.designated.is_manager(
             principal
@@ -300,18 +306,23 @@ class InternalRequestService:
         return replace(approver, admins_decide=admins)
 
     async def _approver_list(self) -> list[Approver]:
-        """The people a request may be assigned to: the master's coordinators and directors
-        with a corporate e-mail (without one nobody could be told or decide)."""
+        """The people a request may be assigned to: the master's directors with a corporate
+        e-mail (without one nobody could be told or decide); coordinators do not approve
+        (2026-12-16)."""
 
         if self.approvers is None:
             return []
-        return [self._mark(item) for item in await self.approvers.approvers() if item.email]
+        return [
+            self._mark(item)
+            for item in await self.approvers.approvers()
+            if item.email and item.is_director
+        ]
 
     async def approver_options(
         self, principal: Principal, customer_nit: str | None = None
     ) -> tuple[list[Approver], str | None]:
-        """The coordinators and directors to assign a request to, and the one suggested for the
-        customer (the coordinator of their salesperson), if any.
+        """The directors to assign a request to, and the one suggested for the customer (the
+        coordinator of their salesperson, when they are also a director), if any.
 
         Raises:
             ForbiddenError: The caller neither asks nor reviews.
@@ -342,7 +353,7 @@ class InternalRequestService:
         found = next((item for item in await self._approver_list() if item.code == key), None)
         if found is None:
             raise InvalidInputError(
-                "Escoge el aprobador entre los coordinadores y directores del maestro comercial"
+                "Escoge el aprobador entre los directores del maestro comercial"
             )
         return found
 

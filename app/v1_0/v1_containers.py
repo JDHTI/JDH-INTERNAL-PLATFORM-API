@@ -1153,6 +1153,8 @@ class V1Container(containers.DeclarativeContainer):
         repository=internal_support_request_repository,
         managers=supplier_support_manager_policy,
         designated=internal_support_designated_policy,
+        # Decide every request as BI does (2026-12-16: Johan Mazo).
+        reviewer_emails=config.supplier_supports.reviewer_emails,
     )
     # The last sales of a list update built without them, read again in the background.
     quotation_sales_backfill = providers.Factory(

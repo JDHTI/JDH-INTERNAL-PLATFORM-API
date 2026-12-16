@@ -32,6 +32,8 @@ COORDINATOR = person("juan.rojas@jdh.com.co")
 OTHER_COORDINATOR = person("edna.mercado@jdh.com.co")
 ROBERTO = person("roberto.montoya@jdh.com.co")
 ADMIN = person("ti@jdh.com.co", admin=True)
+PLAIN_COORDINATOR = person("coordinador.comercial@jdh.com.co")
+JOHAN = person("johan.mazo@jdh.com.co")
 DECISION = {
     "version": 1,
     "decision": "persistente",
@@ -45,11 +47,20 @@ DECISION = {
 class FakeApprovers:
     def __init__(self) -> None:
         self.rows = [
-            Approver("8104570", "ROJAS CHAVARRIA JUAN CARLOS", COORDINATOR.email, "Coordinador"),
-            Approver("1128047564", "MERCADO PEREIRA EDNA LUZ", OTHER_COORDINATOR.email),
+            Approver(
+                "8104570",
+                "ROJAS CHAVARRIA JUAN CARLOS",
+                COORDINATOR.email,
+                "Coordinador y Director",
+            ),
+            Approver("1128047564", "MERCADO PEREIRA EDNA LUZ", OTHER_COORDINATOR.email, "Director"),
             Approver("98536070", "MONTOYA LARREA ROBERTO LUIS", ROBERTO.email, "Director"),
             # Without an e-mail nobody could be told or decide: left out.
-            Approver("1094934642", "RESTREPO MONTOYA TANIA MELISA", None, "Coordinador"),
+            Approver("1094934642", "RESTREPO MONTOYA TANIA MELISA", None, "Director"),
+            # Coordinators do not approve (2026-12-16): left out.
+            Approver(
+                "43483855", "GIRALDO MAZO LADY YOHANA", PLAIN_COORDINATOR.email, "Coordinador"
+            ),
         ]
 
     async def approvers(self):
@@ -93,7 +104,12 @@ def bell() -> FakeBell:
 
 
 def service_with(repo, bell) -> InternalRequestService:
-    links = InternalRequestLinks(repo, FakeManagers([REVIEWER.email]), FakeManagers())
+    links = InternalRequestLinks(
+        repo,
+        FakeManagers([REVIEWER.email]),
+        FakeManagers(),
+        reviewer_emails=[" Johan.Mazo@jdh.com.co"],
+    )
     return InternalRequestService(
         repo,
         links,
@@ -186,6 +202,24 @@ async def test_bi_still_decides_an_assigned_request(service) -> None:
     assert await service.decidable(REVIEWER, [request]) == {request.id}
     rejected = await service.reject(REVIEWER, request.id, version=1, reason="Sin soporte")
     assert rejected.status == REJECTED
+
+
+async def test_johan_mazo_decides_every_request_as_bi(service) -> None:
+    request = await ask(service, "1128047564")
+
+    assert (await service.permissions(JOHAN))["can_review_internal"] is True
+    page, total = await service.search(JOHAN, mine=False, status="pendiente")
+    assert total == 1 and await service.decidable(JOHAN, page) == {request.id}
+    assert (await service.approve(JOHAN, request.id, **DECISION)).status == APPROVED
+
+
+async def test_a_coordinator_is_neither_offered_nor_decides(service) -> None:
+    options, _ = await service.approver_options(QUOTER)
+
+    assert "43483855" not in {item.code for item in options}
+    with pytest.raises(InvalidInputError, match="directores"):
+        await ask(service, "43483855")
+    assert (await service.permissions(PLAIN_COORDINATOR))["can_review_assigned"] is False
 
 
 async def test_the_administrators_decide_the_requests_of_roberto_montoya(service, bell) -> None:

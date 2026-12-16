@@ -184,9 +184,10 @@ margen JDH en los precios está en [Apoyos de proveedores](apoyos-proveedores.md
 ## Quién aprueba un apoyo interno {#apoyo-interno-aprobadores}
 
 - **Qué hace:** decide quien gestiona el Maestro de apoyos en BI, quien tiene permiso de gestionar
-  Aprobación de apoyos internos en cualquier área (aprobadores designados) y los administradores.
-  Además, la persona a la que se asignó la solicitud (ver
-  [Aprobador asignado](excepciones-margen.md#apoyo-interno-aprobador-asignado)).
+  Aprobación de apoyos internos en cualquier área (aprobadores designados), los administradores y
+  Johan Mazo (decide todas, como BI). Además, el director al que se asignó la solicitud (ver
+  [Aprobador asignado](excepciones-margen.md#apoyo-interno-aprobador-asignado)). Los
+  coordinadores no aprueban.
 - **Dónde aplica:** Excepciones de margen › bandeja de apoyos internos (aprobar y rechazar).
 - **Excepciones:**
   - Nadie aprueba su propia solicitud: la decide otro aprobador.
@@ -198,23 +199,27 @@ margen JDH en los precios está en [Apoyos de proveedores](apoyos-proveedores.md
 
 ## Aprobador asignado {#apoyo-interno-aprobador-asignado}
 
-- **Qué hace:** quien pide escoge un coordinador o director del maestro comercial. Esa persona ve
-  la solicitud en sus pendientes, recibe una notificación en la campana y la aprueba o rechaza.
-  BI sigue pudiendo decidir todas.
+- **Qué hace:** quien pide escoge un director del maestro comercial. Esa persona ve la solicitud en
+  sus pendientes, recibe una notificación en la campana y la aprueba o rechaza. BI, los
+  administradores y Johan Mazo siguen pudiendo decidir todas.
 - **Dónde aplica:** Cotizador › solicitar margen autorizado y Excepciones de margen › nueva
   solicitud (campo «Quién aprueba»); Excepciones de margen › asignadas a mí.
 - **Excepciones:**
-  - La lista son los coordinadores y directores del maestro comercial del DWH con correo
-    corporativo. Por defecto viene el coordinador del equipo del vendedor del cliente, si el
-    maestro lo tiene.
+  - La lista son los directores del maestro comercial del DWH (rol Director o Coordinador y
+    Director) con correo corporativo; los coordinadores no aparecen ni deciden (2026-12-16). Por
+    defecto viene el coordinador del equipo del vendedor del cliente, si además es director.
+  - Una solicitud asignada antes a un coordinador ya no la decide él: la deciden BI, los
+    administradores o Johan Mazo.
   - Las solicitudes asignadas a Roberto Montoya las deciden los administradores: a ellos les llega
     la notificación y él no las ve como suyas.
   - La persona asignada también adjunta y quita soportes de la decisión.
   - Si la solicitud se parte por proveedor, todas van al mismo aprobador.
   - Las solicitudes pedidas antes del 2026-12-16 no tienen aprobador: las decide BI.
   - La notificación es solo al pedir; la decisión se sigue en la plataforma.
-- **Parámetro:** los directores cuyas solicitudes deciden los administradores se configuran en el
-  servidor (`INTERNAL_REQUESTS_ADMINS_DECIDE_EMAILS`, los cambia TI).
+- **Parámetro:** los directores cuyas solicitudes deciden los administradores
+  (`INTERNAL_REQUESTS_ADMINS_DECIDE_EMAILS`) y quienes deciden todas como BI
+  (`INTERNAL_REQUESTS_REVIEWER_EMAILS`, hoy Johan Mazo) se configuran en el servidor (los cambia
+  TI).
 - **Desde:** 2026-12-16.
 
 ## Decisión: persistente, única vez o rechazo {#apoyo-interno-decision}

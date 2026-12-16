@@ -330,9 +330,10 @@ async def list_approvers(
     principal: Principal = _principal,
     service: InternalRequestService = _service,
 ) -> ApproversResponse:
-    """The commercial master's coordinators and directors with a corporate e-mail, by name.
-    With ``customer_nit``, ``suggested_code`` is the coordinator of the customer's salesperson
-    (null when the master has none). 503 when the warehouse does not answer."""
+    """The commercial master's directors (``Director`` or ``Coordinador y Director``) with a
+    corporate e-mail, by name; coordinators do not approve (2026-12-16). With ``customer_nit``,
+    ``suggested_code`` is the coordinator of the customer's salesperson when they are also a
+    director (null otherwise). 503 when the warehouse does not answer."""
 
     items, suggested = await service.approver_options(principal, customer_nit)
     return ApproversResponse(items=[_approver(item) for item in items], suggested_code=suggested)
