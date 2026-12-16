@@ -552,16 +552,34 @@ async def list_customers(
     channel: str | None = Query(default=None, max_length=100),
     business_unit: str | None = Query(default=None, max_length=100),
     business_group: str | None = Query(default=None, max_length=150),
+    billing_center_code: str | None = Query(
+        default=None,
+        max_length=20,
+        description="C.O. de facturación (a code of /customers/options)",
+    ),
+    salesperson: str | None = Query(
+        default=None, max_length=150, description="Words of the salesperson's name, any order"
+    ),
     is_active: bool | None = None,
     page: int = _PAGE,
     size: int = _SIZE,
     _: Principal = _principal,
     service: CommercialMasterService = _service,
 ) -> PageResponse[CustomerResponse]:
-    """Search customers by name or NIT, channel, unit, group and active flag; active ones first."""
+    """Search customers by name or NIT, channel, unit, group, C.O. de facturación, salesperson
+    and active flag; active ones first."""
 
     result = await service.list_customers(
-        q, nit, channel, business_unit, business_group, is_active, page, size
+        q,
+        nit,
+        channel,
+        business_unit,
+        business_group,
+        is_active,
+        page,
+        size,
+        billing_center_code=billing_center_code,
+        salesperson=salesperson,
     )
     return PageResponse(
         items=[
@@ -578,7 +596,11 @@ async def list_customers(
 async def list_products(
     q: str | None = _QUERY,
     brand: str | None = Query(default=None, max_length=100),
-    category: str | None = Query(default=None, max_length=100),
+    category: list[str] | None = Query(  # noqa: B008
+        default=None,
+        max_length=200,
+        description="One or more categories (repeat the parameter); any of them matches",
+    ),
     commercial_supplier_code: str | None = Query(default=None, max_length=20),
     is_active: bool | None = None,
     has_margin: bool | None = Query(
@@ -597,7 +619,8 @@ async def list_products(
 ) -> PageResponse[ProductResponse]:
     """Search products by SKU, description, brand, category, supplier, active flag, margin and
     liquor consumption tax. ``category`` and ``commercial_supplier_code`` take the values of
-    ``/products/options``.
+    ``/products/options``; ``category`` may repeat (any of them). Without ``has_margin`` every
+    product comes, with or without a margin.
 
     Active products come first, then the inactive ones. Without ``productos-margenes``
     (2026-12-04) the margins and the liquor tax come empty and their filters are ignored.
@@ -702,6 +725,43 @@ async def product_options(
     return ProductOptionsResponse(
         suppliers=[ProductSupplierOptionResponse(**asdict(item)) for item in result.suppliers],
         categories=result.categories,
+    )
+
+
+class BillingCenterOptionResponse(BaseModel):
+    code: str
+    name: str | None
+
+
+class CustomerOptionsResponse(BaseModel):
+    """What the customer master's dropdowns offer."""
+
+    # Channels present in the customers, sorted.
+    channels: list[str]
+    # C.O. de facturación present in the customers, by code (``billing_center_code``).
+    billing_centers: list[BillingCenterOptionResponse]
+
+
+@router.get(
+    "/customers/options",
+    response_model=CustomerOptionsResponse,
+    summary="Channels and C.O. de facturación of the customers",
+)
+@inject
+async def customer_options(
+    _: Principal = _principal,
+    service: CommercialMasterService = _service,
+) -> CustomerOptionsResponse:
+    """The channels and the C.O. de facturación (code and name) present in the customers: the
+    channel and C.O. dropdowns of the customer master."""
+
+    result = await service.customer_options()
+    return CustomerOptionsResponse(
+        channels=result.channels,
+        billing_centers=[
+            BillingCenterOptionResponse(code=item.code, name=item.name)
+            for item in result.billing_centers
+        ],
     )
 
 
