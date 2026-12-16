@@ -5,7 +5,14 @@ from uuid import uuid4
 
 import pytest
 
-from app.core.errors import ConflictError, ForbiddenError, InvalidInputError, NotFoundError
+from app.core.errors import (
+    ConflictError,
+    DependencyUnavailableError,
+    ForbiddenError,
+    InvalidInputError,
+    NotFoundError,
+)
+from app.modules.order_validation.domain import rules
 from app.modules.order_validation.domain.entities import ProductInfo
 from tests.modules.order_validation.conftest import agreement
 from tests.modules.order_validation.test_order_file import HEADER, ROW, workbook
@@ -141,6 +148,85 @@ async def test_orders_filter_by_salesperson(service, manager) -> None:
     by_name = await service.orders(batch.id, salesperson="ARDILA HERNANDEZ YENITH")
     assert [order.document for order in by_name.items] == ["PV-2"]
     assert (await service.orders(batch.id, salesperson="NADIE")).total == 0
+
+
+class _Teams:
+    """The reps master: each salesperson's team, by name."""
+
+    def __init__(self, teams: dict[str, str] | None = None, *, down: bool = False) -> None:
+        self.master = {rules.seller_key(name): team for name, team in (teams or {}).items()}
+        self.down = down
+
+    async def teams(self, names):
+        if self.down:
+            raise DependencyUnavailableError("sin datawarehouse")
+        return {
+            key: self.master[key]
+            for name in names
+            if (key := rules.seller_key(name)) in self.master
+        }
+
+
+def _sellers_report() -> bytes:
+    def row(seller: str, document: str) -> list:
+        values = list(ROW)
+        values[6], values[2] = seller, document
+        return values
+
+    return workbook(
+        HEADER,
+        row("FLOREZ MERCADO SUSAN PAOLA", "PV-1"),
+        row("ARDILA  HERNANDEZ YENITH", "PV-2"),
+        row("ROJAS GUTIERREZ CAROL", "PV-3"),
+        row("NADIE DEL MAESTRO", "PV-4"),
+    )
+
+
+async def test_orders_filter_by_sales_team(service, manager) -> None:
+    # BI, 2026-12-16: a team filter shows what is held for every salesperson of the team.
+    service.seller_teams = _Teams(
+        {
+            "FLOREZ MERCADO SUSAN PAOLA": "COSTA CARTAGENA",
+            "ROJAS GUTIERREZ CAROL": "MAYORISTAS CARTAGENA",
+            "ARDILA HERNÁNDEZ YENITH": "POBLACIONES ANTIOQUIA",
+        }
+    )
+    batch = await service.upload(manager, "p.xlsx", _sellers_report())
+
+    page = await service.orders(batch.id, sort="file")
+    # Every team of the file with its orders; the name is matched without accents or spaces.
+    assert page.teams == (
+        ("COSTA CARTAGENA", 1),
+        ("MAYORISTAS CARTAGENA", 1),
+        ("POBLACIONES ANTIOQUIA", 1),
+    )
+    assert page.order_teams == {
+        "PV-1": "COSTA CARTAGENA",
+        "PV-2": "POBLACIONES ANTIOQUIA",
+        "PV-3": "MAYORISTAS CARTAGENA",
+    }
+
+    cartagena = await service.orders(
+        batch.id, teams=["costa cartagena", "MAYORISTAS  CARTAGENA"], sort="file"
+    )
+    assert [order.document for order in cartagena.items] == ["PV-1", "PV-3"]
+    assert sum(cartagena.counts.values()) == 2
+    # The list of teams does not shrink with the filter.
+    assert cartagena.teams == page.teams
+    held = await service.orders(batch.id, teams=["COSTA CARTAGENA"], status="pendiente_validacion")
+    assert [order.document for order in held.items] == ["PV-1"]
+    assert (await service.orders(batch.id, teams=["OTRO"])).total == 0
+
+
+async def test_without_the_reps_master_the_page_has_no_teams(service, manager) -> None:
+    service.seller_teams = _Teams(down=True)
+    batch = await service.upload(manager, "p.xlsx", _sellers_report())
+
+    page = await service.orders(batch.id)
+
+    assert page.teams == () and page.total == 4
+    with pytest.raises(DependencyUnavailableError):
+        await service.orders(batch.id, teams=["COSTA CARTAGENA"])
 
 
 async def test_revalidate_uses_the_supports_as_they_are_now(service, source, manager) -> None:

@@ -168,6 +168,8 @@ por [Listas principales](listas-principales.md).
   - La fecha de activación es mañana si no se da y nunca anterior a hoy. Si pasa mientras espera
     la validación, al validar queda la del día; si pasa mientras espera la carga, los archivos
     salen con la fecha de hoy. Una ya cargada descarga con la fecha con que se cargó.
+  - Al validar, quien valida puede cambiar la fecha de activación por hoy o un día posterior
+    (desde el 2026-12-16).
   - El plano es texto ASCII: una descripción o referencia con tildes o más larga que su campo no
     se puede escribir.
 - **Desde:** Sin fecha registrada. La fecha de activación vencida se corrige desde el 2026-11-20.

@@ -3751,6 +3751,7 @@ class QuotationService:
         *,
         price_list_id: str | None = None,
         new_list_name: str | None = None,
+        activation_date: date | None = None,
     ) -> QuotationDetail:
         """The approver validates a pending quotation: the files are released and it waits
         to be loaded in SIESA (``pendiente_carga``).
@@ -3760,10 +3761,14 @@ class QuotationService:
         wrote, else ``COTIZADOR <customer>``). For ``actualizacion`` the files write to the
         customer's list.
 
+        ``activation_date`` (BI, 2026-12-16) lets the approver set when SIESA activates the
+        prices, today or later; without it the advisor's date stays (today if it passed).
+
         Raises:
             ForbiddenError: The caller does not validate.
             ConflictError: Stale version, or not pending validation.
-            InvalidInputError: A missing, malformed or existing list code.
+            InvalidInputError: A missing, malformed or existing list code, or an activation
+                date before today.
         """
 
         detail = await self.get(principal, quotation_id)
@@ -3775,6 +3780,9 @@ class QuotationService:
         if quotation.status != vocabulary.PENDING:
             raise ConflictError("La cotización no está pendiente de validación")
         self._check_rule(detail.lines)
+        today = self.calendar.today()
+        if activation_date is not None and activation_date < today:
+            raise InvalidInputError("La fecha de activación no puede ser anterior a hoy")
         code = (price_list_id or "").strip().upper() or None
         name = quotation.new_list_name
         if quotation.list_action == vocabulary.CREATE_LIST:
@@ -3804,9 +3812,9 @@ class QuotationService:
         now = datetime.now(UTC)
         # SIESA does not load a date in the past: one that passed while it waited for the
         # validation becomes the day it is validated (2026-11-20).
-        activation = quotation.activation_date
+        activation = activation_date or quotation.activation_date
         if activation is not None:
-            activation = loadable_date(activation, self.calendar.today())
+            activation = loadable_date(activation, today)
         validated = replace(
             quotation,
             status=vocabulary.UPLOAD_PENDING,

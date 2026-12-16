@@ -198,6 +198,46 @@ async def test_a_future_activation_date_stays_when_validated(service, advisor, a
     assert validated.quotation.activation_date == date(2026, 10, 20)
 
 
+async def test_the_approver_sets_the_activation_date_when_validating(
+    service, advisor, approver
+) -> None:
+    # BI, 2026-12-16: the reviewer picks the date, today or later, replacing the advisor's.
+    quotation = (await service.create(advisor, NIT, 12)).quotation
+    await service.update_lines(advisor, quotation.id, 1, [LineChange("2537", Decimal("3000"))])
+    await accepted(service, advisor, quotation.id, 2)
+    await service.confirm(
+        advisor, quotation.id, 4, list_action=None, new_list_name=None, activation_date=None
+    )
+
+    with pytest.raises(InvalidInputError, match="anterior a hoy"):
+        await service.validate(approver, quotation.id, 5, activation_date=date(2026, 10, 8))
+    validated = await service.validate(
+        approver, quotation.id, 5, activation_date=date(2026, 10, 25)
+    )
+
+    assert validated.quotation.activation_date == date(2026, 10, 25)
+    flat = await service.export(approver, quotation.id, "txt")
+    assert flat.content.decode("ascii").split("\r\n")[1][139:147] == "20261025"
+
+
+async def test_the_approver_may_activate_the_prices_today(service, advisor, approver) -> None:
+    quotation = (await service.create(advisor, NIT, 12)).quotation
+    await service.update_lines(advisor, quotation.id, 1, [LineChange("2537", Decimal("3000"))])
+    await accepted(service, advisor, quotation.id, 2)
+    await service.confirm(
+        advisor,
+        quotation.id,
+        4,
+        list_action=None,
+        new_list_name=None,
+        activation_date=date(2026, 10, 20),
+    )
+
+    validated = await service.validate(approver, quotation.id, 5, activation_date=date(2026, 10, 9))
+
+    assert validated.quotation.activation_date == date(2026, 10, 9)
+
+
 async def test_confirm_validate_upload_and_export_an_update(service, advisor, approver) -> None:
     quotation = (await service.create(advisor, NIT, 12)).quotation
 

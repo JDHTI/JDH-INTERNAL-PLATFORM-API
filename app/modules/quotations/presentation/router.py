@@ -374,6 +374,10 @@ class ValidateRequest(BaseModel):
         default=None, max_length=3, description="Code of the new list (creation only)"
     )
     new_list_name: str | None = Field(default=None, max_length=40)
+    activation_date: date | None = Field(
+        default=None,
+        description="When SIESA activates the prices, today or later (default: the advisor's)",
+    )
 
 
 class ImportResultResponse(BaseModel):
@@ -2159,7 +2163,8 @@ async def validate_quotation(
 ) -> QuotationResponse:
     """Approvers only: the files are released and the quotation is ``pendiente_carga``. For
     ``creacion`` the code of the new list is required (1 to 3 letters or digits, free in
-    SIESA); ``new_list_name`` may change its description."""
+    SIESA); ``new_list_name`` may change its description; ``activation_date`` (today or
+    later) replaces the advisor's date."""
 
     return await _respond(
         principal,
@@ -2170,6 +2175,7 @@ async def validate_quotation(
             body.version,
             price_list_id=body.price_list_id,
             new_list_name=body.new_list_name,
+            activation_date=body.activation_date,
         ),
     )
 
