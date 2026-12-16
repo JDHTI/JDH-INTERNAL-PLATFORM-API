@@ -290,6 +290,7 @@ from app.modules.supplier_supports.application.request_attachments import (
 from app.modules.supplier_supports.application.requests import SupportRequestService
 from app.modules.supplier_supports.application.rollover import SupportRolloverService
 from app.modules.supplier_supports.application.service import SupplierSupportService
+from app.modules.supplier_supports.infrastructure.approvers import WarehouseApproverDirectory
 from app.modules.supplier_supports.infrastructure.attachments_repository import (
     SqlAlchemyAttachmentRepository,
 )
@@ -1222,6 +1223,19 @@ class V1Container(containers.DeclarativeContainer):
         requesters=supplier_support_requester_policy,
         # A supplier margin request copies the guaranteed support it lowers.
         supports=supplier_support_repository,
+        # Assigned to a coordinator or director of the commercial master (2026-12-16), who is
+        # told in the bell; the administrators decide the ones of the configured directors.
+        approvers=providers.Factory(
+            WarehouseApproverDirectory,
+            connection=data_provider,
+            schema=settings.provided.DWH_SCHEMA,
+            timeout=config.quotations.dwh_timeout,
+        ),
+        people=user_directory,
+        bell=notification_service,
+        admins_decide_emails=config.supplier_supports.admins_decide_emails,
+        approver_area_slug=config.supplier_supports.approver_area_slug,
+        admin_area_slug=config.supplier_supports.manager_area_slug,
     )
     # The proof a reviewer attaches when deciding a request: in the supports folder, on the
     # request only (the supports the approval creates do not get it).

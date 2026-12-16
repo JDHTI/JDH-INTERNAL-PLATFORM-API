@@ -16,6 +16,7 @@ from app.modules.supplier_supports.domain.internal_requests import (
     PENDING,
     REJECTED,
     Approval,
+    Approver,
     InternalRequest,
     NewRequest,
     RequestItem,
@@ -51,6 +52,19 @@ def _item(model: InternalSupportRequestItemModel) -> RequestItem:
     )
 
 
+def _approver(model: InternalSupportRequestModel) -> Approver | None:
+    if not model.approver_code:
+        return None
+    return Approver(
+        code=model.approver_code,
+        name=model.approver_name,
+        email=model.approver_email,
+        role=model.approver_role,
+        team=model.approver_team,
+        admins_decide=bool(model.approver_admins),
+    )
+
+
 def _request(
     model: InternalSupportRequestModel,
     items: list[InternalSupportRequestItemModel],
@@ -83,6 +97,7 @@ def _request(
         items=tuple(_item(item) for item in sorted(items, key=lambda value: value.position)),
         kind=model.kind,
         attachments_count=attachments,
+        approver=_approver(model),
     )
 
 
@@ -126,6 +141,7 @@ class SqlAlchemyInternalRequestRepository:
         panel, for the same customer) is a conflict."""
 
         skus = [item.sku for item in request.items]
+        approver = request.approver
         from_quotation = request.quotation_id is not None
         scope = (
             R.quotation_id == request.quotation_id
@@ -169,6 +185,12 @@ class SqlAlchemyInternalRequestRepository:
                 requested_by=actor,
                 created_at=now,
                 version=1,
+                approver_code=approver.code if approver else None,
+                approver_name=approver.name if approver else None,
+                approver_email=approver.email if approver else None,
+                approver_role=approver.role if approver else None,
+                approver_team=approver.team if approver else None,
+                approver_admins=approver.admins_decide if approver else False,
             )
             session.add(model)
             await session.flush()
@@ -216,14 +238,19 @@ class SqlAlchemyInternalRequestRepository:
         owner_id: UUID | None,
         page: int,
         size: int,
+        approver_email: str | None = None,
     ) -> tuple[list[InternalRequest], int]:
-        """A page of requests, newest first."""
+        """A page of requests, newest first. ``approver_email``: the ones assigned to that
+        person to decide (not the ones the administrators decide for them)."""
 
         conditions = []
         if status:
             conditions.append(R.status == status)
         if owner_id is not None:
             conditions.append(R.requested_by_id == owner_id)
+        if approver_email is not None:
+            conditions.append(R.approver_email == approver_email.strip().lower())
+            conditions.append(R.approver_admins.is_(False))
         if q:
             term = q.strip()
             matches = [
@@ -232,6 +259,7 @@ class SqlAlchemyInternalRequestRepository:
                 R.supplier_code.icontains(term, autoescape=True),
                 R.supplier_name.icontains(term, autoescape=True),
                 R.requested_by.icontains(term, autoescape=True),
+                R.approver_name.icontains(term, autoescape=True),
                 R.id.in_(select(I.request_id).where(I.sku == term)),
             ]
             if term.lstrip("#").isdigit():

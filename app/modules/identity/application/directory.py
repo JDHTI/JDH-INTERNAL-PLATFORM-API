@@ -96,6 +96,15 @@ class UserDirectory:
 
         return await self.repository.active_user_emails()
 
+    async def active_admin_ids(self) -> list[UUID]:
+        """The active platform administrators.
+
+        Returns:
+            list[UUID]: Their ids.
+        """
+
+        return await self.repository.active_admin_ids()
+
     async def search_users(self, query: str, limit: int = 20) -> list[DirectoryUser]:
         """Find active users by name or email, for people pickers.
 

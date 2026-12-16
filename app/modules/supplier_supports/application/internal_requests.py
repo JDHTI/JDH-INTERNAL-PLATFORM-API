@@ -2,11 +2,14 @@
 
 - **Asks**: whoever uses the quoter and does not review (BI reviews; it does not ask itself).
 - **Decides**: whoever manages ``apoyos`` in BI, or holds ``manage`` on the permission
-  ``aprobacion-apoyos-internos`` in any area (designated reviewers).
+  ``aprobacion-apoyos-internos`` in any area (designated reviewers); and, since 2026-12-16, the
+  coordinator or director the request is assigned to (the administrators, for a director whose
+  requests they decide).
 """
 
 from __future__ import annotations
 
+import logging
 from collections.abc import Sequence
 from dataclasses import replace
 from datetime import UTC, date, datetime
@@ -31,12 +34,16 @@ from app.modules.supplier_supports.domain.internal_requests import (
     PENDING,
     SUPPLIER_KIND,
     Approval,
+    Approver,
+    ApproverDirectory,
     InternalRequest,
     InternalRequestRepository,
     NewRequest,
     QuotationAccess,
     QuotedLine,
+    RequestBell,
     RequestItem,
+    RequestPeople,
     RequestRef,
 )
 from app.modules.supplier_supports.domain.ports import (
@@ -48,8 +55,12 @@ from app.modules.supplier_supports.domain.ports import (
 from app.modules.supplier_supports.domain.pricing import GUARANTEED_METHOD
 from app.modules.supplier_supports.domain.vocabulary import INTERNAL_STATUSES
 
+logger = logging.getLogger(__name__)
+
 QUOTATION_KIND = "cotizacion"
 MAX_PAGE_SIZE = 100
+# The UI page of the requests (``solicitudes-apoyos``), opened from the bell.
+REQUESTS_SEGMENT = "solicitudes-apoyos"
 _TEXT = {"agreed_with": 300, "reason": 1000, "note": 1000}
 
 
@@ -178,6 +189,19 @@ class InternalRequestLinks:
             principal
         )
 
+    async def can_decide(self, principal: Principal, request: InternalRequest) -> bool:
+        """Whether the caller approves or rejects this request: a reviewer, or the coordinator
+        or director it is assigned to (not one whose requests the administrators decide)."""
+
+        if await self.is_reviewer(principal):
+            return True
+        approver = request.approver
+        return (
+            approver is not None
+            and approver.decides
+            and (principal.email or "").strip().lower() == approver.email
+        )
+
     async def latest_for(self, quotation_id: UUID) -> dict[str, RequestRef]:
         """The latest request of each SKU of a quotation."""
 
@@ -196,6 +220,12 @@ class InternalRequestService:
         calendar: Calendar,
         requesters: ManagerPolicy | None = None,
         supports: SupportRepository | None = None,
+        approvers: ApproverDirectory | None = None,
+        people: RequestPeople | None = None,
+        bell: RequestBell | None = None,
+        admins_decide_emails: Sequence[str] = (),
+        approver_area_slug: str = "comercial",
+        admin_area_slug: str = "bi",
     ) -> None:
         """Create the service.
 
@@ -210,6 +240,14 @@ class InternalRequestService:
                 (``solicitudes-apoyos``); they may ask by customer and SKU too.
             supports (SupportRepository | None): The master: a supplier margin request copies
                 the guaranteed support it lowers.
+            approvers (ApproverDirectory | None): The coordinators and directors a request
+                may be assigned to.
+            people (RequestPeople | None): Platform users, to tell the approver.
+            bell (RequestBell | None): The intranet bell.
+            admins_decide_emails (Sequence[str]): Directors whose requests the administrators
+                decide (2026-12-16: Roberto Montoya).
+            approver_area_slug (str): Area whose page the approver opens from the bell.
+            admin_area_slug (str): Area whose page the administrators open from the bell.
         """
 
         self.repository = repository
@@ -219,6 +257,12 @@ class InternalRequestService:
         self.calendar = calendar
         self.requesters = requesters
         self.supports = supports
+        self.approvers = approvers
+        self.people = people
+        self.bell = bell
+        self.admins_decide = {email.strip().lower() for email in admins_decide_emails if email}
+        self.approver_area_slug = approver_area_slug
+        self.admin_area_slug = admin_area_slug
 
     # ------------------------------------------------------------ access
 
@@ -236,11 +280,116 @@ class InternalRequestService:
         return {
             "can_review_internal": await self.links.is_reviewer(principal),
             "can_request_internal": await self.can_request_direct(principal),
+            "can_review_assigned": await self.is_assigned_approver(principal),
         }
 
     async def _require_reviewer(self, principal: Principal) -> None:
         if not await self.links.is_reviewer(principal):
             raise ForbiddenError("No tienes permiso para decidir solicitudes de apoyo interno")
+
+    async def _require_decider(self, principal: Principal, request: InternalRequest) -> None:
+        if not await self.links.can_decide(principal, request):
+            raise ForbiddenError("No tienes permiso para decidir esta solicitud de margen")
+
+    # ------------------------------------------------------------ approvers
+
+    def _mark(self, approver: Approver) -> Approver:
+        """The approver with ``admins_decide`` set from the setting."""
+
+        admins = bool(approver.email) and approver.email in self.admins_decide
+        return replace(approver, admins_decide=admins)
+
+    async def _approver_list(self) -> list[Approver]:
+        """The people a request may be assigned to: the master's coordinators and directors
+        with a corporate e-mail (without one nobody could be told or decide)."""
+
+        if self.approvers is None:
+            return []
+        return [self._mark(item) for item in await self.approvers.approvers() if item.email]
+
+    async def approver_options(
+        self, principal: Principal, customer_nit: str | None = None
+    ) -> tuple[list[Approver], str | None]:
+        """The coordinators and directors to assign a request to, and the one suggested for the
+        customer (the coordinator of their salesperson), if any.
+
+        Raises:
+            ForbiddenError: The caller neither asks nor reviews.
+        """
+
+        if not (
+            await self.can_request_direct(principal) or await self.links.is_reviewer(principal)
+        ):
+            raise ForbiddenError("No tienes permiso para pedir márgenes autorizados")
+        options = await self._approver_list()
+        suggested: str | None = None
+        nit = clean_nit(customer_nit) if customer_nit else ""
+        if nit and self.approvers is not None:
+            code = await self.approvers.suggested(nit)
+            suggested = code if any(item.code == code for item in options) else None
+        return options, suggested
+
+    async def _approver(self, code: str | None) -> Approver | None:
+        """The approver a new request is assigned to.
+
+        Raises:
+            InvalidInputError: Not a coordinator or director of the master with an e-mail.
+        """
+
+        key = (code or "").strip()
+        if not key:
+            return None
+        found = next((item for item in await self._approver_list() if item.code == key), None)
+        if found is None:
+            raise InvalidInputError(
+                "Escoge el aprobador entre los coordinadores y directores del maestro comercial"
+            )
+        return found
+
+    async def is_assigned_approver(self, principal: Principal) -> bool:
+        """Whether the caller is a coordinator or director who decides the requests assigned to
+        them (their e-mail is in the master)."""
+
+        email = (principal.email or "").strip().lower()
+        if not email or self.approvers is None:
+            return False
+        try:
+            return any(item.email == email and item.decides for item in await self._approver_list())
+        except Exception:  # noqa: BLE001 - the warehouse down must not hide the page
+            logger.warning("internal requests: could not read the approvers", exc_info=True)
+            return False
+
+    async def _notify(self, request: InternalRequest, principal: Principal) -> None:
+        """Tell the approver (or the administrators) that a request waits for them. A failure is
+        logged: the request is already stored."""
+
+        approver = request.approver
+        if approver is None or self.bell is None or self.people is None:
+            return
+        try:
+            if approver.admins_decide:
+                users = await self.people.active_admin_ids()
+                area = self.admin_area_slug
+            else:
+                found = (await self.people.active_emails()).get(approver.email or "")
+                users = [found] if found else []
+                area = self.approver_area_slug
+            users = [user for user in users if user != principal.user_id]
+            if not users:
+                return
+            customer = request.customer_name or request.customer_nit
+            supplier = request.supplier_name or request.supplier_code
+            count = len(request.items)
+            await self.bell.ring(
+                users,
+                f"internal-request:{request.id}:asignada",
+                f"Solicitud de margen #{request.number} por decidir",
+                f"{request.requested_by} pide margen para {customer}: {count} "
+                f"{'referencia' if count == 1 else 'referencias'} de {supplier}.",
+                f"/{area}/{REQUESTS_SEGMENT}",
+            )
+        except Exception:  # noqa: BLE001 - the request is stored; the notice is best effort
+            logger.warning("internal requests: could not notify #%s", request.number, exc_info=True)
 
     # ------------------------------------------------------------ asking
 
@@ -256,8 +405,12 @@ class InternalRequestService:
         reason: str,
         items: Sequence[tuple[str, Decimal]],
         kind: str = JDH_KIND,
+        approver_code: str | None = None,
     ) -> InternalRequest:
         """Ask a supported margin for SKUs of one supplier of a customer quotation.
+
+        ``approver_code``: the coordinator or director it is assigned to (the master's
+        ``nit``); they are told and may decide it. Empty: BI decides, as before 2026-12-16.
 
         ``kind``: ``jdh`` (an authorized margin, under the product's optimal margin) or
         ``proveedor`` (2026-11-23): each line is covered by a % Margen Garantizado with the
@@ -296,6 +449,7 @@ class InternalRequestService:
         skus = [sku.strip() for sku, _ in items]
         if len(set(skus)) != len(skus):
             raise InvalidInputError("Una referencia está repetida en la solicitud")
+        approver = await self._approver(approver_code)
         request_items: list[RequestItem] = []
         supplier_name: str | None = None
         targets = await self.masters.target_margins(nit, skus) if kind == JDH_KIND else {}
@@ -341,10 +495,13 @@ class InternalRequestService:
             reason=_text(reason, "reason", "el motivo") or "",
             items=tuple(request_items),
             kind=kind,
+            approver=approver,
         )
-        return await self.repository.create(
+        created = await self.repository.create(
             new, principal.user_id, principal.email, datetime.now(UTC)
         )
+        await self._notify(created, principal)
+        return created
 
     async def can_request_direct(self, principal: Principal) -> bool:
         """Asks from the requests panel: quotes or asks JDH supports (an approver too; they
@@ -400,11 +557,12 @@ class InternalRequestService:
         agreed_with: str,
         reason: str,
         items: Sequence[tuple[str, Decimal]],
+        approver_code: str | None = None,
     ) -> InternalRequest:
         """Ask an authorized margin from the requests panel, by customer and SKU (BI,
         2026-11-18): no quotation; every SKU of one supplier; each margin lower than the
         product's current one for that customer. Approving creates the same margin exception
-        as a request from a quotation.
+        as a request from a quotation. ``approver_code`` as in :meth:`create`.
 
         Raises:
             ForbiddenError: The caller neither quotes nor asks JDH supports, or reviews.
@@ -420,6 +578,7 @@ class InternalRequestService:
         skus = [sku.strip() for sku, _ in items]
         if len(set(skus)) != len(skus):
             raise InvalidInputError("Una referencia está repetida en la solicitud")
+        approver = await self._approver(approver_code)
         targets = await self.masters.target_margins(nit, skus)
         codes = {(targets[sku].commercial_supplier_code or "") for sku in skus if sku in targets}
         request_items: list[RequestItem] = []
@@ -457,10 +616,13 @@ class InternalRequestService:
             agreed_with=_text(agreed_with, "agreed_with", "con quién se acordó") or "",
             reason=_text(reason, "reason", "el motivo") or "",
             items=tuple(request_items),
+            approver=approver,
         )
-        return await self.repository.create(
+        created = await self.repository.create(
             new, principal.user_id, principal.email, datetime.now(UTC)
         )
+        await self._notify(created, principal)
+        return created
 
     # ------------------------------------------------------------ reading
 
@@ -473,10 +635,15 @@ class InternalRequestService:
         q: str | None = None,
         page: int = 1,
         size: int = 50,
+        assigned: bool = False,
     ) -> tuple[list[InternalRequest], int]:
-        """``mine``: the caller's own requests; otherwise every request (reviewers)."""
+        """``mine``: the caller's own requests; ``assigned``: the ones assigned to the caller
+        to decide (a coordinator or director); otherwise every request (reviewers)."""
 
-        if not mine:
+        if assigned:
+            if not await self.is_assigned_approver(principal):
+                raise ForbiddenError("No tienes solicitudes de margen asignadas para decidir")
+        elif not mine:
             await self._require_reviewer(principal)
         if status is not None and status not in INTERNAL_STATUSES:
             raise InvalidInputError(f"status debe ser uno de: {', '.join(INTERNAL_STATUSES)}")
@@ -485,22 +652,37 @@ class InternalRequestService:
         return await self.repository.search(
             status=status,
             q=" ".join(q.split()) if q else None,
-            owner_id=principal.user_id if mine else None,
+            owner_id=principal.user_id if mine and not assigned else None,
             page=page,
             size=size,
+            approver_email=principal.email.strip().lower() if assigned else None,
         )
 
     async def get(self, principal: Principal, request_id: UUID) -> InternalRequest:
-        """One request: its author or a reviewer."""
+        """One request: its author, whoever decides it, or a reviewer."""
 
         request = await self.repository.get(request_id)
         if request is None:
             raise NotFoundError("Solicitud no encontrada")
-        if request.requested_by_id != principal.user_id and not await self.links.is_reviewer(
-            principal
+        if request.requested_by_id != principal.user_id and not await self.links.can_decide(
+            principal, request
         ):
             raise NotFoundError("Solicitud no encontrada")
         return request
+
+    async def decidable(
+        self, principal: Principal, requests: Sequence[InternalRequest]
+    ) -> set[UUID]:
+        """The requests of a page the caller may approve or reject (pending, not their own)."""
+
+        reviewer = await self.links.is_reviewer(principal)
+        found: set[UUID] = set()
+        for request in requests:
+            if request.status != PENDING or request.requested_by_id == principal.user_id:
+                continue
+            if reviewer or await self.links.can_decide(principal, request):
+                found.add(request.id)
+        return found
 
     # ------------------------------------------------------------ deciding
 
@@ -522,10 +704,10 @@ class InternalRequestService:
         approved margin, for the customer and supplier of the request, published to the DWH.
         """
 
-        await self._require_reviewer(principal)
         request = await self.repository.get(request_id)
         if request is None:
             raise NotFoundError("Solicitud no encontrada")
+        await self._require_decider(principal, request)
         if request.requested_by_id == principal.user_id:
             # An approver may ask too (2026-11-19), but never decides their own request.
             raise ForbiddenError("No puedes aprobar tu propia solicitud: la decide otro aprobador")
@@ -661,9 +843,12 @@ class InternalRequestService:
     async def reject(
         self, principal: Principal, request_id: UUID, *, version: int, reason: str
     ) -> InternalRequest:
-        """Reject with a reason."""
+        """Reject with a reason: a reviewer or whoever the request is assigned to."""
 
-        await self._require_reviewer(principal)
+        request = await self.repository.get(request_id)
+        if request is None:
+            raise NotFoundError("Solicitud no encontrada")
+        await self._require_decider(principal, request)
         text = _text(reason, "reason", "el motivo del rechazo") or ""
         return await self.repository.reject(
             request_id, version, text, principal.email, datetime.now(UTC)

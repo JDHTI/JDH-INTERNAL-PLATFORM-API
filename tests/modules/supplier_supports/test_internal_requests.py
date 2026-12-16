@@ -115,6 +115,7 @@ class FakeRepository:
             decision_reason=None,
             items=request.items,
             kind=request.kind,
+            approver=request.approver,
         )
         self.items[stored.id] = stored
         return stored
@@ -122,12 +123,20 @@ class FakeRepository:
     async def get(self, request_id):
         return self.items.get(request_id)
 
-    async def search(self, *, status, q, owner_id, page, size):
+    async def search(self, *, status, q, owner_id, page, size, approver_email=None):
         found = [
             item
             for item in self.items.values()
             if (owner_id is None or item.requested_by_id == owner_id)
             and (status is None or item.status == status)
+            and (
+                approver_email is None
+                or (
+                    item.approver is not None
+                    and item.approver.email == approver_email
+                    and not item.approver.admins_decide
+                )
+            )
         ]
         return found, len(found)
 
@@ -218,6 +227,7 @@ async def test_who_asks_and_who_decides(requests_service, access) -> None:
     assert await requests_service.permissions(QUOTER) == {
         "can_review_internal": False,
         "can_request_internal": True,
+        "can_review_assigned": False,
     }
     assert (await requests_service.permissions(REVIEWER))["can_review_internal"]
     assert (await requests_service.permissions(DESIGNATED))["can_review_internal"]
@@ -492,6 +502,7 @@ async def test_who_asks_from_the_panel(panel_service) -> None:
     assert await panel_service.permissions(REVIEWER) == {
         "can_review_internal": True,
         "can_request_internal": True,
+        "can_review_assigned": False,
     }
     with pytest.raises(ForbiddenError):
         await panel_service.targets(person("otro@jdh.com.co"), "800116299", ["1128"])

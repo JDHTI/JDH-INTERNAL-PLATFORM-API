@@ -649,7 +649,9 @@ async def permissions(
 ) -> dict[str, bool | str]:
     """Tell the UI whether to offer write actions (create, edit, switch, void), and the
     internal support requests: ``can_review_internal`` (BI or a designated reviewer) and
-    ``can_request_internal`` (whoever quotes or asks JDH supports: "my requests").
+    ``can_request_internal`` (whoever quotes or asks JDH supports: "my requests") and
+    ``can_review_assigned`` (a coordinator or director of the commercial master: the requests
+    assigned to them, ``GET .../internal-support-requests?assigned=true``).
     ``can_delete``: deletes supports in bulk and support requests for good (the leader of
     the supports' area and the platform administrators only, 2026-11-23).
     ``customer_scope`` says which supports the search shows: ``all``, ``team``, ``mine``

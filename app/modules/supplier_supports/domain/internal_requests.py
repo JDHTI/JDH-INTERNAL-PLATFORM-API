@@ -20,6 +20,14 @@ minimum (7 %, 0 % or negative) for that quotation's customer. Approving copies t
 support for the customer and SKU with the approved minimum (once, or with a validity); the
 base support keeps its minimum for everyone else. The quoter then picks the copy, which pays
 more. It is the supplier's exception, not a margin JDH gives up.
+
+**Assigned approver** (2026-12-16): whoever asks picks a coordinator or director of the
+commercial master (``consumo.supervisores``), by default the coordinator of the customer's
+salesperson. That person sees it in their pending requests, gets a notice in the bell and
+decides it; BI still decides every request. A request assigned to a director whose requests the
+administrators decide (``admins_decide``, Roberto Montoya) goes to the platform administrators
+instead: that person neither sees it as theirs nor decides it. Without an approver (requests
+before 2026-12-16) BI decides, as before.
 """
 
 from __future__ import annotations
@@ -47,6 +55,29 @@ def kind_label(kind: str, supplier_name: str | None, supplier_code: str | None) 
     if kind == SUPPLIER_KIND:
         return f"Solicitud de margen proveedor {supplier_name or supplier_code or ''}".strip()
     return "Excepción margen mínimo autorizado JDH"
+
+
+@dataclass(frozen=True)
+class Approver:
+    """A coordinator or director of the commercial master a request is assigned to.
+
+    ``code`` is their identification in the master (``supervisores.nit``) and ``email`` their
+    corporate e-mail, lower case: the platform user it matches decides the request.
+    ``admins_decide``: the administrators decide their requests, not them.
+    """
+
+    code: str
+    name: str | None
+    email: str | None
+    role: str | None = None
+    team: str | None = None
+    admins_decide: bool = False
+
+    @property
+    def decides(self) -> bool:
+        """Whether the person decides the requests assigned to them."""
+
+        return bool(self.email) and not self.admins_decide
 
 
 @dataclass(frozen=True)
@@ -103,6 +134,8 @@ class InternalRequest:
     kind: str = JDH_KIND
     # Documents a reviewer attached to back the decision (optional; listed on demand).
     attachments_count: int = 0
+    # Who it is assigned to (None before 2026-12-16: BI decides).
+    approver: Approver | None = None
 
 
 @dataclass(frozen=True)
@@ -122,6 +155,7 @@ class NewRequest:
     reason: str
     items: tuple[RequestItem, ...]
     kind: str = JDH_KIND
+    approver: Approver | None = None
 
 
 @dataclass(frozen=True)
@@ -191,6 +225,38 @@ class QuotationAccess(Protocol):
         ...
 
 
+class ApproverDirectory(Protocol):
+    """The coordinators and directors of the commercial master (the data warehouse)."""
+
+    async def approvers(self) -> list[Approver]:
+        """Everyone a request may be assigned to, by name."""
+        ...
+
+    async def suggested(self, customer_nit: str) -> str | None:
+        """The code of the coordinator of the customer's salesperson, if the master has one."""
+        ...
+
+
+class RequestPeople(Protocol):
+    """Platform users the notice of a new request reaches."""
+
+    async def active_emails(self) -> dict[str, UUID]:
+        """Lower-case e-mail → id of every active user."""
+        ...
+
+    async def active_admin_ids(self) -> list[UUID]:
+        """The active platform administrators."""
+        ...
+
+
+class RequestBell(Protocol):
+    """The intranet bell (and Web Push)."""
+
+    async def ring(
+        self, user_ids: list[UUID], key: str, title: str, summary: str, path: str
+    ) -> None: ...
+
+
 class InternalRequestRepository(Protocol):
     """Storage of the requests; approving writes the supports in the same transaction."""
 
@@ -208,6 +274,7 @@ class InternalRequestRepository(Protocol):
         owner_id: UUID | None,
         page: int,
         size: int,
+        approver_email: str | None = None,
     ) -> tuple[list[InternalRequest], int]: ...
 
     async def approve(
@@ -233,12 +300,16 @@ __all__ = [
     "PENDING",
     "REJECTED",
     "Approval",
+    "Approver",
+    "ApproverDirectory",
     "InternalRequest",
     "InternalRequestRepository",
     "NewRequest",
     "QuotationAccess",
     "QuotedCustomer",
     "QuotedLine",
+    "RequestBell",
     "RequestItem",
+    "RequestPeople",
     "RequestRef",
 ]
