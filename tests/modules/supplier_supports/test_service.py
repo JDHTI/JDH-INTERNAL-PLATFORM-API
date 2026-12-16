@@ -739,3 +739,11 @@ async def test_search_accepts_the_inactive_state(service, repo) -> None:
     await service.search(state="inactivo")
 
     assert repo.last_search.state == "inactivo"
+
+
+def test_the_nit_is_offered_with_every_type() -> None:
+    # A field in some type's `shows` is hidden by the creation form in every other type: the
+    # category exception listed the NIT there and the form lost it in every type (2026-12-16).
+    shown = {name for rule in fields.METHOD_RULES.values() for name in rule.shows}
+    assert "customer_nit" not in shown
+    assert "customer_nit" in fields.METHOD_RULES["margen_minimo_categoria"].requires

@@ -22,9 +22,19 @@ _TRACE_FIELDS = frozenset({"source", "source_key"})
 JDH_FIELDS = frozenset({"jdh_pct", "jdh_net_cost"})
 
 
+def _scope(values: tuple[str, ...]) -> tuple[str, ...]:
+    return tuple(sorted({value.strip().upper() for value in values if value}))
+
+
 def support_key(data: SupportData) -> tuple[Any, ...]:
-    """The natural key of a support: supplier + client (NIT) + JDH SKU + start date (BI,
-    2026-11-18).
+    """The natural key of a support: supplier + client (NIT, branch) + JDH SKU + scope
+    (regional, channel, business unit, warehouse) + start date (BI, 2026-11-18; the scope
+    since 2026-12-16).
+
+    The scope is part of it because a supplier gives a different support per regional or
+    channel (Antioquia's costs differ): one row per regional for the same SKU and start is
+    several supports, not a repeated row. It is the scope the crossing check already uses
+    (``overlap.same_scope``). A business group decides only for a support without a NIT.
 
     The class, the agreement number and the supplier's SKU are not part of it: a row that
     changes them updates the same support. The supplier's SKU only stands in for a JDH SKU
@@ -36,8 +46,14 @@ def support_key(data: SupportData) -> tuple[Any, ...]:
     return (
         data.commercial_supplier_id,
         data.customer_nit,
+        (data.customer_branch_id or "").strip(),
+        None if data.customer_nit else (data.customer_group or "").strip().upper(),
         data.product_sku,
         None if data.product_sku else data.supplier_sku,
+        (data.warehouse or "").strip().upper(),
+        _scope(data.regionals),
+        _scope(data.channels),
+        _scope(data.business_units),
         data.valid_from,
     )
 

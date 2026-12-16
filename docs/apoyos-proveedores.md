@@ -295,7 +295,8 @@ sola.
   - **Encabezados:** se reconocen con `%` o `(%)` (`Margen Mínimo Garantizado Proveedor (%)`,
     `% Margen garantizado`).
   - En un % Margen Garantizado, una columna `Margen mínimo` es el mínimo del proveedor.
-- Llave de la carga: proveedor + NIT + SKU JDH + fecha inicio. El SKU Proveedor se toma del
+- Llave de la carga: proveedor + NIT (y sucursal) + SKU JDH + regional + canal + unidad de
+  negocio + bodega + fecha inicio (el alcance, desde 2026-12-16). El SKU Proveedor se toma del
   maestro de productos (solo sin SKU JDH sirve para encontrarlo).
 - **Colores de encabezado** (todas las plantillas y la descarga con datos), calculados con las
   mismas reglas que valida la carga (`fields.REQUIRED_ALWAYS` y `METHOD_RULES`,
@@ -669,8 +670,10 @@ ninguna, aunque se pida `apply=true` (`blocked`). El reporte dice todos los erro
 (fila, campo y motivo) para corregir y volver a subir. Los maestros de todo el archivo se
 consultan una sola vez (3 consultas, no 3 por fila).
 
-**Actualiza por llave.** Llave = proveedor + NIT cliente + SKU JDH + fecha inicio (BI,
-2026-11-18). La clase, la referencia externa y el SKU proveedor no son parte de ella: una fila que
+**Actualiza por llave.** Llave = proveedor + NIT cliente (y sucursal; el grupo si no hay NIT) +
+SKU JDH + regional + canal + unidad de negocio + bodega + fecha inicio (BI, 2026-11-18; el
+alcance desde 2026-12-16, porque un proveedor da un apoyo distinto por regional o canal para la
+misma referencia). Una fila que cambia solo el alcance crea otro apoyo. La clase, la referencia externa y el SKU proveedor no son parte de ella: una fila que
 los cambia actualiza el mismo apoyo. El SKU proveedor solo ocupa el lugar del SKU JDH cuando el
 maestro no lo pudo resolver. Cada fila:
 
@@ -772,7 +775,8 @@ Cómo se lee el archivo:
 4. **Fechas**: `dd/mm/aaaa`, `aaaa-mm-dd` o fecha de Excel; vacío, `INDEFINIDO` o `UFN` = sin
    fecha final. Alcance (`regionals`, `business_units`, `channels`) con varios valores
    separados por coma, barra o punto y coma; `TODOS` = sin restricción.
-5. Dos filas con la misma llave en el mismo archivo son error (`Fila repetida`). Las escalas
+5. Dos filas con la misma llave en el mismo archivo son error (`Fila repetida`); la misma
+   referencia con distinta regional o canal no lo es. Las escalas
    (`tiers`) no van en el archivo: se agregan luego por `PATCH`.
 
 La respuesta trae `preview` (las 50 primeras filas válidas), `created` (ids, al aplicar) y

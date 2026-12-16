@@ -437,9 +437,11 @@ def template_workbook(
     intro = [
         "Una fila por apoyo. El color del encabezado dice si la columna es obligatoria (ver "
         "los colores abajo y la columna Obligatorio de la tabla).",
-        "Llave del apoyo: proveedor + NIT cliente + SKU JDH + fecha inicio. Si la llave ya "
-        "existe, la fila actualiza ese apoyo; si no, lo crea. Una columna que no venga en el "
-        "archivo conserva el valor guardado. La fecha inicio es parte de la llave pero no es "
+        "Llave del apoyo: proveedor + NIT cliente (y sucursal) + SKU JDH + Regional + Canal + "
+        "Unidad Negocio + Bodega + fecha inicio. Si la llave ya existe, la fila actualiza ese "
+        "apoyo; si no, lo crea. La misma referencia puede ir en varias filas con distinta "
+        "Regional o Canal: cada una es un apoyo. Una columna que no venga en el archivo "
+        "conserva el valor guardado. La fecha inicio es parte de la llave pero no es "
         "obligatoria: vacía = desde siempre.",
         "Desde el NIT se toman del maestro de clientes el nombre del cliente y su grupo "
         "empresarial; la sucursal debe ser una del NIT (1 y 001 son la misma). El NIT puede "
