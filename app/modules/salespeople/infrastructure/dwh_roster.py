@@ -35,7 +35,8 @@ _views: dict[tuple[int, str], tuple[bool, float]] = {}
 
 
 async def supervisor_teams_view(connection: Any, schema: str, timeout: float | None = None) -> bool:
-    """Whether ``<schema>.supervisor_equipos`` exists (dwh-platform PR #184 deployed).
+    """Whether ``<schema>.supervisor_equipos`` exists (dwh-platform PR #184 deployed) and the
+    platform's role may read it (a view without the grant would fail every read).
 
     Read once every ten minutes per connection; a failure answers ``False`` (the old reads).
     """
@@ -47,7 +48,7 @@ async def supervisor_teams_view(connection: Any, schema: str, timeout: float | N
         return cached[0]
     try:
         rows = await connection.fetch(
-            "SELECT to_regclass($1) IS NOT NULL AS found",
+            "SELECT coalesce(has_table_privilege(to_regclass($1), 'SELECT'), false) AS found",
             f'"{schema}"."supervisor_equipos"',
             timeout=timeout,
         )
