@@ -254,7 +254,11 @@ def _conflict_clause(other: Any) -> ColumnElement[bool]:
         _same(other.product_sku, S.product_sku),
         _same(other.supplier_sku, S.supplier_sku),
         _same(other.warehouse, S.warehouse),
+        # The same scope as ``overlap.same_scope``: a support per regional or channel of the
+        # same reference is not a conflict.
         other.regionals == S.regionals,
+        other.channels == S.channels,
+        other.business_units == S.business_units,
         # Two supports with no dates at all cannot be told apart in time (successive cost
         # updates of the same line), and a support scoped to nothing is a supplier-wide
         # program: neither is a conflict.

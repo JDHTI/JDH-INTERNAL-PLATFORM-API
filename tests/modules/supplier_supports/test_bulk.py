@@ -105,7 +105,33 @@ async def test_rows_repeated_in_the_file_are_flagged(bulk, manager) -> None:
     report = await load(bulk, manager, header + line + line)
 
     assert [(issue.row_number, issue.message) for issue in report.errors] == [
-        (3, "Fila repetida: misma llave (proveedor, NIT, SKU y fecha inicio) que la fila 2")
+        (
+            3,
+            "Fila repetida: misma llave (proveedor, cliente, SKU, regional, canal, unidad de "
+            "negocio, bodega y fecha inicio) que la fila 2",
+        )
+    ]
+
+
+async def test_one_reference_per_regional_and_channel_is_several_supports(bulk, manager) -> None:
+    # The supplier gives Antioquia another support (its costs differ): the same SKU and start
+    # once per regional, and once per channel, is not a repeated row (2026-12-16).
+    header = (
+        "Cod. Proveedor,Tipo,Método de cálculo,Valor Proveedor,Unidad valor,Referencia JDH,"
+        "Fecha Inicio,Regional,Canal\n"
+    )
+    rows = (
+        "233,tactico_cliente,pct_costo,1.15%,Unidad,1128,01/01/2026,ANTIOQUIA,MAYORISTAS\n"
+        "233,tactico_cliente,pct_costo,5%,Unidad,1128,01/01/2026,CENTRO,MAYORISTAS\n"
+        "233,tactico_cliente,pct_costo,5%,Unidad,1128,01/01/2026,CENTRO,RESTAURANTES\n"
+        "233,tactico_cliente,pct_costo,5%,Unidad,1128,01/01/2026,,MAYORISTAS\n"
+        "233,tactico_cliente,pct_costo,6%,Unidad,1128,01/01/2026,centro,Mayoristas\n"
+    )
+
+    report = await load(bulk, manager, header + rows)
+
+    assert [(issue.row_number, issue.message[:13]) for issue in report.errors] == [
+        (6, "Fila repetida")
     ]
 
 

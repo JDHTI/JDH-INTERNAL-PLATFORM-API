@@ -414,8 +414,8 @@ FIELD_SPECS: tuple[FieldSpec, ...] = (
         GROUP_VALIDITY,
         DATE,
         ("vigencia inicial", "fecha inicial", "vigencia desde", "inicio", "desde"),
-        help="dd/mm/aaaa o aaaa-mm-dd. Forma parte de la llave del apoyo (proveedor, NIT, "
-        "SKU JDH y fecha inicio).",
+        help="dd/mm/aaaa o aaaa-mm-dd. Forma parte de la llave del apoyo (proveedor, cliente, "
+        "SKU JDH, alcance y fecha inicio).",
         core=True,
     ),
     FieldSpec(
@@ -610,11 +610,13 @@ METHOD_RULES: dict[str, MethodRule] = {
         "Excepción margen JDH: no usa valor del proveedor; el margen mínimo autorizado es "
         "obligatorio.",
     ),
-    # 2026-12-16: one customer (NIT) and a product category, no supplier and no SKU.
+    # 2026-12-16: one customer (NIT) and a product category, no supplier and no SKU. The NIT is
+    # required but not in ``shows``: a field in some type's ``shows`` is hidden by the form in
+    # every type that does not list it, and the NIT goes with every type.
     "margen_minimo_categoria": MethodRule(
         "none",
         ("supported_margin_pct", "product_category", "customer_nit"),
-        ("supported_margin_pct", "product_category", "customer_nit"),
+        ("supported_margin_pct", "product_category"),
         "Excepción margen JDH por categoría: para un cliente, en todos los productos de una "
         "categoría, sin proveedor ni referencia. Es el margen mínimo de esos productos; el "
         "óptimo sigue siendo el del apoyo que aplique o, sin apoyo, el margen de lista.",

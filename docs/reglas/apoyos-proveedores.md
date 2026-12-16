@@ -469,8 +469,14 @@ cambia cuando hay un apoyo.
   - **En revisión:** nunca se aplica en el Cotizador ni en las listas. En el validador, si cumple,
     la línea queda pendiente con «el apoyo está pendiente de revisión».
   - **Lista de precios:** un apoyo cubre la lista si cubre al menos a uno de sus clientes activos.
+  - **Carga masiva:** la llave de una fila es proveedor + cliente (NIT y sucursal, o grupo sin
+    NIT) + referencia + regional + canal + unidad de negocio + bodega + fecha de inicio. La misma
+    referencia puede ir en varias filas con distinta regional o canal, porque el proveedor da un
+    apoyo distinto por regional (en Antioquia los costos son otros): cada fila es un apoyo. Solo
+    dos filas con toda la llave igual son «Fila repetida».
 - **Desde:** 2026-11-17. Decisión de BI: reglas de apoyos v2 (bodegas promocionales). Los apoyos
-  de grupo valen para todo el grupo desde el 2026-11-20.
+  de grupo valen para todo el grupo desde el 2026-11-20. La regional, el canal, la unidad de
+  negocio y la bodega son parte de la llave de la carga masiva desde el 2026-12-16.
 
 ## Jerarquía por cliente {#apoyo-jerarquia-cliente}
 
