@@ -211,7 +211,15 @@ Cotizador.
   - Si el apoyo pide una cantidad mínima, se aplica igual y la línea avisa «El apoyo exige una
     cantidad mínima».
   - Si el apoyo trae su propio margen, ese es el margen objetivo de la línea.
-- **Desde:** 2026-11-17. Reglas de apoyos v2.
+  - Las excepciones JDH sin dinero (Margen mínimo autorizado y Precio mínimo autorizado) solo
+    aplican si ningún apoyo con dinero cubre la línea. Un Precio mínimo autorizado deja como
+    precio mínimo el precio autorizado y como óptimo el de lista (ver
+    [Apoyos de proveedores](apoyos-proveedores.md#apoyo-precio-minimo-autorizado)).
+  - La excepción de margen por categoría del cliente es siempre el margen mínimo de la línea,
+    aunque haya otro apoyo; el óptimo queda el del apoyo o el de lista (ver
+    [Apoyos de proveedores](apoyos-proveedores.md#apoyo-excepcion-margen-categoria)).
+- **Desde:** 2026-11-17. Reglas de apoyos v2. La excepción por categoría y el Precio mínimo
+  autorizado, desde el 2026-12-16.
 
 ## Cumplimiento de la línea {#cotizador-cumplimiento}
 
@@ -229,7 +237,9 @@ Cotizador.
 - **Excepciones:**
   - El margen mínimo es el margen objetivo menos el umbral de negociación, o el del apoyo cuando
     trae margen mínimo autorizado JDH o margen garantizado (ver
-    [Costos y márgenes](costos-y-margenes.md#margen-minimo)).
+    [Costos y márgenes](costos-y-margenes.md#margen-minimo)). Con un Precio mínimo autorizado es
+    el margen de ese precio (1 − costo ÷ precio), y con una excepción por categoría, el de la
+    categoría.
   - Los márgenes se comparan con seis decimales.
   - Cada cotización guarda el umbral con el que se armó y lo actualiza al refrescarse.
   - Un producto solo para cotización no se juzga.
