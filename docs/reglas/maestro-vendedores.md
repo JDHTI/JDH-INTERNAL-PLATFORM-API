@@ -123,20 +123,28 @@ equipo de cada vendedor (ver [Presupuesto comercial](presupuesto-comercial.md) y
 
 ## Coordinadores y directores {#vendedores-coordinadores}
 
-- **Qué hace:** la hoja Coordinadores dice qué equipo coordina cada persona. El equipo de un
-  coordinador da su alcance: ve los clientes de los vendedores activos de ese equipo.
+- **Qué hace:** la hoja Coordinadores dice qué equipos coordina cada persona. Los equipos de un
+  coordinador dan su alcance: ve los clientes de los vendedores activos de esos equipos.
 - **Dónde aplica:** Maestro de vendedores › simulación y carga; Cotizador y Presupuesto comercial
   › clientes y vendedores que ve un coordinador.
 - **Excepciones:**
-  - El equipo de un coordinador solo se enlaza si algún vendedor del archivo tiene ese mismo
-    equipo; si no, conserva el equipo que tenía, y la simulación lo avisa.
+  - EQUIPO puede traer varios equipos separados por coma o punto y coma («JUNIOR MEDELLIN, CALL
+    CENTER MEDELLIN»). La barra no separa: «JUNIOR/CALL MEDELLIN» es el nombre de un equipo. Si
+    la hoja Directores trae EQUIPO, se lee igual.
+  - Cada equipo debe estar en el maestro de equipos. Uno que no está se rechaza en la simulación,
+    con el nombre parecido si lo hay («CALL MEDELLIN» → ¿CALL CENTER MEDELLIN?).
+  - Cada equipo de un coordinador solo se enlaza si algún vendedor del archivo tiene ese mismo
+    equipo; si no, conserva el que tenía, y la simulación lo avisa.
   - Un coordinador sin EQUIPO se avisa en la simulación.
+  - Mientras el DWH no publique los varios equipos por persona (vista
+    `consumo.supervisor_equipos`), el alcance usa el único equipo de cada coordinador.
   - COORDINADOR y DIRECTOR de la hoja de vendedores se cruzan por nombre con las hojas
     Coordinadores o Directores. Un nombre que no está en ninguna se avisa; N/A, NA, NINGUNO, NO
     APLICA y «-» se ignoran.
   - Un director sin equipo no coordina: lo que ve sale de su permiso de director comercial.
   - El equipo del coordinador sale de este maestro, nunca del supervisor que trae SIESA.
-- **Desde:** 2026-11-24 para el alcance del coordinador desde el maestro comercial.
+- **Desde:** 2026-11-24 para el alcance del coordinador desde el maestro comercial. Varios equipos
+  por persona, desde el 2026-12-16.
 
 ## Simulación antes de cargar {#vendedores-simulacion}
 

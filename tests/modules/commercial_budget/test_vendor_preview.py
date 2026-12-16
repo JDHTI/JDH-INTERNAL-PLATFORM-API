@@ -13,6 +13,7 @@ from app.modules.commercial_budget.domain.vendor_master import (
     CurrentRep,
     normalize_unit,
     preview,
+    split_teams,
 )
 from app.modules.commercial_budget.infrastructure.vendor_file import read_vendor_master
 
@@ -123,6 +124,50 @@ def test_team_changes_new_and_emptied_teams() -> None:
     assert "conserva su equipo actual" in result.coordinators[0].reason
     counts = {item.team: (item.current, item.new) for item in result.teams}
     assert counts["SENIOR MEDELLIN"] == (2, 2) and counts["JUNIOR/CALL MEDELLIN"] == (2, 0)
+
+
+def test_a_coordinator_may_hold_several_teams_separated_by_comma() -> None:
+    content = workbook(
+        [
+            ["1001", "Ana", "JUNIOR MEDELLIN", "JUNIOR", "FOOD SERVICE", "ANTIOQUIA", "", "", ""],
+            ["1002", "Luis", "CALL CENTER MEDELLIN", "CALL CENTER", "FOOD SERVICE", "ANTIOQUIA",
+             "", "", ""],
+        ],
+        coordinators=[["900", "Perez Coord", "Junior Medellin; CALL CENTER MEDELLIN", "ANTIOQUIA"]],
+    )  # fmt: skip
+
+    master = read_vendor_master(content)
+    (row,) = master.coordinators
+    assert row.teams == ("JUNIOR MEDELLIN", "CALL CENTER MEDELLIN")
+    result = run(content)
+
+    # Both teams are reps' teams of the file: nothing to warn about the coordinator.
+    assert result.coordinators == [] and result.rejected == []
+
+
+def test_a_misspelled_team_of_a_coordinator_is_refused_with_a_hint() -> None:
+    content = workbook(
+        [["1001", "Ana", "JUNIOR MEDELLIN", "JUNIOR", "FOOD SERVICE", "ANTIOQUIA", "", "", ""]],
+        coordinators=[["900", "Perez Coord", "JUNIOR MEDELLIN, CALL MEDELLIN", "ANTIOQUIA"]],
+    )
+    master = {"JUNIOR MEDELLIN": "JUNIOR", "CALL CENTER MEDELLIN": "CALL CENTER",
+              "JUNIOR/CALL MEDELLIN": "CALL CENTER"}  # fmt: skip
+
+    result = preview(
+        read_vendor_master(content),
+        CURRENT,
+        [],
+        centers=CENTERS,
+        regionals=REGIONALS,
+        recent={},
+        teams=master,
+    )
+
+    (problem,) = result.rejected
+    assert problem.sheet == "Coordinadores" and "'CALL MEDELLIN'" in problem.reason
+    assert "CALL CENTER MEDELLIN" in problem.reason
+    # A slash is part of a name, not a separator.
+    assert split_teams("JUNIOR/CALL MEDELLIN, ORIENTE") == ("JUNIOR/CALL MEDELLIN", "ORIENTE")
 
 
 def test_rejections_and_warnings_as_the_loader() -> None:
