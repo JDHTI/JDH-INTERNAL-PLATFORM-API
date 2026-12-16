@@ -64,12 +64,20 @@ where coalesce(btrim(s.nit), '') <> ''
 group by 1
 order by 3 nulls last, 2
 """
-# Each person's teams by role (dwh-platform PR #184), in the order the master keeps them.
+# Each person's teams by role (dwh-platform PR #184), in the master's order (``orden``, PR
+# #185): the first one is the person's main team in ``supervisores``, so the next upload keeps
+# it. A view without ``orden`` yet gives them by name.
 _TEMPLATE_TEAMS = """
-select btrim(l.nit) as nit, l.rol, array_agg(l.equipo order by l.equipo) as equipos
+select btrim(l.nit) as nit, l.rol, array_agg(l.equipo order by {order}) as equipos
 from {schema}.supervisor_equipos l
 where coalesce(btrim(l.nit), '') <> '' and l.equipo is not null
 group by 1, 2
+"""
+_HAS_ORDER = """
+select exists (
+  select 1 from information_schema.columns
+  where table_schema = '{schema}' and table_name = 'supervisor_equipos' and column_name = 'orden'
+) as found
 """
 
 
@@ -208,7 +216,9 @@ class WarehouseVendorState:
         ]
         by_role: dict[tuple[str, str], tuple[str, ...]] = {}
         if await supervisor_teams_view(self.connection, self.schema, self.timeout):
-            for row in await self._fetch(_TEMPLATE_TEAMS):
+            ordered = await self._fetch(_HAS_ORDER)
+            order = "l.orden, l.equipo" if ordered and ordered[0]["found"] else "l.equipo"
+            for row in await self._fetch(_TEMPLATE_TEAMS.replace("{order}", order)):
                 teams = tuple(name for item in row["equipos"] or () if (name := normalize(item)))
                 by_role[(row["nit"], (row["rol"] or "").strip().lower())] = teams
         supervisors = [
