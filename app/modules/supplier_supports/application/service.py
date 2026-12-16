@@ -95,6 +95,7 @@ _VALUE_REQUIRED = (
     "precio_neto",
     "puntos_margen",
     "pct_ventas",
+    vocabulary.PRICE_FLOOR_METHOD,
 )
 _TEXT_FIELDS = (
     "external_ref",
@@ -536,6 +537,17 @@ class SupplierSupportService:
             raise FieldError(
                 "Solo la excepción de margen por categoría lleva categoría", "product_category"
             )
+        if data.calc_method == vocabulary.PRICE_FLOOR_METHOD:
+            # A price is for one SKU (2026-12-16).
+            if not data.product_sku:
+                raise FieldError(
+                    "El precio mínimo autorizado es para una referencia: escribe el SKU",
+                    "product_sku",
+                )
+            if data.supplier_value is not None and data.supplier_value <= 0:
+                raise FieldError(
+                    "El precio mínimo autorizado debe ser mayor que cero", "supplier_value"
+                )
         if data.calc_method in _PCT_METHODS and data.supplier_value is not None:
             if not Decimal(0) <= data.supplier_value <= Decimal(1):
                 raise FieldError(

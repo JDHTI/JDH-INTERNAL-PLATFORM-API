@@ -167,6 +167,32 @@ def test_minimum_margin_exception_and_margin_points() -> None:
     assert decide([strict]).reason == "no_cumple_acuerdo"
 
 
+def test_a_minimum_price_is_compared_as_its_margin_over_the_cost() -> None:
+    # 2026-12-16: with a DWH cost of 900, a minimum price of 1.000 is a 10 % margin; the line
+    # sells at 10 %, so it is at the price. 1.100 would need 18,18 %.
+    def by_price(price: str, **values):
+        base = {
+            "kind": "excepcion_margen",
+            "calc_method": "precio_minimo",
+            "supplier_value": D(price),
+            "value_unit": "unidad",
+            "dwh_unit_cost": D("900"),
+        }
+        return agreement(**{**base, **values})
+
+    at_price = decide([by_price("1000")])
+    above = decide([by_price("1100")])
+    per_box = decide([by_price("12000", value_unit="caja", pack_factor=D(12))])
+    no_cost = decide([by_price("1000", dwh_unit_cost=None)])
+
+    assert at_price.reason == "cumple_con_apoyo"
+    assert at_price.required_margin_pct == D("0.100000")
+    assert above.reason == "no_cumple_acuerdo"
+    assert "precio mínimo autorizado 1,100.00" in above.detail
+    assert per_box.reason == "cumple_con_apoyo"
+    assert no_cost.reason == "acuerdo_no_evaluable"
+
+
 def test_rebates_over_sales_are_not_evaluable_per_order() -> None:
     rebate = agreement(kind="rebate", calc_method="pct_ventas", supplier_value=D("0.02"))
 

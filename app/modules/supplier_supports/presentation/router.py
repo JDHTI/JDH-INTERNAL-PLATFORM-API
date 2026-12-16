@@ -73,6 +73,7 @@ CalcMethod = Literal[
     "pct_ventas",
     "margen_minimo",
     "margen_minimo_categoria",
+    "precio_minimo",
 ]
 ValueUnit = Literal["unidad", "caja", "kg"]
 Validity = Literal["vigente", "vencido", "programado"]

@@ -1181,7 +1181,7 @@ def _default_kind(values: Mapping[str, Any]) -> str:
     """The class of a row that does not say it: a minimum margin is a margin exception; with a
     client it is a client tactical support; otherwise an activity for everyone."""
 
-    if values.get("calc_method") == "margen_minimo":
+    if values.get("calc_method") in ("margen_minimo", vocabulary.PRICE_FLOOR_METHOD):
         return "excepcion_margen"
     return "tactico_cliente" if values.get("customer_nit") else "actividad_temporal"
 

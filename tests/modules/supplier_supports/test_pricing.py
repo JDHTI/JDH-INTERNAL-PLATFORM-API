@@ -320,6 +320,22 @@ def test_margin_exception_has_no_money_but_a_minimum_price() -> None:
     assert result.supported_price == D("1000")
 
 
+def test_a_minimum_price_has_no_money_and_is_its_own_minimum_price() -> None:
+    # 2026-12-16: 12.000 per box of 12 is 1.000 per unit; over a cost of 900 it is a 10 % margin.
+    exception = data(
+        kind="excepcion_margen",
+        calc_method="precio_minimo",
+        supplier_value=D("12000"),
+        value_unit="caja",
+    )
+
+    result = derive(exception, D("900"), D("0.2"), D("12"))
+
+    assert result.supplier_amount is None and result.suggested_price is None
+    assert result.min_margin_pct == D("0.1")
+    assert result.supported_price == D("1000")
+
+
 def test_puntos_margen_keeps_subtracting_from_the_list_margin() -> None:
     result = derive(
         data(calc_method="puntos_margen", supplier_value=D("0.10"), list_margin_pct=D("0.25"))

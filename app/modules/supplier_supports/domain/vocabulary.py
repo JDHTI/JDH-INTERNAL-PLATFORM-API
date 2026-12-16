@@ -51,8 +51,12 @@ CALC_METHODS = (
     # supplier, no SKU. It is the line's floor; the optimal margin stays the support's or the
     # product's list margin.
     "margen_minimo_categoria",
+    # A JDH minimum price for a SKU, without IVA, per unit or box (2026-12-16): the money
+    # version of the minimum margin. No supplier money; the optimal price stays the list's.
+    "precio_minimo",
 )
 CATEGORY_METHOD = "margen_minimo_categoria"
+PRICE_FLOOR_METHOD = "precio_minimo"
 # The JDH exceptions whose margin is ``min_margin_pct`` = ``supported_margin_pct``.
 MIN_MARGIN_METHODS = ("margen_minimo", CATEGORY_METHOD)
 
@@ -67,6 +71,7 @@ CALC_METHOD_LABELS = {
     "precio_neto": "% Margen Garantizado",
     "margen_minimo": "Margen mínimo autorizado",
     "margen_minimo_categoria": "Margen mínimo por categoría",
+    "precio_minimo": "Precio mínimo autorizado",
     "puntos_margen": "Puntos de margen",
     "pct_ventas": "% sobre ventas",
 }
@@ -78,6 +83,7 @@ CALC_METHOD_ALIASES = {
     "precio apoyado sin iva": "precio_neto",
     "$ por unidad": "valor_unidad",
     "margen minimo": "margen_minimo",
+    "precio minimo": "precio_minimo",
 }
 # The types each class can be created with (rules v2).
 _TACTICAL_METHODS = (
@@ -91,7 +97,7 @@ _TACTICAL_METHODS = (
 METHODS_BY_KIND = {
     "tactico_cliente": _TACTICAL_METHODS,
     "actividad_temporal": ("pct_costo", "pct_precio_lista", "valor_unidad", "valor_precio_lista"),
-    "excepcion_margen": ("margen_minimo", "margen_minimo_categoria"),
+    "excepcion_margen": ("margen_minimo", "margen_minimo_categoria", "precio_minimo"),
 }
 
 VALUE_UNITS = ("unidad", "caja", "kg")

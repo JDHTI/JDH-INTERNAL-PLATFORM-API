@@ -67,7 +67,9 @@ def test_headers_are_red_when_always_required_orange_by_type_and_blue_otherwise(
     # margin's and the guaranteed margin's.
     assert short["Valor apoyo"] == ORANGE
     assert short["Excepción margen mínimo autorizado JDH"] == ORANGE
-    assert {short[name] for name in ("Fecha Inicio", "NIT Cliente", "SKU JDH", "Bodega")} == {BLUE}
+    assert {short[name] for name in ("Fecha Inicio", "NIT Cliente", "Bodega")} == {BLUE}
+    # A «Precio mínimo autorizado» is for one SKU (2026-12-16).
+    assert short["SKU JDH"] == ORANGE
     grouped = colors(template_workbook(groups=True))
     assert grouped["Grupo Empresarial"] == RED
     exported = colors(template_workbook(validation=True))
@@ -120,7 +122,8 @@ def test_the_instructions_explain_the_colors_and_which_types_require_a_column() 
     assert rows["supported_margin_pct"][2] == "Con Tipo apoyo Margen mínimo autorizado"
     assert not rows["supplier_min_margin_pct"][2]
     assert "target_margin_pct" not in rows
-    assert rows["kind"][2] == "Sí" and not rows["product_sku"][2]
+    assert rows["kind"][2] == "Sí"
+    assert rows["product_sku"][2] == "Con Tipo apoyo Precio mínimo autorizado"
     # How the margins are written, and the other percentages no longer contradict it.
     assert (
         "Los márgenes se escriben en puntos: 15 = 15 %, 0,5 = 0,5 %, -5 = -5 %. El Margen "

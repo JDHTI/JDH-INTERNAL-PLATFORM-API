@@ -231,6 +231,56 @@ def test_margin_exception_only_sets_the_target() -> None:
     assert line.target_margin_pct == Decimal("0.1") and line.min_margin_pct == Decimal("0.09")
 
 
+def by_price(price: str = "3400", **values):
+    """A JDH «Precio mínimo autorizado» for the SKU (2026-12-16)."""
+
+    base = {
+        "kind": "excepcion_margen",
+        "calc_method": "precio_minimo",
+        "supplier_value": Decimal(price),
+        "value_unit": "unidad",
+    }
+    return agreement(**{**base, **values})
+
+
+def test_a_minimum_price_is_the_minimum_and_the_list_price_the_optimal() -> None:
+    line = build([by_price()])
+
+    assert line.support is not None and line.support.amount == 0
+    # 1 - 3000 / 3400 = 11.76 %: the line's minimum is the authorized price itself.
+    assert line.min_margin_pct == Decimal("0.117647")
+    assert line.min_price == Decimal("3400")
+    # The optimal stays the list margin's: 3000 / 0.8.
+    assert line.target_margin_pct == Decimal("0.2") and line.optimal_price == Decimal("3750")
+    assert "Precio mínimo autorizado 3,400.00" in line.support.detail
+
+
+def test_a_minimum_price_per_box_is_divided_by_the_pack() -> None:
+    line = build([by_price("40800", value_unit="caja", pack_factor=Decimal(12))])
+
+    assert line.min_price == Decimal("3400")
+
+
+def test_a_support_with_money_wins_over_a_minimum_price() -> None:
+    money_support = agreement(supplier_value=Decimal("0.05"))
+    exception = by_price()
+
+    line = build([exception, money_support])
+
+    assert line.support is not None and line.support.support_id == money_support.id
+    reasons = {item.support_id: item.reason for item in line.support_candidates}
+    assert reasons == {exception.id: "Hay un apoyo con dinero"}
+
+
+def test_a_minimum_price_without_a_cost_sets_no_minimum() -> None:
+    line = build([by_price("0")])
+
+    assert line.support is None
+    assert [item.reason for item in line.support_candidates] == [
+        "Sin costo o sin precio mínimo autorizado para calcular el mínimo"
+    ]
+
+
 def by_category(margin: str = "0.15", **values):
     """The customer's margin exception for the category ASEO (no supplier, no SKU)."""
 
