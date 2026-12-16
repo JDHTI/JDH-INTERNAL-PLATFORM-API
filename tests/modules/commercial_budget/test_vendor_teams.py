@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import io
 from contextlib import asynccontextmanager
+from dataclasses import replace
 
 import httpx
 import pytest
@@ -204,6 +205,81 @@ async def test_the_upload_writes_the_masters_class_in_the_file() -> None:
     start = body.index(b"PK")
     book = load_workbook(io.BytesIO(body[start : body.rindex(b"\r\n--")]))
     assert book["COMERCIALES JDH"]["D2"].value == "JUNIOR"
+
+
+def _header(sheet) -> list:
+    return [cell.value for cell in sheet[1]]
+
+
+async def test_coordinators_and_directors_pick_their_teams_and_reps_pick_them_by_name() -> None:
+    book = load_workbook(io.BytesIO(await service(History()).template(MANAGER)))
+
+    coordinators, directors = book["Coordinadores"], book["Directores"]
+    for sheet in (coordinators, directors):
+        header = _header(sheet)
+        assert header[2:5] == ["EQUIPO", "EQUIPO 2", "EQUIPO 3"]
+        refs = [str(rule.sqref) for rule in sheet.data_validations.dataValidation]
+        # Each team column is a closed list of the master: no typed names, no commas.
+        for letter in "CDE":
+            rule = next(
+                rule
+                for rule in sheet.data_validations.dataValidation
+                if str(rule.sqref).startswith(f"{letter}2")
+            )
+            assert rule.errorStyle == "stop" and rule.formula1.startswith("=Listas!$C$1")
+        assert refs
+    assert coordinators["C2"].value == "JUNIOR MEDELLIN"
+    reps = book["COMERCIALES JDH"]
+    rules = {str(rule.sqref)[:1]: rule for rule in reps.data_validations.dataValidation}
+    header = _header(reps)
+    coordinator = rules[chr(ord("A") + header.index("COORDINADOR"))]
+    director = rules[chr(ord("A") + header.index("DIRECTOR"))]
+    assert coordinator.formula1.startswith("='Coordinadores'!$B$2")
+    assert director.formula1.startswith("='Directores'!$B$2")
+
+
+async def test_a_director_brings_the_teams_they_direct() -> None:
+    class Teams(State):
+        async def template(self):
+            data = await super().template()
+            director = replace(data.supervisors[1], director_teams=("ORIENTE", "JUNIOR MEDELLIN"))
+            return TemplateData(data.reps, [data.supervisors[0], director])
+
+    tool = service(History())
+    tool.state = Teams()
+
+    book = load_workbook(io.BytesIO(await tool.template(MANAGER)))
+
+    row = [cell.value for cell in book["Directores"][2]]
+    assert row[1:5] == ["Gomez Director", "ORIENTE", "JUNIOR MEDELLIN", None]
+
+
+async def test_the_upload_joins_the_team_columns_into_equipo() -> None:
+    content = io.BytesIO(await service(History()).template(MANAGER, empty=True))
+    book = load_workbook(content)
+    book["COMERCIALES JDH"].append(["1001", "Ana", "JUNIOR MEDELLIN"])
+    book["Coordinadores"].append(["900", "Perez Coord", "JUNIOR MEDELLIN", "CALL CENTER MEDELLIN"])
+    book["Directores"].append(["700", "Gomez Director", "ORIENTE"])
+    output = io.BytesIO()
+    book.save(output)
+
+    master = read_vendor_master(output.getvalue())
+    coordinator = next(row for row in master.coordinators if row.document == "900")
+    assert coordinator.teams == ("JUNIOR MEDELLIN", "CALL CENTER MEDELLIN")
+    director = next(row for row in master.coordinators if row.document == "700")
+    assert director.sheet == "Directores" and director.teams == ("ORIENTE",)
+
+    joined = load_workbook(io.BytesIO(standardize_classes(output.getvalue(), {})))
+
+    def team_of(sheet, document):
+        column = _header(sheet).index("EQUIPO") + 1
+        row = next(cell.row for cell in sheet["A"] if cell.value == document)
+        return sheet.cell(row, column).value
+
+    sheet = joined["Coordinadores"]
+    assert "EQUIPO 2" not in _header(sheet) and "EQUIPO 3" not in _header(sheet)
+    assert team_of(sheet, "900") == "JUNIOR MEDELLIN, CALL CENTER MEDELLIN"
+    assert team_of(joined["Directores"], "700") == "ORIENTE"
 
 
 async def test_a_team_is_created_in_the_platform_once() -> None:

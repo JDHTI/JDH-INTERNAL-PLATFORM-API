@@ -21,6 +21,7 @@ from app.modules.commercial_budget.domain.vendor_master import (
     normalize_unit,
     split_teams,
 )
+from app.modules.commercial_budget.infrastructure.vendor_template import TEAM_COLUMNS
 
 _ALIASES = {"N° DOCUMENTO": "DOCUMENTO", "Nº DOCUMENTO": "DOCUMENTO"}
 _REQUIRED = {
@@ -49,6 +50,16 @@ def _sheet(workbook, name: str) -> list[dict[str, Any]]:
         record["_ROW"] = number
         found.append(record)
     return found
+
+
+def _record_teams(record: Mapping[str, Any]) -> tuple[str, ...]:
+    """A person's teams: EQUIPO (which may already carry several, comma-separated) and the
+    template's EQUIPO 2 and EQUIPO 3, in order and without repeats."""
+
+    found: list[str] = []
+    for column in TEAM_COLUMNS:
+        found.extend(split_teams(record.get(column)))
+    return tuple(dict.fromkeys(found))
 
 
 def read_vendor_master(content: bytes) -> MasterFile:
@@ -83,8 +94,8 @@ def read_vendor_master(content: bytes) -> MasterFile:
                 row=record["_ROW"],
                 document=normalize(record.get("CEDULA")),
                 name=normalize(record.get("COORDINADOR")),
-                team=normalize(record.get("EQUIPO")),
-                teams=split_teams(record.get("EQUIPO")),
+                team=", ".join(_record_teams(record)) or None,
+                teams=_record_teams(record),
                 sheet=COORDINATORS_SHEET,
             )
             for record in _sheet(workbook, COORDINATORS_SHEET)
@@ -93,19 +104,19 @@ def read_vendor_master(content: bytes) -> MasterFile:
         directors = frozenset(
             name for record in director_records if (name := normalize(record.get("DIRECTOR")))
         )
-        # The template has no EQUIPO in Directores; when a file brings it, its teams are
-        # checked like a coordinator's (dwh-platform reads it, 2026-12-16).
+        # Directores carries EQUIPO since 2026-12-16 (an older file may not): the teams a
+        # director directs are checked like a coordinator's; a director without one is fine.
         coordinators += [
             CoordinatorRow(
                 row=record["_ROW"],
                 document=normalize(record.get("CEDULA")),
                 name=normalize(record.get("DIRECTOR")),
-                team=normalize(record.get("EQUIPO")),
-                teams=split_teams(record.get("EQUIPO")),
+                team=", ".join(_record_teams(record)),
+                teams=_record_teams(record),
                 sheet=DIRECTORS_SHEET,
             )
             for record in director_records
-            if split_teams(record.get("EQUIPO"))
+            if _record_teams(record)
         ]
         return MasterFile(reps, coordinators, directors)
     finally:
@@ -113,9 +124,10 @@ def read_vendor_master(content: bytes) -> MasterFile:
 
 
 def standardize_classes(content: bytes, teams: Mapping[str, str | None]) -> bytes:
-    """The workbook with each rep row's CLASE set to its team's class in the master
-    (2026-11-27), so dwh-platform never stores a class the master does not have (the
-    template's formula has no value until Excel saves the file)."""
+    """The workbook as dwh-platform reads it: each rep row's CLASE set to its team's class in
+    the master (2026-11-27), so dwh-platform never stores a class the master does not have (the
+    template's formula has no value until Excel saves the file), and the team columns of
+    Coordinadores and Directores joined into EQUIPO (2026-12-16)."""
 
     try:
         workbook = load_workbook(io.BytesIO(content))
@@ -123,20 +135,45 @@ def standardize_classes(content: bytes, teams: Mapping[str, str | None]) -> byte
         raise InvalidInputError("No se pudo leer el archivo: no es un .xlsx válido") from exc
     sheet = workbook[REPS_SHEET]
     header = [normalize(cell.value) for cell in sheet[1]]
-    if "EQUIPO" not in header:
-        return content
-    team_column = header.index("EQUIPO") + 1
-    if "CLASE" in header:
-        class_column = header.index("CLASE") + 1
-    else:
-        class_column = len(header) + 1
-        sheet.cell(1, class_column, "CLASE")
-    for row in range(2, sheet.max_row + 1):
-        team = normalize(sheet.cell(row, team_column).value)
-        sheet.cell(row, class_column).value = teams.get(team) if team else None
+    if "EQUIPO" in header:
+        team_column = header.index("EQUIPO") + 1
+        if "CLASE" in header:
+            class_column = header.index("CLASE") + 1
+        else:
+            class_column = len(header) + 1
+            sheet.cell(1, class_column, "CLASE")
+        for row in range(2, sheet.max_row + 1):
+            team = normalize(sheet.cell(row, team_column).value)
+            sheet.cell(row, class_column).value = teams.get(team) if team else None
+    for name in (COORDINATORS_SHEET, DIRECTORS_SHEET):
+        if name in workbook.sheetnames:
+            _join_team_columns(workbook[name])
     output = io.BytesIO()
     workbook.save(output)
     return output.getvalue()
+
+
+def _join_team_columns(sheet: Any) -> None:
+    """EQUIPO, EQUIPO 2 and EQUIPO 3 of a person sheet joined into EQUIPO, comma-separated (the
+    form dwh-platform reads, PR #184); the extra columns are removed."""
+
+    header = [normalize(cell.value) for cell in sheet[1]]
+    extra = [header.index(column) + 1 for column in TEAM_COLUMNS[1:] if column in header]
+    if not extra:
+        return
+    if "EQUIPO" in header:
+        team_column = header.index("EQUIPO") + 1
+    else:
+        team_column = sheet.max_column + 1
+        sheet.cell(1, team_column, "EQUIPO")
+    columns = [team_column, *extra]
+    for row in range(2, sheet.max_row + 1):
+        found: list[str] = []
+        for column in columns:
+            found.extend(split_teams(sheet.cell(row, column).value))
+        sheet.cell(row, team_column).value = ", ".join(dict.fromkeys(found)) or None
+    for column in sorted(extra, reverse=True):
+        sheet.delete_cols(column)
 
 
 __all__ = ["read_vendor_master", "standardize_classes"]

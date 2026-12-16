@@ -30,6 +30,11 @@ from openpyxl.worksheet.datavalidation import DataValidation
 
 FILENAME = "Plantilla Maestro Vendedores JDH.xlsx"
 
+# A coordinator or director may hold several teams (2026-12-16): one column each, every one a
+# closed list of the team master, so no name is typed by hand. The upload joins them into
+# EQUIPO, comma-separated, as dwh-platform reads it (PR #184).
+TEAM_COLUMNS = ("EQUIPO", "EQUIPO 2", "EQUIPO 3")
+
 SHEETS: dict[str, list[str]] = {
     "COMERCIALES JDH": [
         "N° DOCUMENTO",
@@ -52,15 +57,25 @@ SHEETS: dict[str, list[str]] = {
     "Coordinadores": [
         "CEDULA",
         "COORDINADOR",
-        "EQUIPO",
+        *TEAM_COLUMNS,
         "C.O",
         "DIRECTOR",
         "CORREO",
         "CELULAR",
         "OBSERVACION",
     ],
-    "Directores": ["CEDULA", "DIRECTOR", "C.O", "CORREO", "CELULAR", "OBSERVACION"],
+    "Directores": [
+        "CEDULA",
+        "DIRECTOR",
+        *TEAM_COLUMNS,
+        "C.O",
+        "CORREO",
+        "CELULAR",
+        "OBSERVACION",
+    ],
 }
+# The rep sheet's columns matched by name with a person sheet: (sheet, column of the name).
+_PEOPLE = {"COORDINADOR": ("Coordinadores", "B"), "DIRECTOR": ("Directores", "B")}
 
 REGIONALES = [
     "ACO URABA",
@@ -109,8 +124,8 @@ INSTRUCTIONS = [
     (
         "4.",
         "Coordinadores y Directores: una fila por persona, con su CEDULA. COORDINADOR y "
-        "DIRECTOR en la hoja de vendedores se cruzan por nombre con cualquiera de estas dos "
-        "hojas; N/A se ignora.",
+        "DIRECTOR en la hoja de vendedores se cruzan por NOMBRE con estas dos hojas: escógelos "
+        "de la lista (son los nombres de esas hojas), escritos igual; N/A se ignora.",
     ),
     (
         "5.",
@@ -125,12 +140,19 @@ INSTRUCTIONS = [
     ),
     (
         "7.",
-        "EQUIPO (vendedores y coordinadores) solo admite los equipos del maestro externo: "
-        "escógelo de la lista. La CLASE sale sola del equipo. Un equipo nuevo se crea primero "
-        "en la plataforma (Maestro de vendedores → Equipos) y vuelve a descargar la plantilla.",
+        "EQUIPO solo admite los equipos del maestro externo: escógelo de la lista. La CLASE sale "
+        "sola del equipo. Un equipo nuevo se crea primero en la plataforma (Maestro de "
+        "vendedores → Equipos) y vuelve a descargar la plantilla.",
     ),
     (
         "8.",
+        "Un coordinador o un director puede tener varios equipos: uno en EQUIPO y los demás en "
+        "EQUIPO 2 y EQUIPO 3, cada uno de la lista. No los escribas separados por coma. Un "
+        "director lleva los equipos que dirige; si no dirige ninguno en particular, déjalos "
+        "vacíos.",
+    ),
+    (
+        "9.",
         "La plantilla viene con los vendedores, coordinadores y directores que tiene hoy el "
         "DWH: cambia solo lo que se reasigna en el mes y súbela completa. Antes de cargar, la "
         "plataforma muestra qué cambia.",
@@ -183,6 +205,21 @@ _DROPDOWNS = {
 _HEAD = PatternFill("solid", fgColor="1F3864")
 
 
+def _teams_of(item: Any, name: str) -> tuple[str, ...]:
+    """A person's teams in one role; a supervisor read without them has its one ``team``."""
+
+    teams = getattr(item, name, None)
+    if teams:
+        return tuple(teams)
+    return (item.team,) if getattr(item, "team", None) else ()
+
+
+def _team_cells(teams: tuple[str, ...]) -> dict[str, str]:
+    """The team columns of a person: one team per column (the first ones that fit)."""
+
+    return dict(zip(TEAM_COLUMNS, teams, strict=False))
+
+
 def _rows(data: Any) -> dict[str, list[dict[str, Any]]]:
     """The current master as rows of each sheet, by header."""
 
@@ -209,7 +246,7 @@ def _rows(data: Any) -> dict[str, list[dict[str, Any]]]:
         {
             "CEDULA": item.document,
             "COORDINADOR": item.name,
-            "EQUIPO": item.team,
+            **_team_cells(_teams_of(item, "coordinator_teams")),
             "C.O": item.regional,
             "CORREO": item.email,
             "CELULAR": item.phone,
@@ -221,6 +258,7 @@ def _rows(data: Any) -> dict[str, list[dict[str, Any]]]:
         {
             "CEDULA": item.document,
             "DIRECTOR": item.name,
+            **_team_cells(getattr(item, "director_teams", ())),
             "CORREO": item.email,
             "CELULAR": item.phone,
         }
@@ -262,7 +300,29 @@ def vendor_master_template(
             sheet.column_dimensions[letter].width = max(14, len(header) + 4)
             for row in range(2, last + 1):
                 sheet.cell(row, index).number_format = "@"
-            if header == "EQUIPO" and team_names:
+            if header in _PEOPLE and sheet_name == "COMERCIALES JDH":
+                people_sheet, people_column = _PEOPLE[header]
+                people_last = max(EMPTY_ROWS, len(filled[people_sheet]) + 100) + 1
+                rule = DataValidation(
+                    type="list",
+                    formula1=(
+                        f"='{people_sheet}'!${people_column}$2:${people_column}${people_last}"
+                    ),
+                    allow_blank=True,
+                    errorStyle="warning",
+                    errorTitle=f"{header} fuera de la hoja {people_sheet}",
+                    error=(
+                        f"Se cruza por nombre con la hoja {people_sheet}: escoge un nombre de "
+                        "la lista, escrito igual (N/A si no tiene)."
+                    ),
+                    promptTitle=header,
+                    prompt=f"Un nombre de la hoja {people_sheet}, escrito igual.",
+                    showErrorMessage=True,
+                    showInputMessage=True,
+                )
+                rule.add(f"{letter}2:{letter}{last}")
+                sheet.add_data_validation(rule)
+            if header in TEAM_COLUMNS and team_names:
                 rule = DataValidation(
                     type="list",
                     formula1=f"=Listas!$C$1:$C${len(team_names)}",
