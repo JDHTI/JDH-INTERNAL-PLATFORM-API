@@ -416,6 +416,71 @@ def test_the_threshold_acts_on_the_margin_of_the_whole_order() -> None:
     assert rules.release_basis(items, False, D("0.03")) == "margen"
 
 
+def test_the_item_threshold_covers_each_line_below_its_target() -> None:
+    # 11,2 % against 12 % and 15 % against 15,5 %: 0,8 and 0,5 points short; the order at
+    # 13,1 % against 13,75 %.
+    items = [
+        pair("1000", "1", D("0.112"), D("0.12")),
+        pair("1000", "1", D("0.15"), D("0.155"), row=3),
+    ]
+    item = rules.SCOPE_ITEM
+
+    assert rules.release_by_margin(items, D("0.01"), NO_TOLERANCE, item) == "umbral_item"
+    assert rules.release_basis(items, False, D("0.01"), NO_TOLERANCE, item) == "umbral_item"
+    # 0,6 points cover the second line but not the first.
+    assert rules.release_by_margin(items, D("0.006"), NO_TOLERANCE, item) is None
+    assert rules.line_meets_with_threshold(*items[0], D("0.008"), NO_TOLERANCE)
+    assert not rules.line_meets_with_threshold(*items[0], D("0.007"), NO_TOLERANCE)
+    ready = pair("1000", "1", D("0.30"), D("0.20"), "cumple_margen_lista", row=4)
+    assert not rules.line_meets_with_threshold(*ready, D("0.05"), NO_TOLERANCE)
+
+
+def test_an_order_whose_margin_reaches_its_target_alone_is_not_released_by_the_threshold() -> None:
+    items = [
+        pair("1000", "1", D("0.112"), D("0.12")),
+        pair("3000", "1", D("0.30"), D("0.20"), "cumple_margen_lista", row=3),
+    ]
+
+    assert rules.release_by_margin(items, D("0.01"), NO_TOLERANCE, rules.SCOPE_ITEM) == "margen"
+
+
+def test_with_the_item_scope_the_threshold_does_not_add_to_the_order_margin() -> None:
+    # 1 000 at 17 % (target 20 %) and 3 000 at 20 %: 19,25 % against 20 %.
+    items = [
+        pair("1000", "1", D("0.17"), D("0.20")),
+        pair("3000", "1", D("0.20"), D("0.20"), "cumple_margen_lista"),
+    ]
+
+    assert rules.release_by_margin(items, D("0.0075"), NO_TOLERANCE) == "margen"
+    # Per item, 0,75 points do not bring the 17 % line to its 20 %: nothing releases it.
+    assert rules.release_by_margin(items, D("0.0075"), NO_TOLERANCE, rules.SCOPE_ITEM) is None
+    assert rules.release_by_margin(items, D("0.03"), NO_TOLERANCE, rules.SCOPE_ITEM) == (
+        "umbral_item"
+    )
+
+
+def test_the_item_threshold_keeps_the_4_point_limit() -> None:
+    far = [pair("1000", "1", D("0.07"), D("0.12"))]  # 5 points below
+
+    assert rules.release_by_margin(far, D("0.06"), NO_TOLERANCE, rules.SCOPE_ITEM) is None
+    assert not rules.line_meets_with_threshold(*far[0], D("0.06"), NO_TOLERANCE)
+
+
+def test_the_item_threshold_leaves_the_tolerance_to_the_lines_it_does_not_cover() -> None:
+    # The order at 19 % (18 % or more) against 20,5 %: one line 0,5 points short, another 3.
+    items = [
+        pair("1000", "1", D("0.19"), D("0.195")),
+        pair("1000", "1", D("0.18"), D("0.21"), row=3),
+        pair("1000", "1", D("0.20"), D("0.21"), "cumple_con_apoyo", row=4),
+    ]
+    one_line = rules.OrderPolicy(tolerance_max_lines=1)
+
+    # Without the threshold both lines count: 2 is over the tolerance of 1 line.
+    assert rules.release_by_margin(items, D("0"), one_line, rules.SCOPE_ITEM) is None
+    # 1 point covers the first line: only the second counts, within the tolerance.
+    assert rules.release_by_margin(items, D("0.01"), one_line, rules.SCOPE_ITEM) == "tolerancia"
+
+
 def test_the_threshold_example_of_the_business_19_5_against_20() -> None:
     items = [pair("100", "10", D("0.195"), D("0.20"), "no_cumple_acuerdo")]
 

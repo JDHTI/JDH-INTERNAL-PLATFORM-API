@@ -370,6 +370,8 @@ def test_the_rules_are_public(client) -> None:
     assert response.status_code == 200
     sections = response.json()
     assert [section["code"] for section in sections] == ["linea", "pedido", "aprobacion"]
-    rule = sections[1]["rules"][3]
+    item = sections[1]["rules"][3]
+    assert item["code"] == "umbral_item" and item["parameters"]["alcance"] == "item"
+    rule = sections[1]["rules"][4]
     assert rule["code"] == "tolerancia" and rule["effect"] == "libera"
     assert rule["parameters"]["margen_minimo_pedido"] == "18 %"

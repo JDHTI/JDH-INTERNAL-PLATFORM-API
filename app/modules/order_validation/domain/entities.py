@@ -261,10 +261,13 @@ class Batch:
     order_count: int
     ready_line_count: int
     ready_order_count: int
-    # Margin points a line may fall short by and still be released, as a fraction.
+    # Margin points an order (or a line) may fall short by and still be released, as a fraction.
     margin_threshold: Decimal = Decimal(0)
     # Orders a person marked as released; they no longer count as ready or pending.
     released_order_count: int = 0
+    # Where the threshold acts (2026-12-16), one or the other: ``pedido`` (the order margin)
+    # or ``item`` (each line's margin).
+    threshold_scope: str = "pedido"
 
     @property
     def pending_line_count(self) -> int:
@@ -314,12 +317,17 @@ class OrderView:
     required_margin_pct: Decimal | None = None
     # The same margin as SIESA gives it, without supports («Margen PV», 2026-12-14).
     file_margin_pct: Decimal | None = None
-    # The order margin plus the margin threshold, when the threshold is above zero.
+    # The order margin plus the margin threshold, when the threshold is above zero and acts on
+    # the order (``pedido``).
     margin_with_threshold_pct: Decimal | None = None
-    # Why the order is ready: `lineas`, `umbral` or `manual`; `None` while pending.
+    # Why the order is ready: `lineas`, `margen`, `umbral_item`, `tolerancia` or `manual`;
+    # `None` while pending.
     release_basis: str | None = None
-    # Released by its margin, but only thanks to the threshold: the margin alone fell short.
+    # Released only thanks to the threshold: the margin alone fell short (``pedido``), or its
+    # lines below target reach it with the threshold (``item``).
     released_by_threshold: bool = False
+    # Lines below their target that reach it with the item threshold (scope ``item``).
+    threshold_lines: frozenset[UUID] = frozenset()
     has_liquor_tax: bool = False
     # The average discount at the foot of the invoice, weighted by value (price x quantity)
     # over the lines that carry one.
