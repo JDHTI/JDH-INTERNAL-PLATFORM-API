@@ -38,8 +38,9 @@ from app.modules.order_validation.infrastructure.models import (
 A = OrderValidationApprovalModel
 B = OrderValidationBatchModel
 L = OrderValidationLineModel
+# ``category`` is read from the products master at validation time, never stored.
 _LINE_FIELDS = tuple(
-    item.name for item in dataclass_fields(OrderLine) if item.name not in {"problems"}
+    item.name for item in dataclass_fields(OrderLine) if item.name not in {"problems", "category"}
 )
 
 

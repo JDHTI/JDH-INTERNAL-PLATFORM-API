@@ -164,6 +164,16 @@ FIELD_SPECS: tuple[FieldSpec, ...] = (
         core=True,
     ),
     FieldSpec("brand", "Marca", GROUP_SCOPE, TEXT, max_length=100),
+    # Only the margin exception by category (2026-12-16); created by hand, not by file.
+    FieldSpec(
+        "product_category",
+        "Categoría del producto",
+        GROUP_SCOPE,
+        TEXT,
+        help="Una categoría del maestro de productos (solo la excepción margen por categoría).",
+        in_template=False,
+        max_length=200,
+    ),
     FieldSpec(
         "regionals",
         "Regional",
@@ -494,6 +504,7 @@ _ORDER = (
     "customer_group",
     "product_sku",
     "supplier_sku",
+    "product_category",
     "regionals",
     "business_units",
     "channels",
@@ -599,6 +610,15 @@ METHOD_RULES: dict[str, MethodRule] = {
         "Excepción margen JDH: no usa valor del proveedor; el margen mínimo autorizado es "
         "obligatorio.",
     ),
+    # 2026-12-16: one customer (NIT) and a product category, no supplier and no SKU.
+    "margen_minimo_categoria": MethodRule(
+        "none",
+        ("supported_margin_pct", "product_category", "customer_nit"),
+        ("supported_margin_pct", "product_category", "customer_nit"),
+        "Excepción margen JDH por categoría: para un cliente, en todos los productos de una "
+        "categoría, sin proveedor ni referencia. Es el margen mínimo de esos productos; el "
+        "óptimo sigue siendo el del apoyo que aplique o, sin apoyo, el margen de lista.",
+    ),
 }
 # A support of any type may carry a JDH margin exception, and the creation form asks it with
 # every type (Daniel, 2026-12-07); before, only the Excepción margen JDH showed it.
@@ -615,7 +635,7 @@ REQUIRED_ALWAYS = ("kind", "calc_method")
 # Required when a support is created, by hand or by a bulk-load row that creates it
 # (2026-11-20); a row that updates keeps the stored value. The types with no money are exempt.
 REQUIRED_ON_CREATE = ("value_unit",)
-UNIT_EXEMPT_METHODS = ("margen_minimo",)
+UNIT_EXEMPT_METHODS = ("margen_minimo", "margen_minimo_categoria")
 
 
 def required_on_create(method: str) -> tuple[str, ...]:
@@ -630,11 +650,21 @@ def active_methods() -> tuple[str, ...]:
     return tuple(dict.fromkeys(m for ms in vocabulary.METHODS_BY_KIND.values() for m in ms))
 
 
+# Types created only by hand, never by the bulk template (2026-12-16).
+FORM_ONLY_METHODS = (vocabulary.CATEGORY_METHOD,)
+
+
+def bulk_methods() -> tuple[str, ...]:
+    """The active calc methods the bulk template offers (the form-only ones left out)."""
+
+    return tuple(method for method in active_methods() if method not in FORM_ONLY_METHODS)
+
+
 def methods_requiring() -> dict[str, tuple[str, ...]]:
-    """``field -> active calc methods that require it`` (from :data:`METHOD_RULES`)."""
+    """``field -> bulk calc methods that require it`` (from :data:`METHOD_RULES`)."""
 
     found: dict[str, list[str]] = {}
-    for method in active_methods():
+    for method in bulk_methods():
         for name in METHOD_RULES[method].requires:
             found.setdefault(name, []).append(method)
     return {name: tuple(methods) for name, methods in found.items()}

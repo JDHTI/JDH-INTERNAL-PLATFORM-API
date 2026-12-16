@@ -125,6 +125,9 @@ class FakeLookup:
             :limit
         ]
 
+    async def product_categories(self) -> list[str]:
+        return ["ASEO", "LICORES"]
+
     async def commercial_suppliers_by_code(self, codes: Sequence[str]) -> dict[str, UUID]:
         return {code: self.suppliers[code] for code in codes if code in self.suppliers}
 

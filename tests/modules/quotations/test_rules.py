@@ -231,6 +231,65 @@ def test_margin_exception_only_sets_the_target() -> None:
     assert line.target_margin_pct == Decimal("0.1") and line.min_margin_pct == Decimal("0.09")
 
 
+def by_category(margin: str = "0.15", **values):
+    """The customer's margin exception for the category ASEO (no supplier, no SKU)."""
+
+    base = {
+        "supplier_code": None,
+        "kind": "excepcion_margen",
+        "calc_method": "margen_minimo_categoria",
+        "min_margin_pct": Decimal(margin),
+        "customer_nit": NIT,
+        "product_category": "ASEO",
+    }
+    return agreement(**{**base, **values})
+
+
+def test_a_category_exception_is_the_minimum_and_the_list_margin_the_optimal() -> None:
+    exception = by_category()
+
+    line = build([exception], sale=sale(category="ASEO"))
+
+    assert line.category_exception is not None
+    assert line.category_exception.support_id == exception.id
+    assert line.support is None and line.target_margin_pct == Decimal("0.2")
+    assert line.min_margin_pct == Decimal("0.15")
+    # 3000 / 0.85 = 3529.41 up to whole pesos; the optimal stays the list margin's 3000 / 0.8.
+    assert line.min_price == Decimal("3530") and line.optimal_price == Decimal("3750")
+
+
+def test_with_a_support_the_category_sets_the_minimum_and_the_support_the_optimal() -> None:
+    support = agreement(supplier_value=Decimal("0.10"), target_margin_pct=Decimal("0.25"))
+
+    line = build([support, by_category()], sale=sale(category="ASEO"))
+
+    assert line.support is not None and line.support.support_id == support.id
+    assert line.min_margin_pct == Decimal("0.15") and line.target_margin_pct == Decimal("0.25")
+    # (3000 - 300) / 0.85 = 3176.47; the optimal is the support's: 3000 / 0.75 - 300.
+    assert line.min_price == Decimal("3177") and line.optimal_price == Decimal("3700")
+
+
+def test_the_category_minimum_dominates_a_reference_exception() -> None:
+    reference = agreement(calc_method="margen_minimo", min_margin_pct=Decimal("0.18"))
+
+    line = build([reference, by_category("0.12")], sale=sale(category="ASEO"))
+
+    # The reference exception's 18 % is the optimal; the category's 12 %, the minimum.
+    assert line.target_margin_pct == Decimal("0.18") and line.min_margin_pct == Decimal("0.12")
+    assert line.min_price == Decimal("3410")  # 3000 / 0.88 = 3409.09
+    assert line.optimal_price == Decimal("3659")  # 3000 / 0.82 = 3658.54
+
+
+def test_a_category_exception_needs_the_product_category_and_the_customer() -> None:
+    other_category = build([by_category()], sale=sale(category="LICORES"))
+    no_category = build([by_category()], sale=sale(category=None))
+    other_customer = build([by_category(customer_nit="1")], sale=sale(category="ASEO"))
+    expired = build([by_category(valid_to=date(2026, 1, 1))], sale=sale(category="ASEO"))
+
+    for line in (other_category, no_category, other_customer, expired):
+        assert line.category_exception is None and line.min_margin_pct == Decimal("0.19")
+
+
 def test_missing_cost_or_margin_is_reported() -> None:
     no_cost = rules.reprice(build(inventory=None), Decimal("4000"))
     no_margin = rules.reprice(build(item=product(margins={})), Decimal("4000"))

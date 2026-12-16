@@ -250,6 +250,40 @@ cambia cuando hay un apoyo.
 - **Desde:** 2026-11-17. Decisión de BI: reglas de apoyos v2. Se puede escribir en cualquier tipo
   desde el 2026-12-07.
 
+## Excepción margen JDH por categoría {#apoyo-excepcion-margen-categoria}
+
+- **Qué hace:** fija, para un cliente, el margen mínimo de todos los productos de una categoría
+  del maestro de productos. No va por proveedor ni por referencia: se basa en la categoría de
+  cada producto. Es una excepción de margen JDH (sin dinero del proveedor).
+- **Dónde aplica:** Maestro de apoyos › nuevo apoyo (clase Excepción margen JDH, tipo Margen
+  mínimo por categoría); Cotizador › margen mínimo y precio mínimo de la línea; Validador de
+  pedidos › margen exigido de la línea.
+- **Cálculo:**
+  ```formula
+  margen mínimo de la línea = margen de la excepción por categoría
+  margen óptimo = el del apoyo que aplique (con dinero o excepción por referencia);
+                  sin apoyo, el margen de lista del producto
+  precio mínimo = (costo − apoyo) / (1 − margen de la excepción)
+  precio sugerido = el del margen óptimo, nunca por debajo del precio mínimo
+  ```
+- **Excepciones:**
+  - Siempre es para un cliente (NIT), nunca para un grupo empresarial, y lleva una categoría
+    que exista en el maestro de productos. No lleva proveedor ni referencia.
+  - Domina como mínimo: aunque la línea tenga un apoyo o una excepción por referencia, el mínimo
+    es el de la categoría y el óptimo queda el del apoyo.
+  - Validador de pedidos: la línea queda lista si su margen (con el dinero del apoyo que la
+    decidió, si hay uno) alcanza el mínimo de la categoría; si no, queda «No cumple las
+    condiciones del apoyo» con ese mínimo. Lo que retiene por otras razones (datos incompletos,
+    descuento mal montado, margen 100 %, impuesto al licor) sigue igual.
+  - Entre varias para el mismo cliente y categoría gana la del nivel de cliente más específico
+    y luego la de margen más bajo. Una en revisión no aplica.
+  - No aplica en Actualización de listas ni en Listas principales: no hay un solo cliente.
+  - Se crea desde el formulario del maestro, no por carga masiva.
+- **Ejemplo:** cliente con 8 % en la categoría ASEO; un producto de ASEO con margen de lista 20 %,
+  costo 3.000 y sin apoyo: precio mínimo 3.000 / 0,92 = 3.261 y precio sugerido 3.000 / 0,80 =
+  3.750.
+- **Desde:** 2026-12-16.
+
 ## Precio apoyado sugerido y margen recompuesto {#apoyo-precio-sugerido-y-margen-recompuesto}
 
 - **Qué hace:** muestra en el maestro a qué precio se puede vender con el apoyo y qué margen deja.

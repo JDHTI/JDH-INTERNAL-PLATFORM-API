@@ -331,7 +331,7 @@ def column_requirements(
     for name in fields.REQUIRED_ON_CREATE:
         if name not in names:
             continue
-        methods = tuple(m for m in fields.active_methods() if name in fields.required_on_create(m))
+        methods = tuple(m for m in fields.bulk_methods() if name in fields.required_on_create(m))
         if fixed is not None:
             if fixed in methods:
                 always.add(name)
@@ -348,7 +348,7 @@ def _requirement_text(methods: tuple[str, ...] | None) -> str:
     if not methods:
         return "Sí"
     labels = vocabulary.CALC_METHOD_LABELS
-    others = [method for method in fields.active_methods() if method not in methods]
+    others = [method for method in fields.bulk_methods() if method not in methods]
     if len(others) < len(methods):
         return "Sí, salvo con Tipo apoyo " + " o ".join(labels[item] for item in others)
     return "Con Tipo apoyo " + " o ".join(labels[item] for item in methods)
@@ -375,7 +375,7 @@ def _shown(name: str, value: Any) -> Any:
 
 
 def _active_methods() -> list[str]:
-    return [vocabulary.CALC_METHOD_LABELS[method] for method in fields.active_methods()]
+    return [vocabulary.CALC_METHOD_LABELS[method] for method in fields.bulk_methods()]
 
 
 def template_workbook(

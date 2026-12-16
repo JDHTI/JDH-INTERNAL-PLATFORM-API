@@ -27,7 +27,7 @@ from app.modules.order_validation.domain.entities import Agreement, CustomerScop
 from app.modules.order_validation.domain.rules import whole_groups
 from app.modules.supplier_supports.domain.ports import SupplierMinimumSource
 from app.modules.supplier_supports.domain.pricing import supplier_minimum
-from app.modules.supplier_supports.domain.vocabulary import ACTIVE_KINDS
+from app.modules.supplier_supports.domain.vocabulary import ACTIVE_KINDS, CATEGORY_METHOD
 from app.modules.supplier_supports.infrastructure.models import (
     SupplierSupportCostModel,
     SupplierSupportModel,
@@ -112,6 +112,9 @@ class SqlAlchemyAgreementSource:
                 or_(
                     and_(CommercialSupplierModel.code.in_(list(supplier_codes)), product),
                     and_(S.commercial_supplier_id.is_(None), S.product_sku.in_(list(skus))),
+                    # A margin exception by category has neither (2026-12-16): its customer
+                    # filter above is what brings it.
+                    and_(S.calc_method == CATEGORY_METHOD, S.customer_nit.is_not(None)),
                 ),
             )
         )
@@ -159,6 +162,7 @@ class SqlAlchemyAgreementSource:
                     customer_branch_id=model.customer_branch_id,
                     customer_group=model.customer_group,
                     promo_warehouses=model.promo_warehouses,
+                    product_category=model.product_category,
                 ),
                 bool(model.group_wide),
             )
@@ -191,15 +195,17 @@ class SqlAlchemyAgreementSource:
                         select(
                             ProductModel.sku,
                             ProductModel.liquor_tax,
+                            ProductModel.category,
                             *(getattr(ProductModel, name) for name in MARGIN_FIELDS),
                         ).where(ProductModel.sku.in_(list(skus[start : start + _CHUNK])))
                     )
                 ).all()
-                for sku, tax, *margins in rows:
+                for sku, tax, category, *margins in rows:
                     result[sku] = ProductInfo(
                         sku=sku,
                         margins=dict(zip(MARGIN_FIELDS, margins, strict=True)),
                         liquor_tax=tax,
+                        category=category,
                     )
         return result
 

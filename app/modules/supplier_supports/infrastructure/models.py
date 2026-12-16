@@ -89,10 +89,23 @@ class SupplierSupportModel(Base):
             "(status = 'anulado') = (voided_at IS NOT NULL)",
             name="ck_supplier_supports_void_consistent",
         ),
+        # A margin exception by category (2026-12-16): always one customer and a category,
+        # never a supplier or a SKU; only that method carries a category.
+        CheckConstraint(
+            "(calc_method = 'margen_minimo_categoria') = (product_category IS NOT NULL) AND "
+            "(calc_method <> 'margen_minimo_categoria' OR (customer_nit IS NOT NULL AND "
+            "commercial_supplier_id IS NULL AND product_sku IS NULL))",
+            name="ck_supplier_supports_category_exception",
+        ),
         Index("ix_supplier_supports_supplier", "commercial_supplier_id"),
         Index("ix_supplier_supports_customer_nit", "customer_nit"),
         Index("ix_supplier_supports_product_id", "product_id"),
         Index("ix_supplier_supports_product_sku", "product_sku"),
+        Index(
+            "ix_supplier_supports_product_category",
+            "product_category",
+            postgresql_where=text("product_category IS NOT NULL"),
+        ),
         Index("ix_supplier_supports_validity", "valid_from", "valid_to"),
         Index("ix_supplier_supports_status", "status"),
         Index("ix_supplier_supports_kind", "kind"),
@@ -134,6 +147,8 @@ class SupplierSupportModel(Base):
     product_sku: Mapped[str | None] = mapped_column(Text)
     supplier_sku: Mapped[str | None] = mapped_column(Text)
     brand: Mapped[str | None] = mapped_column(Text)
+    # The product category a margin exception by category covers (``products.category``).
+    product_category: Mapped[str | None] = mapped_column(Text)
     regionals: Mapped[list[str]] = mapped_column(
         ARRAY(Text), nullable=False, server_default=text("'{}'::text[]")
     )

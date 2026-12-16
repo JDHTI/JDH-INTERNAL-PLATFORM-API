@@ -72,6 +72,7 @@ CalcMethod = Literal[
     "puntos_margen",
     "pct_ventas",
     "margen_minimo",
+    "margen_minimo_categoria",
 ]
 ValueUnit = Literal["unidad", "caja", "kg"]
 Validity = Literal["vigente", "vencido", "programado"]
@@ -114,6 +115,9 @@ class _SupportFields(BaseModel):
     product_sku: str | None = Field(default=None, max_length=50)
     supplier_sku: str | None = Field(default=None, max_length=100)
     brand: str | None = Field(default=None, max_length=100)
+    # Only a margin exception by category (``margen_minimo_categoria``): a category of
+    # ``/commercial/products/options``.
+    product_category: str | None = Field(default=None, max_length=200)
     regionals: list[str] = Field(default_factory=list, max_length=20)
     business_units: list[str] = Field(default_factory=list, max_length=20)
     channels: list[str] = Field(default_factory=list, max_length=30)

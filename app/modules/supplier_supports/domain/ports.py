@@ -193,6 +193,10 @@ class MasterLookup(Protocol):
 
     async def business_groups(self, query: str, limit: int) -> list[tuple[str, int]]: ...
 
+    async def product_categories(self) -> list[str]:
+        """The categories present in the products master (a category exception's options)."""
+        ...
+
 
 class AttachmentRepository(Protocol):
     """Persistence of the links between supports and documents."""

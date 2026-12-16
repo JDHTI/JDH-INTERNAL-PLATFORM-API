@@ -333,6 +333,8 @@ class QuotationLineModel(Base):
     support_options: Mapped[list[dict[str, Any]]] = mapped_column(
         JSONB, nullable=False, default=list
     )
+    # The margin exception by category that set the line's minimum (2026-12-16).
+    category_exception: Mapped[dict[str, Any] | None] = mapped_column(JSONB)
     review_status: Mapped[str] = mapped_column(String(20), nullable=False, default="sin_marcar")
     reviewed_by: Mapped[str | None] = mapped_column(String(320))
     reviewed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))

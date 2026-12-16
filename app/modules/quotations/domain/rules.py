@@ -33,6 +33,7 @@ from app.modules.order_validation.domain.rules import (
     GENERAL_LEVEL,
     LEVEL_LABELS,
     agreement_level,
+    category_floor,
     pct,
     required_margin,
     scope_of,
@@ -42,6 +43,7 @@ from app.modules.quotations.domain import pricing, vocabulary
 from app.modules.quotations.domain.entities import (
     AppliedSupport,
     Branch,
+    CategoryException,
     CostInfo,
     CustomerContext,
     ItemInfo,
@@ -558,6 +560,49 @@ def pick_support(
     return None, tuple(candidates), tuple(dict.fromkeys(problems))
 
 
+def category_exception(
+    agreements: Sequence[Agreement],
+    *,
+    nit: str,
+    sku: str,
+    supplier_code: str | None,
+    channel: str | None,
+    category: str | None,
+    scope: CustomerScope | None,
+    day: date,
+) -> CategoryException | None:
+    """The customer's margin exception by the product's category in force today (2026-12-16),
+    the one that sets the line's minimum margin; ``None`` without one or without a category."""
+
+    if not category:
+        return None
+    probe = OrderLine(
+        row_number=0,
+        document="",
+        customer_nit=nit,
+        sku=sku,
+        supplier_code=supplier_code,
+        channel=channel,
+        category=category,
+    )
+    found = category_floor(
+        [
+            agreement
+            for agreement in agreements
+            if agreement.product_category and scope_of(agreement, probe, scope, day) == APPLIES
+        ]
+    )
+    if found is None or found.min_margin_pct is None:
+        return None
+    return CategoryException(
+        support_id=found.id,
+        category=found.product_category or category,
+        margin_pct=ratio(found.min_margin_pct),  # type: ignore[arg-type]
+        program=found.program,
+        valid_to=found.valid_to,
+    )
+
+
 def _covering_nit(
     agreement: Agreement,
     *,
@@ -903,6 +948,25 @@ def build_line(
         # The supplier guarantees this margin at any price: it is the line's floor, and the
         # margin with the support never falls under it, so the line passes (BI, 2026-11-18).
         floor = support.guaranteed_margin_pct
+    category = source.category if source else None
+    by_category = (
+        None
+        if for_list
+        else category_exception(
+            agreements,
+            nit=nit,
+            sku=sku,
+            supplier_code=supplier_code,
+            channel=channel,
+            category=category,
+            scope=scope,
+            day=day,
+        )
+    )
+    if by_category is not None:
+        # The customer's exception by category is the minimum whatever the support (BI,
+        # 2026-12-16); the optimal margin stays the support's or, without one, the list's.
+        floor = by_category.margin_pct
     # The liquor tax SIESA has in the customer's list; else the margin master's value for
     # the customer's regional (the Coast pays more on some SKUs).
     tax_amount = None
@@ -1015,7 +1079,8 @@ def build_line(
             and current_with_support < floor
         ),
         is_active=is_active,
-        category=source.category if source else None,
+        category=category,
+        category_exception=by_category,
     )
 
 

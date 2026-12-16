@@ -47,7 +47,14 @@ CALC_METHODS = (
     "puntos_margen",  # margin points off list margin (no longer offered)
     "pct_ventas",  # rebate over sales; no per-unit amount (rebates only)
     "margen_minimo",  # only a minimum order margin, no supplier money (JDH exception)
+    # A JDH minimum margin for one customer on every product of a category (2026-12-16): no
+    # supplier, no SKU. It is the line's floor; the optimal margin stays the support's or the
+    # product's list margin.
+    "margen_minimo_categoria",
 )
+CATEGORY_METHOD = "margen_minimo_categoria"
+# The JDH exceptions whose margin is ``min_margin_pct`` = ``supported_margin_pct``.
+MIN_MARGIN_METHODS = ("margen_minimo", CATEGORY_METHOD)
 
 # How each calc method is written in the general template ("Tipo apoyo" column). The file
 # may carry the label, an older label (see ``CALC_METHOD_ALIASES``) or the code.
@@ -59,6 +66,7 @@ CALC_METHOD_LABELS = {
     "costo_neto": "$ Costo Apoyado",
     "precio_neto": "% Margen Garantizado",
     "margen_minimo": "Margen mínimo autorizado",
+    "margen_minimo_categoria": "Margen mínimo por categoría",
     "puntos_margen": "Puntos de margen",
     "pct_ventas": "% sobre ventas",
 }
@@ -83,7 +91,7 @@ _TACTICAL_METHODS = (
 METHODS_BY_KIND = {
     "tactico_cliente": _TACTICAL_METHODS,
     "actividad_temporal": ("pct_costo", "pct_precio_lista", "valor_unidad", "valor_precio_lista"),
-    "excepcion_margen": ("margen_minimo",),
+    "excepcion_margen": ("margen_minimo", "margen_minimo_categoria"),
 }
 
 VALUE_UNITS = ("unidad", "caja", "kg")

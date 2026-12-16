@@ -44,7 +44,7 @@ def same_scope(left: SupportData, right: SupportData) -> bool:
 
     if left.kind != right.kind or left.commercial_supplier_id != right.commercial_supplier_id:
         return False
-    for name in ("customer_nit", "customer_branch_id", "warehouse"):
+    for name in ("customer_nit", "customer_branch_id", "warehouse", "product_category"):
         if (getattr(left, name) or "").upper() != (getattr(right, name) or "").upper():
             return False
     # With a NIT the business group is only a label (a group's support is one per NIT): the
