@@ -330,6 +330,7 @@ Agregar una `Rule` en `app/core/rate_policy.py` y regenerar la tabla de abajo co
 | `PUT` | `/v1/formats/{slug}/template` | `relaxed` |  |
 | `GET` | `/v1/internal-support-requests` | `read` |  |
 | `POST` | `/v1/internal-support-requests` | `relaxed` |  |
+| `GET` | `/v1/internal-support-requests/approvers` | `read` |  |
 | `POST` | `/v1/internal-support-requests/delete` | `relaxed` |  |
 | `GET` | `/v1/internal-support-requests/target-margins` | `read` |  |
 | `GET` | `/v1/internal-support-requests/{request_id}` | `read` |  |

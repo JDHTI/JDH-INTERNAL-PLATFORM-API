@@ -422,6 +422,7 @@ class InternalSupportRequestModel(Base):
         Index("ix_internal_support_requests_status_created", "status", "created_at"),
         Index("ix_internal_support_requests_owner_created", "requested_by_id", "created_at"),
         Index("ix_internal_support_requests_quotation", "quotation_id"),
+        Index("ix_internal_support_requests_approver_created", "approver_email", "created_at"),
     )
 
     id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True)
@@ -463,6 +464,17 @@ class InternalSupportRequestModel(Base):
     decided_by: Mapped[str | None] = mapped_column(String(320))
     decided_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     decision_reason: Mapped[str | None] = mapped_column(Text)
+    # The coordinator or director it is assigned to (2026-12-16), as the commercial master had
+    # them when it was asked; the e-mail (lower case) is who decides it.
+    approver_code: Mapped[str | None] = mapped_column(Text)
+    approver_name: Mapped[str | None] = mapped_column(Text)
+    approver_email: Mapped[str | None] = mapped_column(String(320))
+    approver_role: Mapped[str | None] = mapped_column(Text)
+    approver_team: Mapped[str | None] = mapped_column(Text)
+    # The administrators decide it instead of the approver (Roberto Montoya).
+    approver_admins: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, server_default=text("false")
+    )
 
 
 class InternalSupportRequestItemModel(Base):

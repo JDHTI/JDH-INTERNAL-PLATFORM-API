@@ -414,6 +414,24 @@ class IdentityRepository:
             )
             return {email: user_id for email, user_id in rows}
 
+    async def active_admin_ids(self) -> list[UUID]:
+        """Ids of the active platform administrators (owner or admin).
+
+        Returns:
+            list[UUID]: The administrators.
+        """
+
+        async with self._session() as session:
+            rows = await session.scalars(
+                select(UserModel.id)
+                .join(RoleModel)
+                .where(
+                    RoleModel.code.in_(PLATFORM_ADMIN_ROLES),
+                    UserModel.is_active.is_(True),
+                )
+            )
+            return list(rows)
+
     async def get_users_by_ids(self, user_ids: Iterable[UUID]) -> Sequence[UserModel]:
         """Load several users at once.
 

@@ -185,14 +185,37 @@ margen JDH en los precios está en [Apoyos de proveedores](apoyos-proveedores.md
 
 - **Qué hace:** decide quien gestiona el Maestro de apoyos en BI, quien tiene permiso de gestionar
   Aprobación de apoyos internos en cualquier área (aprobadores designados) y los administradores.
+  Además, la persona a la que se asignó la solicitud (ver
+  [Aprobador asignado](excepciones-margen.md#apoyo-interno-aprobador-asignado)).
 - **Dónde aplica:** Excepciones de margen › bandeja de apoyos internos (aprobar y rechazar).
 - **Excepciones:**
   - Nadie aprueba su propia solicitud: la decide otro aprobador.
   - Aprobación de apoyos internos es un permiso sin pantalla propia. Viene encendido en BI; para
     designar aprobadores en otra área se enciende allí y se le da gestionar al rol.
-  - Los aprobadores ven todas las solicitudes; los demás, solo las suyas.
+  - Los aprobadores ven todas las solicitudes; los demás, solo las suyas y las asignadas a ellos.
 - **Desde:** Sin fecha registrada. Desde el 2026-11-19 un aprobador también puede pedir, pero no
   decidir lo suyo.
+
+## Aprobador asignado {#apoyo-interno-aprobador-asignado}
+
+- **Qué hace:** quien pide escoge un coordinador o director del maestro comercial. Esa persona ve
+  la solicitud en sus pendientes, recibe una notificación en la campana y la aprueba o rechaza.
+  BI sigue pudiendo decidir todas.
+- **Dónde aplica:** Cotizador › solicitar margen autorizado y Excepciones de margen › nueva
+  solicitud (campo «Quién aprueba»); Excepciones de margen › asignadas a mí.
+- **Excepciones:**
+  - La lista son los coordinadores y directores del maestro comercial del DWH con correo
+    corporativo. Por defecto viene el coordinador del equipo del vendedor del cliente, si el
+    maestro lo tiene.
+  - Las solicitudes asignadas a Roberto Montoya las deciden los administradores: a ellos les llega
+    la notificación y él no las ve como suyas.
+  - La persona asignada también adjunta y quita soportes de la decisión.
+  - Si la solicitud se parte por proveedor, todas van al mismo aprobador.
+  - Las solicitudes pedidas antes del 2026-12-16 no tienen aprobador: las decide BI.
+  - La notificación es solo al pedir; la decisión se sigue en la plataforma.
+- **Parámetro:** los directores cuyas solicitudes deciden los administradores se configuran en el
+  servidor (`INTERNAL_REQUESTS_ADMINS_DECIDE_EMAILS`, los cambia TI).
+- **Desde:** 2026-12-16.
 
 ## Decisión: persistente, única vez o rechazo {#apoyo-interno-decision}
 
@@ -288,8 +311,8 @@ margen JDH en los precios está en [Apoyos de proveedores](apoyos-proveedores.md
 - **Dónde aplica:** Excepciones de margen › detalle del apoyo interno (soportes).
 - **Excepciones:**
   - Vale para los dos tipos de apoyo interno, pendientes o ya decididos.
-  - Adjunta y quita solo quien decide apoyos internos. Los abren el autor de la solicitud y los
-    aprobadores.
+  - Adjunta y quita solo quien decide la solicitud (los aprobadores y la persona asignada). Los
+    abren el autor de la solicitud y quienes la deciden.
   - Hasta 10 archivos por carga. El tamaño y los tipos de archivo los limita el gestor
     documental, donde quedan en la carpeta de soportes de apoyos.
   - Los apoyos que crea la aprobación no heredan los soportes.
@@ -298,16 +321,17 @@ margen JDH en los precios está en [Apoyos de proveedores](apoyos-proveedores.md
 
 ## Avisos y seguimiento {#excepcion-avisos}
 
-- **Qué hace:** la plataforma no envía notificación ni correo al pedir, aprobar o rechazar una
-  solicitud. Cada uno sigue sus solicitudes en la plataforma.
+- **Qué hace:** al pedir, la persona asignada (o los administradores, en las de Roberto Montoya)
+  recibe una notificación en la campana de la plataforma. No hay correo, y aprobar o rechazar no
+  notifica. Cada uno sigue sus solicitudes en la plataforma.
 - **Dónde aplica:** Excepciones de margen › mis solicitudes y pendientes; Cotizador › línea de la
   cotización.
 - **Excepciones:**
   - Quien pide ve el estado en mis solicitudes. En una cotización, cada línea muestra la solicitud
     más reciente de esa referencia: estado, decisión y margen aprobado.
-  - Los aprobadores ven las pendientes en la bandeja.
+  - Los aprobadores ven las pendientes en la bandeja; la persona asignada, en asignadas a mí.
   - Las fechas se muestran en hora de Bogotá.
-- **Desde:** Sin fecha registrada.
+- **Desde:** Sin fecha registrada. La notificación al aprobador asignado, desde el 2026-12-16.
 
 ## Eliminar solicitudes {#excepcion-eliminar}
 

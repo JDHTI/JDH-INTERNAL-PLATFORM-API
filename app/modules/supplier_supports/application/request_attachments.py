@@ -71,7 +71,7 @@ class InternalRequestAttachmentService:
         """
 
         request = await self.requests.get(principal, request_id)
-        if not await self.requests.links.is_reviewer(principal):
+        if not await self.requests.links.can_decide(principal, request):
             raise ForbiddenError(
                 "Solo quien decide las solicitudes de apoyo interno puede adjuntar o quitar "
                 "soportes"

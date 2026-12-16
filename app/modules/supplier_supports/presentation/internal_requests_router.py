@@ -31,6 +31,7 @@ from app.modules.supplier_supports.application.request_attachments import (
 from app.modules.supplier_supports.domain.attachments import FileUpload, RequestAttachment
 from app.modules.supplier_supports.domain.internal_requests import (
     MAX_ITEMS,
+    Approver,
     InternalRequest,
     kind_label,
 )
@@ -79,6 +80,8 @@ class CreateRequestBody(BaseModel):
     agreed_with: str = Field(min_length=1, max_length=300)
     reason: str = Field(min_length=1, max_length=1000)
     items: list[RequestItemBody] = Field(min_length=1, max_length=MAX_ITEMS)
+    # The coordinator or director who decides it (``code`` of .../approvers); empty: BI.
+    approver_code: str | None = Field(default=None, max_length=30)
 
 
 class DirectRequestBody(BaseModel):
@@ -91,6 +94,28 @@ class DirectRequestBody(BaseModel):
     agreed_with: str = Field(min_length=1, max_length=300)
     reason: str = Field(min_length=1, max_length=1000)
     items: list[RequestItemBody] = Field(min_length=1, max_length=MAX_ITEMS)
+    # The coordinator or director who decides it (``code`` of .../approvers); empty: BI.
+    approver_code: str | None = Field(default=None, max_length=30)
+
+
+class ApproverResponse(BaseModel):
+    """A coordinator or director of the commercial master a request may be assigned to."""
+
+    code: str
+    name: str | None
+    email: str | None
+    # «Coordinador», «Director» or «Coordinador y Director», as the master writes it.
+    role: str | None
+    team: str | None
+    # The administrators decide the requests assigned to this person, not them.
+    admins_decide: bool
+
+
+class ApproversResponse(BaseModel):
+    items: list[ApproverResponse]
+    # The coordinator of the customer's salesperson, when ``customer_nit`` was given and the
+    # master has one; the form starts on them.
+    suggested_code: str | None
 
 
 class TargetMarginResponse(BaseModel):
@@ -187,6 +212,10 @@ class InternalRequestResponse(BaseModel):
     items: list[RequestItemResponse]
     # Documents a reviewer attached to back the decision; list them with .../attachments.
     attachments_count: int = 0
+    # Who it is assigned to (null: BI decides, as before 2026-12-16).
+    approver: ApproverResponse | None = None
+    # Whether the caller may approve or reject it now (pending, not their own).
+    can_decide: bool = False
 
 
 class InternalRequestPageResponse(BaseModel):
@@ -196,7 +225,18 @@ class InternalRequestPageResponse(BaseModel):
     size: int
 
 
-def _response(request: InternalRequest) -> InternalRequestResponse:
+def _approver(approver: Approver) -> ApproverResponse:
+    return ApproverResponse(
+        code=approver.code,
+        name=approver.name,
+        email=approver.email,
+        role=approver.role,
+        team=approver.team,
+        admins_decide=approver.admins_decide,
+    )
+
+
+def _response(request: InternalRequest, can_decide: bool = False) -> InternalRequestResponse:
     return InternalRequestResponse(
         id=request.id,
         number=request.number,
@@ -240,6 +280,8 @@ def _response(request: InternalRequest) -> InternalRequestResponse:
             for item in request.items
         ],
         attachments_count=request.attachments_count,
+        approver=_approver(request.approver) if request.approver else None,
+        can_decide=can_decide,
     )
 
 
@@ -272,8 +314,28 @@ async def create_request(
             agreed_with=body.agreed_with,
             reason=body.reason,
             items=[(item.sku, item.requested_margin_pct) for item in body.items],
+            approver_code=body.approver_code,
         )
     )
+
+
+@router.get(
+    "/internal-support-requests/approvers",
+    response_model=ApproversResponse,
+    summary="Coordinators and directors a margin request may be assigned to",
+)
+@inject
+async def list_approvers(
+    customer_nit: str | None = Query(default=None, max_length=30),
+    principal: Principal = _principal,
+    service: InternalRequestService = _service,
+) -> ApproversResponse:
+    """The commercial master's coordinators and directors with a corporate e-mail, by name.
+    With ``customer_nit``, ``suggested_code`` is the coordinator of the customer's salesperson
+    (null when the master has none). 503 when the warehouse does not answer."""
+
+    items, suggested = await service.approver_options(principal, customer_nit)
+    return ApproversResponse(items=[_approver(item) for item in items], suggested_code=suggested)
 
 
 @router.get(
@@ -334,6 +396,7 @@ async def create_direct_request(
             agreed_with=body.agreed_with,
             reason=body.reason,
             items=[(item.sku, item.requested_margin_pct) for item in body.items],
+            approver_code=body.approver_code,
         )
     )
 
@@ -346,6 +409,9 @@ async def create_direct_request(
 @inject
 async def list_requests(
     mine: bool = Query(default=False, description="Only the caller's own requests"),
+    assigned: bool = Query(
+        default=False, description="Only the requests assigned to the caller to decide"
+    ),
     status_: Annotated[Status | None, Query(alias="status")] = None,
     q: str | None = Query(default=None, max_length=100),
     page: int = Query(default=1, ge=1),
@@ -353,13 +419,20 @@ async def list_requests(
     principal: Principal = _principal,
     service: InternalRequestService = _service,
 ) -> InternalRequestPageResponse:
-    """Newest first. Without ``mine`` only reviewers may list (every request)."""
+    """Newest first. ``assigned``: the requests assigned to the caller (a coordinator or
+    director of the commercial master; 403 for anyone else). Without ``mine`` or ``assigned``
+    only reviewers may list (every request). ``can_decide`` says which ones the caller may
+    approve or reject."""
 
     items, total = await service.search(
-        principal, mine=mine, status=status_, q=q, page=page, size=size
+        principal, mine=mine, assigned=assigned, status=status_, q=q, page=page, size=size
     )
+    decidable = await service.decidable(principal, items)
     return InternalRequestPageResponse(
-        items=[_response(item) for item in items], total=total, page=page, size=size
+        items=[_response(item, item.id in decidable) for item in items],
+        total=total,
+        page=page,
+        size=size,
     )
 
 
@@ -374,9 +447,10 @@ async def get_request(
     principal: Principal = _principal,
     service: InternalRequestService = _service,
 ) -> InternalRequestResponse:
-    """Its author or a reviewer."""
+    """Its author, whoever it is assigned to, or a reviewer."""
 
-    return _response(await service.get(principal, request_id))
+    request = await service.get(principal, request_id)
+    return _response(request, request.id in await service.decidable(principal, [request]))
 
 
 @router.post(

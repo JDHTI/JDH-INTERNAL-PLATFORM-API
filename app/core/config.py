@@ -208,6 +208,11 @@ class Settings(BaseSettings):
     # supports managers file them there even when they are not members of that area.
     SUPPLIER_SUPPORTS_DOCUMENTS_AREA_SLUG: str = "bi"
     SUPPLIER_SUPPORTS_DOCUMENTS_FOLDER: str = "soporte_apoyos"
+    # Margin requests assigned to a coordinator or director (2026-12-16): the directors (by
+    # e-mail, comma-separated) whose requests the platform administrators decide instead.
+    INTERNAL_REQUESTS_ADMINS_DECIDE_EMAILS: str = "roberto.montoya@jdh.com.co"
+    # Area whose requests page the assigned coordinator or director opens from the bell.
+    INTERNAL_REQUESTS_APPROVER_AREA_SLUG: str = "comercial"
     # Most supports one upload may be linked to.
     SUPPLIER_SUPPORTS_MAX_ATTACH_SUPPORTS: int = 1000
     # SIG formats (2026-12-10): the area whose document manager keeps the original sheets, the
@@ -840,6 +845,8 @@ class Settings(BaseSettings):
                 "documents_area_slug": self.SUPPLIER_SUPPORTS_DOCUMENTS_AREA_SLUG,
                 "documents_folder": self.SUPPLIER_SUPPORTS_DOCUMENTS_FOLDER,
                 "max_attach_supports": self.SUPPLIER_SUPPORTS_MAX_ATTACH_SUPPORTS,
+                "admins_decide_emails": _split_lower(self.INTERNAL_REQUESTS_ADMINS_DECIDE_EMAILS),
+                "approver_area_slug": self.INTERNAL_REQUESTS_APPROVER_AREA_SLUG,
             },
             "sig_formats": {
                 "area_slug": self.SIG_FORMATS_AREA_SLUG,
