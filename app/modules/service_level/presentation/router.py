@@ -793,7 +793,9 @@ async def export_lines(
     """``Nivel de servicio dd-mm-aaaa a dd-mm-aaaa.xlsx``, written in the background (a month is
     about 190,000 lines and takes over a minute): «Resumen» with the KPIs of the filter and by
     C.O., and «Detalle» with every line of the filter (only the pending ones with
-    ``pending=true``), its reason, responsible and ABCD classes, up to 400,000 lines. Poll
+    ``pending=true``), its reason, responsible and ABCD classes, up to 400,000 lines. The
+    «Resumen» leaves out ``pending``, ``reason`` and ``responsible``: over the pending lines
+    alone every service level would be 0 %. Poll
     ``GET /lines/exports/{id}`` and download ``…/file`` once ``terminado``."""
 
     return _report(await reports.request(principal, filters.build(service)))
