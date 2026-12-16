@@ -14,6 +14,7 @@ import re
 
 from app.core.errors import DependencyUnavailableError
 from app.infrastructure.data_provider import DataProviderConnection, DataProviderUnavailable
+from app.modules.salespeople.infrastructure.dwh_roster import supervisor_teams_view
 from app.modules.supplier_supports.domain.internal_requests import Approver
 
 logger = logging.getLogger(__name__)
@@ -81,24 +82,36 @@ class WarehouseApproverDirectory:
         ]
 
     async def suggested(self, customer_nit: str) -> str | None:
-        """The coordinator of the team of the customer's salesperson (the one of most of their
-        active branches), or ``None``."""
+        """Who is in charge of the team of the customer's salesperson (the one of most of their
+        active branches): the team's director in ``supervisor_equipos`` (dwh-platform PR #184),
+        else its coordinator; without that view, the coordinator of ``supervisores``. ``None``
+        without one."""
 
         s = f'"{self.schema}"'
-        rows = await self._fetch(
+        seller = (
             "WITH seller AS ("
             ' SELECT btrim(c."cod_vendedor") AS code, count(*) AS branches'
             f' FROM {s}."clientes" c'
             ' WHERE (btrim(c."nit") = $1 OR btrim(c."identificacion") = $1)'
             " AND coalesce(btrim(c.\"cod_vendedor\"), '') <> ''"
             " GROUP BY 1 ORDER BY 2 DESC, 1 LIMIT 1)"
-            ' SELECT min(btrim(s."nit")) AS code FROM seller'
-            f' JOIN {s}."vendedores" v ON btrim(v."codigo") = seller.code'
-            f' JOIN {s}."equipos" e ON e."nombre" = v."equipo"'
-            f' JOIN {s}."supervisores" s ON s."equipo_key" = e."equipo_key"'
-            f" WHERE {_COORDINATOR}",
-            customer_nit.strip(),
         )
+        if await supervisor_teams_view(self.connection, self.schema, self.timeout):
+            query = (
+                f'{seller} SELECT btrim(l."nit") AS code FROM seller'
+                f' JOIN {s}."vendedores" v ON btrim(v."codigo") = seller.code'
+                f' JOIN {s}."supervisor_equipos" l ON l."equipo" = v."equipo"'
+                " ORDER BY (l.\"rol\" = 'Director') DESC, 1 LIMIT 1"
+            )
+        else:
+            query = (
+                f'{seller} SELECT min(btrim(s."nit")) AS code FROM seller'
+                f' JOIN {s}."vendedores" v ON btrim(v."codigo") = seller.code'
+                f' JOIN {s}."equipos" e ON e."nombre" = v."equipo"'
+                f' JOIN {s}."supervisores" s ON s."equipo_key" = e."equipo_key"'
+                f" WHERE {_COORDINATOR}"
+            )
+        rows = await self._fetch(query, customer_nit.strip())
         return _text(rows[0]["code"]) if rows else None
 
 

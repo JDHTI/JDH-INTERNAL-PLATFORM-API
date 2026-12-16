@@ -19,6 +19,7 @@ from app.modules.commercial_budget.domain.vendor_master import (
     RepRow,
     normalize,
     normalize_unit,
+    split_teams,
 )
 
 _ALIASES = {"N° DOCUMENTO": "DOCUMENTO", "Nº DOCUMENTO": "DOCUMENTO"}
@@ -83,14 +84,29 @@ def read_vendor_master(content: bytes) -> MasterFile:
                 document=normalize(record.get("CEDULA")),
                 name=normalize(record.get("COORDINADOR")),
                 team=normalize(record.get("EQUIPO")),
+                teams=split_teams(record.get("EQUIPO")),
+                sheet=COORDINATORS_SHEET,
             )
             for record in _sheet(workbook, COORDINATORS_SHEET)
         ]
+        director_records = _sheet(workbook, DIRECTORS_SHEET)
         directors = frozenset(
-            name
-            for record in _sheet(workbook, DIRECTORS_SHEET)
-            if (name := normalize(record.get("DIRECTOR")))
+            name for record in director_records if (name := normalize(record.get("DIRECTOR")))
         )
+        # The template has no EQUIPO in Directores; when a file brings it, its teams are
+        # checked like a coordinator's (dwh-platform reads it, 2026-12-16).
+        coordinators += [
+            CoordinatorRow(
+                row=record["_ROW"],
+                document=normalize(record.get("CEDULA")),
+                name=normalize(record.get("DIRECTOR")),
+                team=normalize(record.get("EQUIPO")),
+                teams=split_teams(record.get("EQUIPO")),
+                sheet=DIRECTORS_SHEET,
+            )
+            for record in director_records
+            if split_teams(record.get("EQUIPO"))
+        ]
         return MasterFile(reps, coordinators, directors)
     finally:
         workbook.close()

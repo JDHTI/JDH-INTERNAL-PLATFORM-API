@@ -20,6 +20,9 @@ The loader's rules mirrored here:
   RETAIL-MASIVO → RETAIL / MASIVO.
 - A coordinator's team (sheet Coordinadores) is linked only when a rep row has that same
   team name; otherwise it keeps its previous team. Reps not in the file keep everything.
+- EQUIPO of Coordinadores (and of Directores, when the sheet carries it) may hold several teams
+  separated by comma or semicolon (2026-12-16, dwh-platform PR #184); a slash is part of a
+  name (``JUNIOR/CALL MEDELLIN``). Each one must be a team of the master.
 
 The platform's own rule on top (BI, 2026-11-27): the teams come from the team master
 (``externo.equipo`` as ``consumo.equipos`` publishes it, plus the teams created in the
@@ -103,10 +106,37 @@ class RepRow:
 
 @dataclass(frozen=True)
 class CoordinatorRow:
+    """A row of the Coordinadores sheet (or of Directores when it carries EQUIPO).
+
+    ``team`` is the cell as written; ``teams`` its teams (2026-12-16: a coordinator or director
+    may hold several, separated by comma or semicolon; a slash is part of a name).
+    """
+
     row: int
     document: str | None
     name: str | None
     team: str | None
+    teams: tuple[str, ...] = ()
+    sheet: str = "Coordinadores"
+
+
+def split_teams(value: object) -> tuple[str, ...]:
+    """The teams of an EQUIPO cell: comma or semicolon separated, each normalized, in order and
+    without repeats (``JUNIOR/CALL MEDELLIN`` is one team: the slash does not separate)."""
+
+    text = normalize(value)
+    if text is None:
+        return ()
+    parts = (normalize(part) for part in re.split(r"[,;]", text))
+    return tuple(dict.fromkeys(part for part in parts if part))
+
+
+def _closest_teams(name: str, known: Iterable[str]) -> list[str]:
+    """Teams of the master whose words include every word of ``name`` (CALL MEDELLIN →
+    CALL CENTER MEDELLIN), to hint at a misspelled team."""
+
+    words = set(name.split())
+    return sorted(team for team in known if words <= set(team.split()))
 
 
 @dataclass(frozen=True)
@@ -453,41 +483,48 @@ def preview(
         key=lambda item: -item.lines,
     )
 
-    # Coordinators: their team links only to a team of the rep sheet.
+    # Coordinators (and directors with EQUIPO): each of their teams (2026-12-16: several,
+    # separated by comma) links only to a team of the rep sheet.
     file_teams = {row.team for _, row in resolved.values() if row.team}
     supervisor_names = {row.name for row in master.coordinators if row.name} | set(
         master.director_names
     )
     for row in master.coordinators:
-        if row.team is None:
-            result.coordinators.append(
-                CoordinatorIssue(
-                    row.document, row.name, None, "Sin EQUIPO en la hoja Coordinadores"
+        row_teams = row.teams or ((row.team,) if row.team else ())
+        if not row_teams:
+            if row.sheet == COORDINATORS_SHEET:
+                result.coordinators.append(
+                    CoordinatorIssue(
+                        row.document, row.name, None, "Sin EQUIPO en la hoja Coordinadores"
+                    )
                 )
-            )
-        elif teams is not None and row.team not in teams:
-            result.rejected.append(
-                RowProblem(
-                    COORDINATORS_SHEET,
-                    row.row,
-                    row.name,
-                    f"El equipo '{row.team}' no está en el maestro de equipos",
+            continue
+        for team_name in row_teams:
+            if teams is not None and team_name not in teams:
+                hints = _closest_teams(team_name, teams)
+                hint = f" (¿{' o '.join(hints)}?)" if hints else ""
+                result.rejected.append(
+                    RowProblem(
+                        row.sheet,
+                        row.row,
+                        row.name,
+                        f"El equipo '{team_name}' no está en el maestro de equipos{hint}",
+                    )
                 )
-            )
-        elif row.team not in file_teams:
-            previous = next(
-                (item.team for item in coordinators if item.document == row.document), None
-            )
-            keeps = f"; conserva su equipo actual ({previous})" if previous else ""
-            result.coordinators.append(
-                CoordinatorIssue(
-                    row.document,
-                    row.name,
-                    row.team,
-                    "Su EQUIPO no es el de ningún vendedor del archivo: no se enlaza a sus "
-                    f"vendedores{keeps}",
+            elif team_name not in file_teams:
+                previous = next(
+                    (item.team for item in coordinators if item.document == row.document), None
                 )
-            )
+                keeps = f"; conserva su equipo actual ({previous})" if previous else ""
+                result.coordinators.append(
+                    CoordinatorIssue(
+                        row.document,
+                        row.name,
+                        team_name,
+                        "Su EQUIPO no es el de ningún vendedor del archivo: no se enlaza a sus "
+                        f"vendedores{keeps}",
+                    )
+                )
     missing_names: dict[str, list[int]] = defaultdict(list)
     for row in master.reps:
         for value in (row.coordinator, row.director):
@@ -533,4 +570,5 @@ __all__ = [
     "normalize",
     "normalize_unit",
     "preview",
+    "split_teams",
 ]
