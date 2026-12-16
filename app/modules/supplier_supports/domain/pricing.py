@@ -22,6 +22,9 @@ of the product master (a missing factor counts as 1, the SKU itself is the box).
 - **Recomposed margin** = (PA − Costo + $Apoyo) / PA.
 - **Minimum supported price** (JDH's authorized minimum margin ``m``, an exception) =
   (Costo − $Apoyo) / (1 − m); for $ Costo Apoyado that is $CostoApoyado / (1 − m).
+- **Precio mínimo autorizado** (``precio_minimo``, 2026-12-16): a JDH exception written as a
+  price P without IVA, no supplier money. Its minimum margin is 1 − Costo / P, so its minimum
+  price is P; the optimal price stays the list price.
 - **% Margen Garantizado** (BI, 2026-11-18): the supplier guarantees the margin %MG (the
   «Margen garantizado óptimo», written as the support's value since 2026-12-10, kept equal to
   ``target_margin_pct``). With the supplier's minimum margin ``m`` the supported price is
@@ -41,6 +44,7 @@ from dataclasses import replace
 from decimal import Decimal
 
 from app.modules.supplier_supports.domain.entities import Derived, MoneyPair, SupportData
+from app.modules.supplier_supports.domain.vocabulary import PRICE_FLOOR_METHOD
 
 ONE = Decimal(1)
 ZERO = Decimal(0)
@@ -321,7 +325,7 @@ def derive(
     if above_cost:
         amount = ZERO
     net_cost = cost - amount if cost is not None and amount is not None else None
-    if method in ("margen_minimo", "puntos_margen"):
+    if method in ("margen_minimo", "puntos_margen", PRICE_FLOOR_METHOD):
         net_cost = cost
     price = suggested_price(method, amount, listed, fixed)
 
@@ -331,6 +335,11 @@ def derive(
         min_margin = base - data.supplier_value if base is not None else min_margin
 
     floor_margin = authorized_margin(data)
+    if method == PRICE_FLOOR_METHOD:
+        # The exception is the price itself (2026-12-16): its margin over today's cost.
+        authorized = per_unit(data.supplier_value, data.value_unit, pack)
+        if authorized is not None and authorized > 0 and cost is not None:
+            floor_margin = min_margin = ONE - cost / authorized
     price_floor = floor_margin
     if fixed and price_floor is None:
         # Its minimum price is the supported price: the net cost at the guaranteed margin,

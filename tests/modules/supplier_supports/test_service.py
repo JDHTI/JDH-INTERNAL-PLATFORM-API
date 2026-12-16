@@ -159,6 +159,38 @@ async def test_margin_exceptions_need_no_supplier(service, manager) -> None:
     assert view.support.data.commercial_supplier_id is None
 
 
+async def test_a_minimum_price_is_for_one_sku_with_a_positive_price(service, manager) -> None:
+    exception = SupportData(
+        kind="excepcion_margen",
+        calc_method="precio_minimo",
+        product_sku="1128",
+        customer_nit="800116299",
+        supplier_value=D("3400"),
+        value_unit="unidad",
+    )
+
+    view = await service.create(manager, exception, supplier_code="233")
+
+    assert view.support.data.calc_method == "precio_minimo"
+    assert view.derived.supplier_amount is None
+    with pytest.raises(InvalidInputError) as caught:
+        await service.create(manager, replace(exception, product_sku=None), supplier_code="233")
+    assert caught.value.field == "product_sku"
+    with pytest.raises(InvalidInputError) as caught:
+        await service.create(manager, replace(exception, supplier_value=D(0)), supplier_code="233")
+    assert caught.value.field == "supplier_value"
+    with pytest.raises(InvalidInputError, match="Valor apoyo"):
+        await service.create(manager, replace(exception, supplier_value=None), supplier_code="233")
+
+
+def test_the_form_asks_a_minimum_price_its_price_sku_and_unit() -> None:
+    method = fields.form_schema()["methods"]["precio_minimo"]
+
+    assert method["requires"] == ["supplier_value", "product_sku"]
+    assert method["requires_on_create"] == ["value_unit"]
+    assert "supported_margin_pct" not in method["shows"]
+
+
 def category_exception(**changes) -> SupportData:
     base = SupportData(
         kind="excepcion_margen",
@@ -552,7 +584,9 @@ async def test_any_type_may_carry_a_jdh_margin_exception(service, manager) -> No
 
     schema = fields.form_schema()
     for method, rule in schema["methods"].items():
-        assert "supported_margin_pct" in rule["shows"], method
+        # A «Precio mínimo autorizado» is itself the exception, in pesos (2026-12-16).
+        if method != "precio_minimo":
+            assert "supported_margin_pct" in rule["shows"], method
     # Required only in the exception itself.
     assert "supported_margin_pct" not in schema["methods"]["pct_costo"]["requires"]
     assert schema["methods"]["margen_minimo"]["requires"] == ["supported_margin_pct"]

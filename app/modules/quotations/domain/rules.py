@@ -34,7 +34,9 @@ from app.modules.order_validation.domain.rules import (
     LEVEL_LABELS,
     agreement_level,
     category_floor,
+    floor_price,
     pct,
+    price_floor_margin,
     required_margin,
     scope_of,
     share_of_cost,
@@ -57,6 +59,7 @@ from app.modules.quotations.domain.entities import (
     ValueTaxKey,
 )
 from app.modules.supplier_supports.domain.pricing import GUARANTEED_METHOD
+from app.modules.supplier_supports.domain.vocabulary import PRICE_FLOOR_METHOD
 
 ZERO = Decimal(0)
 ONE = Decimal(1)
@@ -64,7 +67,7 @@ HUNDRED = Decimal(100)
 MONEY = Decimal("0.0001")
 PESO = Decimal(1)
 RATIO = Decimal("0.000001")
-_TARGET_METHODS = ("margen_minimo", "puntos_margen")
+_TARGET_METHODS = ("margen_minimo", "puntos_margen", PRICE_FLOOR_METHOD)
 _LOCAL_SKU = re.compile(rf"^{re.escape(vocabulary.LOCAL_SKU_PREFIX)}([0-9]+)$", re.IGNORECASE)
 
 
@@ -402,7 +405,11 @@ def _applied(
     share: Decimal | None,
     required: Decimal | None,
     detail: str,
+    authorized: Decimal | None = None,
 ) -> AppliedSupport:
+    """The support as the line carries it. ``authorized`` is a minimum margin the support
+    sets other than its own JDH margin (a «Precio mínimo autorizado» as a margin)."""
+
     conditions = None
     if agreement.min_quantity is not None:
         conditions = f"Cantidad mínima {agreement.min_quantity.normalize():f}"
@@ -419,7 +426,9 @@ def _applied(
         needs_review=agreement.status == "pendiente_revision",
         valid_from=agreement.valid_from,
         valid_to=agreement.valid_to,
-        authorized_margin_pct=ratio(agreement.supported_margin_pct),
+        authorized_margin_pct=ratio(
+            authorized if authorized is not None else agreement.supported_margin_pct
+        ),
         guaranteed_margin_pct=(
             ratio(agreement.target_margin_pct)
             if agreement.calc_method == GUARANTEED_METHOD
@@ -442,15 +451,40 @@ def _fixed_guarantee(agreement: Agreement) -> bool:
     )
 
 
-def _target_floor(agreement: Agreement, product_target: Decimal | None) -> Decimal | None:
-    """Minimum margin an exception support authorizes (no money of the supplier)."""
+def _target_floor(
+    agreement: Agreement, product_target: Decimal | None, cost: Decimal | None = None
+) -> Decimal | None:
+    """Minimum margin an exception support authorizes (no money of the supplier).
+
+    A «Precio mínimo autorizado» (2026-12-16) is that price, per inventory unit, as a margin
+    over the line's cost: ``1 − cost / price``, so the line's minimum price is the price.
+    """
 
     if agreement.calc_method == "margen_minimo":
         return agreement.min_margin_pct
+    if agreement.calc_method == PRICE_FLOOR_METHOD:
+        return price_floor_margin(agreement, cost)
     base = agreement.list_margin_pct if agreement.list_margin_pct is not None else product_target
     if base is None or agreement.supplier_value is None:
         return None
     return base - agreement.supplier_value
+
+
+def _no_floor(agreement: Agreement) -> str:
+    """Why an exception sets no minimum on the line."""
+
+    if agreement.calc_method == PRICE_FLOOR_METHOD:
+        return "Sin costo o sin precio mínimo autorizado para calcular el mínimo"
+    return "Sin margen mínimo autorizado"
+
+
+def _floor_detail(agreement: Agreement, floor: Decimal) -> str:
+    """How an exception sets the line's minimum, as the screen shows it."""
+
+    price = floor_price(agreement)
+    if agreement.calc_method == PRICE_FLOOR_METHOD and price is not None:
+        return f"Precio mínimo autorizado {price:,.2f} por unidad (margen {pct(floor)})"
+    return f"Margen mínimo autorizado {pct(floor)}"
 
 
 def pick_support(
@@ -530,9 +564,9 @@ def pick_support(
             else:
                 money_supports.append((share, agreement, how))
         elif method in _TARGET_METHODS:
-            floor = _target_floor(agreement, product_target)
+            floor = _target_floor(agreement, product_target, cost)
             if floor is None:
-                candidates.append(_candidate(agreement, "Sin margen mínimo autorizado"))
+                candidates.append(_candidate(agreement, _no_floor(agreement)))
             else:
                 exceptions.append((floor, agreement))
         else:
@@ -555,7 +589,13 @@ def pick_support(
         return applied, tuple(candidates), tuple(dict.fromkeys(problems))
     if exceptions:
         floor, chosen = min(exceptions, key=lambda item: item[0])
-        applied = _applied(chosen, ZERO, ZERO, floor, f"Margen mínimo autorizado {pct(floor)}")
+        if chosen.calc_method == PRICE_FLOOR_METHOD:
+            # The price is the minimum; the optimal stays the list's (2026-12-16).
+            applied = _applied(
+                chosen, ZERO, ZERO, product_target, _floor_detail(chosen, floor), floor
+            )
+        else:
+            applied = _applied(chosen, ZERO, ZERO, floor, _floor_detail(chosen, floor))
         return applied, tuple(candidates), tuple(dict.fromkeys(problems))
     return None, tuple(candidates), tuple(dict.fromkeys(problems))
 
@@ -741,18 +781,19 @@ def pick_list_support(
             )
             options.append((option, agreement, share))
         elif method in _TARGET_METHODS:
-            floor = _target_floor(agreement, product_target)
+            floor = _target_floor(agreement, product_target, cost)
             if floor is None:
-                options.append(
-                    (replace(base, reason="Sin margen mínimo autorizado"), agreement, None)
-                )
+                options.append((replace(base, reason=_no_floor(agreement)), agreement, None))
                 continue
-            low, optimal = prices(ZERO, floor)
+            # A minimum price keeps the list's optimal (2026-12-16); a minimum margin is both.
+            by_price = method == PRICE_FLOOR_METHOD
+            required = product_target if by_price else floor
+            low, optimal = prices(ZERO, required, floor if by_price else None)
             option = replace(
                 base,
-                detail=f"Margen mínimo autorizado {pct(floor)}",
+                detail=_floor_detail(agreement, floor),
                 amount=ZERO,
-                required_margin_pct=ratio(floor),
+                required_margin_pct=ratio(required),
                 min_price=low,
                 optimal_price=optimal,
                 reason=reason,
@@ -783,8 +824,13 @@ def pick_list_support(
     applied: AppliedSupport | None = None
     if chosen is not None:
         option, agreement, share = chosen
+        authorized = (
+            _target_floor(agreement, product_target, cost)
+            if agreement.calc_method == PRICE_FLOOR_METHOD
+            else None
+        )
         applied = _applied(
-            agreement, option.amount, share, option.required_margin_pct, option.detail
+            agreement, option.amount, share, option.required_margin_pct, option.detail, authorized
         )
         if agreement.min_quantity is not None:
             problems.append("apoyo_condicionado")

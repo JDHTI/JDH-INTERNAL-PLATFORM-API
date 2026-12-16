@@ -44,7 +44,11 @@ from app.modules.supplier_supports.domain.pricing import (
     unit_amount,
 )
 from app.modules.supplier_supports.domain.validity import validity_on
-from app.modules.supplier_supports.domain.vocabulary import CATEGORY_METHOD, PROMO_WAREHOUSES
+from app.modules.supplier_supports.domain.vocabulary import (
+    CATEGORY_METHOD,
+    PRICE_FLOOR_METHOD,
+    PROMO_WAREHOUSES,
+)
 
 ONE = Decimal(1)
 ZERO = Decimal(0)
@@ -379,6 +383,29 @@ def share_of_cost(
     return _share_from_references(agreement)
 
 
+def floor_price(agreement: Agreement) -> Decimal | None:
+    """The price a «Precio mínimo autorizado» allows, per inventory unit (a box price ÷ the
+    pack factor); ``None`` for any other type or without a positive price."""
+
+    if agreement.calc_method != PRICE_FLOOR_METHOD:
+        return None
+    price = per_unit(agreement.supplier_value, agreement.value_unit, agreement.pack_factor)
+    return price if price is not None and price > ZERO else None
+
+
+def price_floor_margin(agreement: Agreement, cost: Decimal | None = None) -> Decimal | None:
+    """A «Precio mínimo autorizado» as a minimum margin (2026-12-16): ``1 − cost / price``,
+    with the line's cost per inventory unit (the quoter) or else the support's DWH cost (the
+    validator, whose file prices are not in inventory units). Selling at that margin is
+    selling at that price. ``None`` without a cost or a price."""
+
+    price = floor_price(agreement)
+    base = cost if cost is not None and cost > ZERO else agreement.dwh_unit_cost
+    if price is None or base is None or base <= ZERO:
+        return None
+    return ONE - base / price
+
+
 def price_at(cost: Decimal, margin: Decimal | None) -> Decimal | None:
     """``cost / (1 − margin)``, or ``None`` without a usable margin."""
 
@@ -666,6 +693,22 @@ def check(
             agreement.min_margin_pct,
             "Margen del pedido",
             "mínimo autorizado",
+        )
+    if method == PRICE_FLOOR_METHOD:
+        floor = price_floor_margin(agreement)
+        price = floor_price(agreement)
+        if floor is None or price is None:
+            return _outcome(
+                agreement,
+                "no_evaluable",
+                "Sin precio mínimo autorizado o sin costo del producto para compararlo",
+            )
+        return _compare(
+            agreement,
+            margin,
+            floor,
+            "Margen del pedido",
+            f"margen al precio mínimo autorizado {price:,.2f} por unidad",
         )
     if method == "puntos_margen":
         base = agreement.list_margin_pct

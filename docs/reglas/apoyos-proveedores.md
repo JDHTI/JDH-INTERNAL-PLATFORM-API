@@ -19,7 +19,8 @@ cambia cuando hay un apoyo.
     Precio Lista, $ Costo Apoyado y % Margen Garantizado.
   - **Actividad descuento temporal:** solo los cuatro primeros (% Apoyo en Costo, % Apoyo en
     Precio Lista, $ Apoyo en Costo y $ Apoyo en Precio Lista).
-  - **Excepción margen JDH:** solo Margen mínimo autorizado, sin dinero del proveedor.
+  - **Excepción margen JDH:** Margen mínimo autorizado, Margen mínimo por categoría y Precio
+    mínimo autorizado (2026-12-16), sin dinero del proveedor.
 - **Dónde aplica:** Maestro de apoyos › creación, edición y carga masiva; Cotizador, Validador
   de pedidos, Actualización de listas › apoyos que se aplican.
 - **Excepciones:**
@@ -282,6 +283,36 @@ cambia cuando hay un apoyo.
 - **Ejemplo:** cliente con 8 % en la categoría ASEO; un producto de ASEO con margen de lista 20 %,
   costo 3.000 y sin apoyo: precio mínimo 3.000 / 0,92 = 3.261 y precio sugerido 3.000 / 0,80 =
   3.750.
+- **Desde:** 2026-12-16.
+
+## Precio mínimo autorizado JDH {#apoyo-precio-minimo-autorizado}
+
+- **Qué hace:** es la versión en pesos de la Excepción margen mínimo autorizado. JDH autoriza
+  vender una referencia hasta un precio, sin IVA, sin dinero del proveedor.
+- **Dónde aplica:** Maestro de apoyos › creación, edición y carga masiva (clase Excepción margen
+  JDH, tipo Precio mínimo autorizado); Cotizador y Actualización de listas › precio mínimo de la
+  línea; Validador de pedidos › margen exigido de la línea.
+- **Cálculo:**
+  ```formula
+  precio autorizado por unidad = valor ÷ factor de empaque   (si se escribió por caja)
+  margen mínimo = 1 − costo ÷ precio autorizado
+  precio mínimo de la línea = precio autorizado
+  precio óptimo = el de lista (margen de lista del producto)
+  ```
+- **Excepciones:**
+  - Siempre es para una referencia (SKU) y el precio debe ser mayor que cero. La unidad del
+    valor (unidad o caja) es obligatoria.
+  - No lleva el margen «Excepción margen mínimo autorizado JDH»: la excepción es el precio.
+  - Como no trae dinero, solo aplica si ningún apoyo con dinero cubre la línea. Entre varias
+    excepciones (de margen o de precio) gana la que deja el mínimo más bajo.
+  - El costo es el de la línea en el cotizador y el costo del DWH del apoyo en el validador de
+    pedidos. Sin costo no se puede convertir a margen: en el cotizador queda como candidato y en
+    el validador sale «no evaluable».
+  - Validador de pedidos: la línea cumple si su margen alcanza el margen del precio autorizado,
+    que es lo mismo que venderla al precio autorizado o más.
+- **Ejemplo:** costo 3.000 y precio autorizado 3.400 por unidad: margen mínimo 1 − 3.000 / 3.400
+  = 11,76 %, precio mínimo 3.400; con margen de lista 20 % el precio óptimo es 3.750. Escrito por
+  caja de 12, el valor es 40.800.
 - **Desde:** 2026-12-16.
 
 ## Precio apoyado sugerido y margen recompuesto {#apoyo-precio-sugerido-y-margen-recompuesto}

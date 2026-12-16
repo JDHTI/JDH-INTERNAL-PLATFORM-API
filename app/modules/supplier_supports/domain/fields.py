@@ -619,12 +619,27 @@ METHOD_RULES: dict[str, MethodRule] = {
         "categoría, sin proveedor ni referencia. Es el margen mínimo de esos productos; el "
         "óptimo sigue siendo el del apoyo que aplique o, sin apoyo, el margen de lista.",
     ),
+    # 2026-12-16: the money version of «Margen mínimo autorizado», for one SKU.
+    "precio_minimo": MethodRule(
+        "money",
+        ("supplier_value", "product_sku"),
+        ("pack_factor", "value_unit"),
+        "Excepción JDH en precio: el precio más bajo al que se puede vender esa referencia, "
+        "sin IVA, por unidad o por caja. No usa plata del proveedor. Es el precio mínimo de la "
+        "línea; el óptimo sigue siendo el precio de lista.",
+        "Precio mínimo autorizado",
+    ),
 }
 # A support of any type may carry a JDH margin exception, and the creation form asks it with
 # every type (Daniel, 2026-12-07); before, only the Excepción margen JDH showed it.
 JDH_EXCEPTION_FIELD = "supported_margin_pct"
+# A «Precio mínimo autorizado» is itself the exception, in pesos: no JDH margin besides.
 METHOD_RULES = {
-    name: replace(rule, shows=tuple(dict.fromkeys((*rule.shows, JDH_EXCEPTION_FIELD))))
+    name: (
+        rule
+        if name == vocabulary.PRICE_FLOOR_METHOD
+        else replace(rule, shows=tuple(dict.fromkeys((*rule.shows, JDH_EXCEPTION_FIELD))))
+    )
     for name, rule in METHOD_RULES.items()
 }
 
