@@ -49,6 +49,9 @@ def _item(model: InternalSupportRequestItemModel) -> RequestItem:
         support_id=model.support_id,
         target_margin_pct=model.target_margin_pct,
         base_support_id=model.base_support_id,
+        mode=model.mode or "margen",
+        requested_price=model.requested_price,
+        approved_price=model.approved_price,
     )
 
 
@@ -209,6 +212,8 @@ class SqlAlchemyInternalRequestRepository:
                     requested_margin_pct=item.requested_margin_pct,
                     target_margin_pct=item.target_margin_pct,
                     base_support_id=item.base_support_id,
+                    mode=item.mode,
+                    requested_price=item.requested_price,
                 )
                 for index, item in enumerate(request.items)
             ]
@@ -311,7 +316,7 @@ class SqlAlchemyInternalRequestRepository:
             trace = Trace("solicitud_interna")
             created: dict[str, Any] = {}
             for sku, data in approval.supports.items():
-                if approval.margins.get(sku) is None:
+                if not approval.approved(sku):
                     continue
                 support = new_support_model(uuid4(), data, actor, now, trace)
                 support.internal_request_id = model.id
@@ -321,6 +326,7 @@ class SqlAlchemyInternalRequestRepository:
             await session.flush()
             for item in items:
                 item.approved_margin_pct = approval.margins.get(item.sku)
+                item.approved_price = approval.prices.get(item.sku)
                 support = created.get(item.sku)
                 item.support_id = support.id if support is not None else None
             supports = list(created.values())
@@ -361,7 +367,9 @@ class SqlAlchemyInternalRequestRepository:
         async with self.database.session_factory() as session:
             rows = (
                 await session.execute(
-                    select(I.sku, R.id, R.status, R.decision, I.approved_margin_pct)
+                    select(
+                        I.sku, R.id, R.status, R.decision, I.approved_margin_pct, I.approved_price
+                    )
                     .join(R, R.id == I.request_id)
                     .where(R.quotation_id == quotation_id)
                     .distinct(I.sku)
@@ -369,8 +377,8 @@ class SqlAlchemyInternalRequestRepository:
                 )
             ).all()
         return {
-            sku: RequestRef(request_id, status, decision, approved)
-            for sku, request_id, status, decision, approved in rows
+            sku: RequestRef(request_id, status, decision, approved, price)
+            for sku, request_id, status, decision, approved, price in rows
         }
 
 

@@ -150,6 +150,33 @@ margen JDH en los precios está en [Apoyos de proveedores](apoyos-proveedores.md
   20 % ni 22 %.
 - **Desde:** 2026-11-18. Decisión de BI: solo se pide un margen menor que el actual.
 
+## Apoyo interno: precio mínimo autorizado JDH {#apoyo-interno-precio-jdh}
+
+- **Qué hace:** en la misma solicitud de excepción JDH, cada referencia pide un margen o un
+  precio. Con precio, el comercial escribe el precio por unidad, sin IVA, y al aprobarlo se crea un
+  [Precio mínimo autorizado](apoyos-proveedores.md#apoyo-precio-minimo-autorizado) en lugar de un
+  Margen mínimo autorizado.
+- **Dónde aplica:** Cotizador › pedir apoyo; Excepciones de margen › nueva solicitud y decisión.
+- **Cálculo:**
+  ```formula
+  margen que deja el precio = 1 − costo de la línea ÷ precio pedido
+  margen que deja el precio < margen actual del producto para el cliente
+  ```
+- **Excepciones:**
+  - El precio debe ser mayor que cero. Es por unidad de inventario, igual que el precio de la
+    línea del cotizador.
+  - Desde la cotización se conoce el costo de la línea, así que el precio debe dejar un margen
+    menor que el actual (estar por debajo del precio de lista). Desde la bandeja, sin cotización,
+    no hay costo: el precio no se compara y lo revisa quien aprueba.
+  - Quien aprueba puede cambiar el precio, pero una referencia que pidió precio se aprueba con
+    precio y una que pidió margen, con margen.
+  - La solicitud de margen proveedor solo pide márgenes.
+  - Al aprobarlo, la línea del cotizador queda con precio mínimo = precio aprobado y precio óptimo
+    = el de lista.
+- **Ejemplo:** costo 80 y margen actual 20 % (precio de lista 100): se puede pedir 95 (deja 15,79 %),
+  no 100 ni 120.
+- **Desde:** 2026-12-16.
+
 ## Apoyo interno: solicitud de margen proveedor {#apoyo-interno-margen-proveedor}
 
 - **Qué hace:** pide para el cliente un mínimo del proveedor más bajo en una referencia cubierta

@@ -507,6 +507,17 @@ class InternalSupportRequestItemModel(Base):
             "approved_margin_pct IS NULL OR (approved_margin_pct > -1 AND approved_margin_pct < 1)",
             name="ck_internal_support_request_items_approved",
         ),
+        # Each SKU asks a margin or a price (2026-12-16); a price item keeps the margin its
+        # price leaves when the cost is known.
+        CheckConstraint(
+            "(mode = 'margen' AND requested_margin_pct IS NOT NULL) OR "
+            "(mode = 'precio' AND requested_price > 0)",
+            name="ck_internal_support_request_items_mode",
+        ),
+        CheckConstraint(
+            "approved_price IS NULL OR approved_price > 0",
+            name="ck_internal_support_request_items_approved_price",
+        ),
         Index("ix_internal_support_request_items_request", "request_id", "position"),
     )
 
@@ -524,8 +535,14 @@ class InternalSupportRequestItemModel(Base):
     quoted_price: Mapped[Decimal | None] = mapped_column(Numeric(18, 4))
     margin_pct: Mapped[Decimal | None] = mapped_column(Numeric(10, 6))
     min_margin_pct: Mapped[Decimal | None] = mapped_column(Numeric(10, 6))
-    requested_margin_pct: Mapped[Decimal] = mapped_column(Numeric(10, 6), nullable=False)
+    # A price item without a known cost has no margin (0131).
+    requested_margin_pct: Mapped[Decimal | None] = mapped_column(Numeric(10, 6))
     approved_margin_pct: Mapped[Decimal | None] = mapped_column(Numeric(10, 6))
+    # ``margen`` or ``precio`` (0131): what the SKU asks; a price is per inventory unit,
+    # without IVA, and approving it creates a «Precio mínimo autorizado».
+    mode: Mapped[str] = mapped_column(Text, nullable=False, server_default="margen")
+    requested_price: Mapped[Decimal | None] = mapped_column(Numeric(18, 4))
+    approved_price: Mapped[Decimal | None] = mapped_column(Numeric(18, 4))
     support_id: Mapped[uuid.UUID | None] = mapped_column(
         UUID(as_uuid=True), ForeignKey("supplier_supports.id", ondelete="SET NULL")
     )

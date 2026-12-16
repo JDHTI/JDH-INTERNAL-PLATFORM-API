@@ -35,7 +35,7 @@ before 2026-12-16) BI decides, as before.
 from __future__ import annotations
 
 from collections.abc import Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import date, datetime
 from decimal import Decimal
 from typing import Protocol
@@ -48,6 +48,9 @@ PENDING, APPROVED, REJECTED = "pendiente", "aprobada", "rechazada"
 FOR_GOOD, ONCE = "persistente", "unica_vez"
 JDH_KIND, SUPPLIER_KIND = "jdh", "proveedor"
 KINDS = (JDH_KIND, SUPPLIER_KIND)
+# What each SKU of a request asks (2026-12-16): a margin or a price.
+MARGIN_ITEM, PRICE_ITEM = "margen", "precio"
+ITEM_MODES = (MARGIN_ITEM, PRICE_ITEM)
 MAX_ITEMS = 200
 
 
@@ -91,10 +94,16 @@ class Approver:
 
 @dataclass(frozen=True)
 class RequestItem:
-    """One SKU of a request: the quotation line as it was, the margin asked and the decision."""
+    """One SKU of a request: the quotation line as it was, what it asks and the decision.
+
+    ``mode`` (2026-12-16): ``margen`` asks ``requested_margin_pct``; ``precio`` asks
+    ``requested_price``, per inventory unit and without IVA, and ``requested_margin_pct`` is the
+    margin that price leaves when the cost is known. Approving a price creates a «Precio mínimo
+    autorizado».
+    """
 
     sku: str
-    requested_margin_pct: Decimal
+    requested_margin_pct: Decimal | None
     description: str | None = None
     unit: str | None = None
     cost: Decimal | None = None
@@ -110,6 +119,19 @@ class RequestItem:
     target_margin_pct: Decimal | None = None
     # A supplier request: the % Margen Garantizado it lowers (approving copies it).
     base_support_id: UUID | None = None
+    mode: str = "margen"
+    requested_price: Decimal | None = None
+    approved_price: Decimal | None = None
+
+
+@dataclass(frozen=True)
+class AskedItem:
+    """What a caller asks for one SKU: a margin (a fraction) or a price per unit."""
+
+    sku: str
+    mode: str = "margen"
+    margin_pct: Decimal | None = None
+    price: Decimal | None = None
 
 
 @dataclass(frozen=True)
@@ -175,6 +197,7 @@ class RequestRef:
     status: str
     decision: str | None
     approved_margin_pct: Decimal | None
+    approved_price: Decimal | None = None
 
 
 @dataclass(frozen=True)
@@ -220,6 +243,13 @@ class Approval:
     note: str | None
     margins: Mapping[str, Decimal]
     supports: Mapping[str, SupportData]
+    # The prices approved for the SKUs that asked a price (2026-12-16).
+    prices: Mapping[str, Decimal] = field(default_factory=dict)
+
+    def approved(self, sku: str) -> bool:
+        """Whether the SKU was approved, by margin or by price."""
+
+        return sku in self.margins or sku in self.prices
 
 
 class QuotationAccess(Protocol):
@@ -300,6 +330,10 @@ class InternalRequestRepository(Protocol):
 __all__ = [
     "APPROVED",
     "FOR_GOOD",
+    "ITEM_MODES",
+    "MARGIN_ITEM",
+    "PRICE_ITEM",
+    "AskedItem",
     "JDH_KIND",
     "KINDS",
     "MAX_ITEMS",

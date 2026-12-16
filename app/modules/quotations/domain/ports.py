@@ -414,6 +414,7 @@ class SupportRequestRef(Protocol):
     status: str
     decision: str | None
     approved_margin_pct: Any
+    approved_price: Any
 
 
 class SupportRequestLinks(Protocol):

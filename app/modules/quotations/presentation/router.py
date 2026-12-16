@@ -516,6 +516,8 @@ class SupportRequestRefResponse(BaseModel):
     status: Literal["pendiente", "aprobada", "rechazada"]
     decision: Literal["persistente", "unica_vez"] | None
     approved_margin_pct: Decimal | None
+    # A SKU that asked a price (2026-12-16): the price approved, per unit without IVA.
+    approved_price: Decimal | None = None
 
 
 class LineResponse(BaseModel):
@@ -846,6 +848,7 @@ def _request_ref(item: Any) -> SupportRequestRefResponse | None:
         status=item.status,
         decision=item.decision,
         approved_margin_pct=item.approved_margin_pct,
+        approved_price=getattr(item, "approved_price", None),
     )
 
 

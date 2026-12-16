@@ -16,6 +16,7 @@ from fastapi import APIRouter, Depends, File, Form, Query, Response, UploadFile,
 from pydantic import BaseModel, Field
 
 from app.app_container import ApplicationContainer
+from app.core.errors import InvalidInputError
 from app.modules.areas.presentation.dependencies import require_permission
 from app.modules.commercial_masters.domain.margins import MARGIN_LABELS
 from app.modules.identity.domain.principal import Principal
@@ -32,6 +33,7 @@ from app.modules.supplier_supports.domain.attachments import FileUpload, Request
 from app.modules.supplier_supports.domain.internal_requests import (
     MAX_ITEMS,
     Approver,
+    AskedItem,
     InternalRequest,
     kind_label,
 )
@@ -58,10 +60,26 @@ Decision = Literal["persistente", "unica_vez"]
 Kind = Literal["jdh", "proveedor"]
 
 
+ItemMode = Literal["margen", "precio"]
+
+
 class RequestItemBody(BaseModel):
+    """One SKU: ``margen`` asks ``requested_margin_pct``; ``precio`` (JDH only, 2026-12-16)
+    asks ``requested_price``, per inventory unit and without IVA."""
+
     sku: str = Field(min_length=1, max_length=50)
+    mode: ItemMode = "margen"
     # 0 ≤ margin < 1 for JDH; a supplier's minimum may be negative (-1 < margin).
-    requested_margin_pct: Decimal = Field(gt=-1, lt=1)
+    requested_margin_pct: Decimal | None = Field(default=None, gt=-1, lt=1)
+    requested_price: Decimal | None = Field(default=None, gt=0)
+
+    def asked(self) -> AskedItem:
+        return AskedItem(
+            self.sku,
+            self.mode,
+            margin_pct=self.requested_margin_pct,
+            price=self.requested_price,
+        )
 
 
 class CreateRequestBody(BaseModel):
@@ -138,9 +156,19 @@ class TargetMarginsResponse(BaseModel):
 
 
 class ApproveItemBody(BaseModel):
+    """What is approved for one SKU: its margin, or its price for a SKU that asked a price."""
+
     sku: str = Field(min_length=1, max_length=50)
     # A supplier request may approve a negative minimum; the service checks each kind.
-    approved_margin_pct: Decimal = Field(gt=-1, lt=1)
+    approved_margin_pct: Decimal | None = Field(default=None, gt=-1, lt=1)
+    approved_price: Decimal | None = Field(default=None, gt=0)
+
+    def approved(self) -> AskedItem:
+        if self.approved_price is not None:
+            return AskedItem(self.sku, "precio", price=self.approved_price)
+        if self.approved_margin_pct is None:
+            raise InvalidInputError(f"Escribe el margen o el precio aprobado de {self.sku}")
+        return AskedItem(self.sku, "margen", margin_pct=self.approved_margin_pct)
 
 
 class ApproveBody(BaseModel):
@@ -173,9 +201,15 @@ class RequestItemResponse(BaseModel):
     # The product's current (optimal) margin for the customer when it was asked; in a
     # supplier request, the supplier's minimum in force (the margin asked is under it).
     target_margin_pct: Decimal | None = None
-    requested_margin_pct: Decimal
+    # ``margen`` or ``precio`` (2026-12-16).
+    mode: ItemMode = "margen"
+    # A price item: the margin its price leaves over the cost, null without a cost.
+    requested_margin_pct: Decimal | None
+    # A price item: the price asked, per inventory unit and without IVA.
+    requested_price: Decimal | None = None
     # Null when that SKU was not approved.
     approved_margin_pct: Decimal | None
+    approved_price: Decimal | None = None
     # The support created for it.
     support_id: UUID | None
     # A supplier request: the % Margen Garantizado it lowers.
@@ -272,8 +306,11 @@ def _response(request: InternalRequest, can_decide: bool = False) -> InternalReq
                 margin_pct=item.margin_pct,
                 min_margin_pct=item.min_margin_pct,
                 target_margin_pct=item.target_margin_pct,
+                mode=item.mode,  # type: ignore[arg-type]
                 requested_margin_pct=item.requested_margin_pct,
+                requested_price=item.requested_price,
                 approved_margin_pct=item.approved_margin_pct,
+                approved_price=item.approved_price,
                 support_id=item.support_id,
                 base_support_id=item.base_support_id,
             )
@@ -313,7 +350,7 @@ async def create_request(
             requested_for=body.requested_for,
             agreed_with=body.agreed_with,
             reason=body.reason,
-            items=[(item.sku, item.requested_margin_pct) for item in body.items],
+            items=[item.asked() for item in body.items],
             approver_code=body.approver_code,
         )
     )
@@ -396,7 +433,7 @@ async def create_direct_request(
             requested_for=body.requested_for,
             agreed_with=body.agreed_with,
             reason=body.reason,
-            items=[(item.sku, item.requested_margin_pct) for item in body.items],
+            items=[item.asked() for item in body.items],
             approver_code=body.approver_code,
         )
     )
@@ -478,7 +515,7 @@ async def approve_request(
             valid_from=body.valid_from,
             valid_to=body.valid_to,
             note=body.note,
-            items=[(item.sku, item.approved_margin_pct) for item in body.items],
+            items=[item.approved() for item in body.items],
         )
     )
 
