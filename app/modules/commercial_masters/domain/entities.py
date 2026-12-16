@@ -194,6 +194,22 @@ class ProductFilterOptions:
 
 
 @dataclass(frozen=True)
+class BillingCenterOption:
+    """A C.O. de facturación of the customers: its code and name."""
+
+    code: str
+    name: str | None
+
+
+@dataclass(frozen=True)
+class CustomerFilterOptions:
+    """What the customer master's dropdowns offer: channels and C.O. de facturación."""
+
+    channels: list[str]
+    billing_centers: list[BillingCenterOption]
+
+
+@dataclass(frozen=True)
 class ProductRef:
     """The few product fields a support needs to link and display."""
 

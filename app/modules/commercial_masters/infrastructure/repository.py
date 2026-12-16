@@ -14,9 +14,11 @@ from sqlalchemy.dialects.postgresql import insert
 from app.infrastructure.database import Base, Database
 from app.modules.commercial_masters.domain.employee_prices import EmployeePriceProduct
 from app.modules.commercial_masters.domain.entities import (
+    BillingCenterOption,
     CommercialSupplier,
     CommercialSupplierNit,
     Customer,
+    CustomerFilterOptions,
     CustomerRef,
     LegalSupplier,
     Page,
@@ -530,8 +532,12 @@ class SqlAlchemyCommercialMasterRepository:
         is_active: bool | None,
         page: int,
         size: int,
+        *,
+        billing_center_code: str | None = None,
+        salesperson: str | None = None,
     ) -> Page[Customer]:
-        """Page customers by text, NIT, channel, unit and group."""
+        """Page customers by text, NIT, channel, unit, group, C.O. de facturación (its code) and
+        salesperson (words of the name, in any order, accents ignored)."""
 
         conditions = []
         if query:
@@ -566,6 +572,14 @@ class SqlAlchemyCommercialMasterRepository:
             conditions.append(CustomerModel.business_unit == business_unit)
         if business_group:
             conditions.append(CustomerModel.business_group == business_group)
+        if billing_center_code:
+            conditions.append(CustomerModel.billing_center_code == billing_center_code)
+        if salesperson:
+            seller = func.translate(
+                func.lower(CustomerModel.salesperson_name), "áéíóúüñ", "aeiouun"
+            )
+            for token in salesperson.lower().translate(str.maketrans("áéíóúüñ", "aeiouun")).split():
+                conditions.append(seller.contains(token, autoescape=True))
         if is_active is not None:
             conditions.append(CustomerModel.is_active.is_(is_active))
         select_rows = (
@@ -586,7 +600,7 @@ class SqlAlchemyCommercialMasterRepository:
         self,
         query: str | None,
         brand: str | None,
-        category: str | None,
+        category: str | Sequence[str] | None,
         commercial_supplier_code: str | None,
         is_active: bool | None,
         page: int,
@@ -595,8 +609,8 @@ class SqlAlchemyCommercialMasterRepository:
         *,
         has_consumption_tax: bool | None = None,
     ) -> Page[Product]:
-        """Page products by text/SKU, brand, category, commercial supplier, margin and liquor
-        consumption tax, each with the name of its commercial supplier."""
+        """Page products by text/SKU, brand, categories (any of them), commercial supplier,
+        margin and liquor consumption tax, each with the name of its commercial supplier."""
 
         conditions = []
         if query:
@@ -608,8 +622,9 @@ class SqlAlchemyCommercialMasterRepository:
             )
         if brand:
             conditions.append(ProductModel.brand == brand)
-        if category:
-            conditions.append(ProductModel.category == category)
+        categories = [category] if isinstance(category, str) else list(category or ())
+        if categories:
+            conditions.append(ProductModel.category.in_(categories))
         if commercial_supplier_code:
             conditions.append(ProductModel.commercial_supplier_code == commercial_supplier_code)
         if is_active is not None:
@@ -669,6 +684,44 @@ class SqlAlchemyCommercialMasterRepository:
             key=lambda item: (item.name is None, (item.name or "").casefold(), item.code),
         )
         return ProductFilterOptions(suppliers=options, categories=list(categories))
+
+    async def customer_options(self) -> CustomerFilterOptions:
+        """Distinct non-empty channels and C.O. de facturación (code and name) of the
+        customers, for the customer master's dropdowns."""
+
+        async with self.database.session_factory() as session:
+            channels = (
+                (
+                    await session.execute(
+                        select(CustomerModel.channel)
+                        .distinct()
+                        .where(
+                            CustomerModel.channel.is_not(None),
+                            func.trim(CustomerModel.channel) != "",
+                        )
+                        .order_by(CustomerModel.channel)
+                    )
+                )
+                .scalars()
+                .all()
+            )
+            centers = (
+                await session.execute(
+                    select(
+                        CustomerModel.billing_center_code, func.max(CustomerModel.billing_center)
+                    )
+                    .where(
+                        CustomerModel.billing_center_code.is_not(None),
+                        func.trim(CustomerModel.billing_center_code) != "",
+                    )
+                    .group_by(CustomerModel.billing_center_code)
+                    .order_by(CustomerModel.billing_center_code)
+                )
+            ).all()
+        return CustomerFilterOptions(
+            channels=list(channels),
+            billing_centers=[BillingCenterOption(code=code, name=name) for code, name in centers],
+        )
 
     async def _supplier_name(self, session: Any, code: str | None) -> str | None:
         if not code:

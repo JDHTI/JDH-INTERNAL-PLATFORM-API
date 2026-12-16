@@ -105,7 +105,7 @@ async def test_listed_products_carry_the_supplier_name_and_vat() -> None:
         "LEFT OUTER JOIN commercial_suppliers ON commercial_suppliers.code = "
         "products.commercial_supplier_code" in query
     )
-    assert "products.category = 'ASEO'" in query
+    assert "products.category IN ('ASEO')" in query
     assert "products.commercial_supplier_code = '233'" in query
     first, second = page.items
     assert first.commercial_supplier_name == "FAMILIA SANCELA"

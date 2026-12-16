@@ -13,6 +13,7 @@ from app.core.errors import ForbiddenError, InvalidInputError, NotFoundError
 from app.modules.commercial_masters.domain.entities import (
     CommercialSupplier,
     Customer,
+    CustomerFilterOptions,
     CustomerRef,
     LegalSupplier,
     Page,
@@ -124,6 +125,13 @@ def _same_tax(left: Decimal | str | None, right: Decimal | str | None) -> bool:
 
 def _term(value: str | None) -> str | None:
     return " ".join(value.split()) or None if value else None
+
+
+def _categories(value: str | Sequence[str] | None) -> list[str]:
+    """The categories asked for (one or several), cleaned and without repeats."""
+
+    values = [value] if isinstance(value, str) else list(value or ())
+    return list(dict.fromkeys(term for item in values if (term := _term(item))))
 
 
 def _bounds(page: int, size: int) -> None:
@@ -244,8 +252,12 @@ class CommercialMasterService:
         is_active: bool | None,
         page: int,
         size: int,
+        *,
+        billing_center_code: str | None = None,
+        salesperson: str | None = None,
     ) -> Page[Customer]:
-        """Page customers by text, NIT, channel, business unit and group."""
+        """Page customers by text, NIT, channel, business unit, group, C.O. de facturación
+        (its code) and salesperson (words of the name)."""
 
         _bounds(page, size)
         return await self.repository.list_customers(
@@ -257,13 +269,20 @@ class CommercialMasterService:
             is_active,
             page,
             size,
+            billing_center_code=_term(billing_center_code),
+            salesperson=_term(salesperson),
         )
+
+    async def customer_options(self) -> CustomerFilterOptions:
+        """The channels and C.O. de facturación present in the customers (dropdowns)."""
+
+        return await self.repository.customer_options()
 
     async def list_products(
         self,
         query: str | None,
         brand: str | None,
-        category: str | None,
+        category: str | Sequence[str] | None,
         commercial_supplier_code: str | None,
         is_active: bool | None,
         page: int,
@@ -282,7 +301,7 @@ class CommercialMasterService:
         return await self.repository.list_products(
             _term(query),
             _term(brand),
-            _term(category),
+            _categories(category),
             _term(commercial_supplier_code),
             is_active,
             page,

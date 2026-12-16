@@ -14,6 +14,7 @@ from app.modules.commercial_masters.domain.employee_prices import (
 from app.modules.commercial_masters.domain.entities import (
     CommercialSupplier,
     Customer,
+    CustomerFilterOptions,
     CustomerRef,
     LegalSupplier,
     Page,
@@ -128,13 +129,18 @@ class CommercialMasterRepository(Protocol):
         is_active: bool | None,
         page: int,
         size: int,
+        *,
+        billing_center_code: str | None = None,
+        salesperson: str | None = None,
     ) -> Page[Customer]: ...
+
+    async def customer_options(self) -> CustomerFilterOptions: ...
 
     async def list_products(
         self,
         query: str | None,
         brand: str | None,
-        category: str | None,
+        category: str | Sequence[str] | None,
         commercial_supplier_code: str | None,
         is_active: bool | None,
         page: int,

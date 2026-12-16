@@ -122,7 +122,7 @@ def test_products_filter_by_consumption_tax_supplier_and_category(api) -> None:
     )
 
     assert response.status_code == 200
-    assert repo.calls[-1][3:5] == ("LICORES", "233") and repo.calls[-1][9] is True
+    assert repo.calls[-1][3:5] == (["LICORES"], "233") and repo.calls[-1][9] is True
     assert (
         client.get(f"{BASE}/products", params={"has_consumption_tax": "false"}).status_code == 200
     )

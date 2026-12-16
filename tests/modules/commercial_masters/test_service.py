@@ -13,7 +13,9 @@ from app.modules.commercial_masters.application.service import (
     LiquorTax,
 )
 from app.modules.commercial_masters.domain.entities import (
+    BillingCenterOption,
     CommercialSupplier,
+    CustomerFilterOptions,
     Page,
     Product,
     ProductFilterOptions,
@@ -66,9 +68,15 @@ class Repo:
         self.supplier = CommercialSupplier(uuid4(), "233", "FAMILIA SANCELA", True, 675, 241, None)
         self.products = {"7244": product("7244"), "1569": product("1569")}
 
-    async def list_customers(self, *args):
+    async def list_customers(self, *args, billing_center_code=None, salesperson=None):
         self.calls.append(("customers", *args))
+        self.customer_filters = (billing_center_code, salesperson)
         return Page([], 0, args[6], args[7])
+
+    async def customer_options(self):
+        return CustomerFilterOptions(
+            channels=["HOTELES Y CLUBES"], billing_centers=[BillingCenterOption("001", "ANTIOQUIA")]
+        )
 
     async def list_commercial_suppliers(self, query, is_active, page, size):
         self.calls.append(("suppliers", query, is_active, page, size))
@@ -200,8 +208,35 @@ async def test_the_consumption_tax_filter_reaches_the_repository(service, repo) 
     await service.list_products(None, None, None, None, None, 1, 50, has_consumption_tax=True)
     await service.list_products(None, None, None, None, None, 1, 50, has_consumption_tax=False)
 
-    assert repo.calls[0][3:5] == ("LICORES", "233") and repo.calls[0][9] is None
+    assert repo.calls[0][3:5] == (["LICORES"], "233") and repo.calls[0][9] is None
     assert repo.calls[1][9] is True and repo.calls[2][9] is False
+
+
+async def test_several_categories_reach_the_repository(service, repo) -> None:
+    await service.list_products(None, None, [" ASEO ", "LICORES", "ASEO", " "], None, None, 1, 50)
+    await service.list_products(None, None, None, None, None, 1, 50)
+
+    assert repo.calls[0][3] == ["ASEO", "LICORES"]
+    assert repo.calls[1][3] == []
+
+
+async def test_the_customer_co_and_salesperson_filters_reach_the_repository(service, repo) -> None:
+    await service.list_customers(
+        None,
+        None,
+        None,
+        None,
+        None,
+        None,
+        1,
+        50,
+        billing_center_code=" 001 ",
+        salesperson=" juan  ",
+    )
+
+    assert repo.customer_filters == ("001", "juan")
+    options = await service.customer_options()
+    assert options.billing_centers[0].code == "001" and options.channels == ["HOTELES Y CLUBES"]
 
 
 async def test_the_product_options_come_from_the_repository(service) -> None:
