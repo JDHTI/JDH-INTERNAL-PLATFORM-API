@@ -576,6 +576,11 @@ class MasterLookup:
 
         return await self.repository.products_by_sku(list(dict.fromkeys(skus)))
 
+    async def product_categories(self) -> list[str]:
+        """The categories present in the products, sorted."""
+
+        return (await self.repository.product_options()).categories
+
     async def search_products(self, query: str, limit: int) -> list[ProductRef]:
         """Active products whose SKU is the text or whose description contains it."""
 

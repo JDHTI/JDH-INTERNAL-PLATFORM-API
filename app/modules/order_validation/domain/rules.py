@@ -44,7 +44,7 @@ from app.modules.supplier_supports.domain.pricing import (
     unit_amount,
 )
 from app.modules.supplier_supports.domain.validity import validity_on
-from app.modules.supplier_supports.domain.vocabulary import PROMO_WAREHOUSES
+from app.modules.supplier_supports.domain.vocabulary import CATEGORY_METHOD, PROMO_WAREHOUSES
 
 ONE = Decimal(1)
 ZERO = Decimal(0)
@@ -273,6 +273,11 @@ def scope_of(
         # branch quoted or sold to, empty for the NIT as a whole (the order file has none).
         return OUT_OF_SCOPE
     if agreement.product_sku and agreement.product_sku != line.sku:
+        return OUT_OF_SCOPE
+    if agreement.product_category and _label(agreement.product_category) != _label(
+        line.category or ""
+    ):
+        # A margin exception by category covers only the products of its category.
         return OUT_OF_SCOPE
     if agreement.warehouse and _label(agreement.warehouse) != _label(line.warehouse or ""):
         return OUT_OF_SCOPE
@@ -832,6 +837,9 @@ def decide(
     """
 
     reference, basis = reference_margin(line, customer, product)
+    if product is not None and product.category and line.category is None:
+        # The file has no category: the products master's says which category exception applies.
+        line = replace(line, category=product.category)
     result = _decide(line, agreements, customer, reference, basis, today, inventory, full_support)
     owed = product.liquor_tax if product and product.liquor_tax and product.liquor_tax > 0 else None
     carried = line.liquor_tax_value is not None and line.liquor_tax_value > 0
@@ -942,10 +950,22 @@ def _decide(
         for item in agreements
     ]
     held = badly_set_discount(line, scopes, today)
+    by_category = [
+        item for item, scope in scopes if scope == APPLIES and item.calc_method == CATEGORY_METHOD
+    ]
     applicable = most_specific(
-        (item for item, scope in scopes if scope == APPLIES), agreement_level
+        (
+            item
+            for item, scope in scopes
+            if scope == APPLIES and item.calc_method != CATEGORY_METHOD
+        ),
+        agreement_level,
     )
-    out_of_date = [item for item, scope in scopes if scope == OUT_OF_DATE]
+    out_of_date = [
+        item
+        for item, scope in scopes
+        if scope == OUT_OF_DATE and item.calc_method != CATEGORY_METHOD
+    ]
     checks = tuple(check(item, line, reference, full_support) for item in applicable)
     label = _BASIS_LABEL.get(basis or "", "margen del producto")
 
@@ -959,6 +979,10 @@ def _decide(
             required_margin_pct=_round(reference),
             checks=checks,
         )
+
+    floor = category_floor(by_category)
+    if floor is not None:
+        return _by_category(line, floor, checks)
 
     # A support without effect ($0) never releases a line: the line stands on its own margin.
     effective_checks = [item for item in checks if not item.no_effect]
@@ -1017,6 +1041,57 @@ def _decide(
         effective_margin_pct=_round(line.margin_pct),
         required_margin_pct=_round(reference),
     )
+
+
+def category_floor(agreements: Sequence[Agreement]) -> Agreement | None:
+    """The margin exception by category that sets a line's floor: among the ones in force for
+    the customer and the product's category (not in review, with a margin), the most specific
+    customer level and then the lowest margin."""
+
+    usable = [
+        item
+        for item in agreements
+        if item.calc_method == CATEGORY_METHOD
+        and item.status != "pendiente_revision"
+        and item.min_margin_pct is not None
+    ]
+    if not usable:
+        return None
+    top = max(agreement_level(item) for item in usable)
+    return min(
+        (item for item in usable if agreement_level(item) == top),
+        key=lambda item: item.min_margin_pct,  # type: ignore[arg-type, return-value]
+    )
+
+
+def _by_category(
+    line: OrderLine, exception: Agreement, checks: tuple[AgreementCheck, ...]
+) -> LineResult:
+    """A line covered by a margin exception by category (2026-12-16): the exception is its
+    minimum margin, whatever the product's or a support's. The line's margin counts the money
+    of a support with money that decided it (not in review); otherwise it is the file's.
+    """
+
+    floor = exception.min_margin_pct
+    assert floor is not None  # category_floor only returns exceptions with a margin
+    with_money = [
+        item.effective_margin_pct
+        for item in checks
+        if item.calc_method in AMOUNT_METHODS
+        and not item.needs_review
+        and not item.no_effect
+        and item.outcome in ("cumple", "no_cumple")
+        and item.effective_margin_pct is not None
+    ]
+    margin = max(with_money) if with_money else line.margin_pct
+    assert margin is not None  # _decide returns earlier without a margin
+    what = "Margen del pedido con apoyo" if with_money else "Margen del pedido"
+    target = f"mínimo por categoría {exception.product_category}"
+    found = _compare(exception, margin, floor, what, target, _peso_slack(line, floor))
+    all_checks = (*checks, found)
+    if found.outcome == "cumple":
+        return _result(vocabulary.READY, "cumple_con_apoyo", found.detail, found, all_checks)
+    return _result(vocabulary.PENDING, "no_cumple_acuerdo", found.detail, found, all_checks)
 
 
 def _result(

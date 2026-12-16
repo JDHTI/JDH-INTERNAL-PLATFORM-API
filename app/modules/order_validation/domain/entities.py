@@ -43,6 +43,9 @@ class OrderLine:
     # the file writes points, as with the margin. SIESA's margin is taken on the price net of it.
     discount_pct: Decimal | None = None
     problems: tuple[str, ...] = ()
+    # The product's category in the products master (not in the file): a margin exception by
+    # category covers the line only when it matches.
+    category: str | None = None
 
 
 @dataclass(frozen=True)
@@ -97,11 +100,15 @@ class Agreement:
     supplier_min_margin_pct: Decimal | None = None
     customer_group: str | None = None
     promo_warehouses: bool = False
+    # A margin exception by category (2026-12-16): the products' category it covers; it has
+    # no supplier and no SKU.
+    product_category: str | None = None
 
 
 @dataclass(frozen=True)
 class ProductInfo:
-    """What the validator needs from a product: its margin by channel and its liquor tax.
+    """What the validator needs from a product: its margin by channel, its liquor tax and its
+    category.
 
     ``margins`` is keyed by the product margin column (``margin_list``...); a channel with
     no margin defined is ``None``.
@@ -110,6 +117,7 @@ class ProductInfo:
     sku: str
     margins: dict[str, Decimal | None] = field(default_factory=dict)
     liquor_tax: Decimal | None = None
+    category: str | None = None
 
 
 @dataclass(frozen=True)

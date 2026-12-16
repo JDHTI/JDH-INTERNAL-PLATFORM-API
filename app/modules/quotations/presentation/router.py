@@ -472,6 +472,16 @@ class CandidateResponse(BaseModel):
     reason: str
 
 
+class CategoryExceptionResponse(BaseModel):
+    """The customer's margin exception by the product's category: the line's minimum margin."""
+
+    support_id: UUID
+    category: str
+    margin_pct: Decimal
+    program: str | None = None
+    valid_to: date | None = None
+
+
 class SupportOptionResponse(BaseModel):
     """A list update: one support of the list's customers on the SKU, with its prices."""
 
@@ -579,6 +589,8 @@ class LineResponse(BaseModel):
     support_options: list[SupportOptionResponse] = Field(default_factory=list)
     # Product category in SIESA; ``None`` when unknown and for a local product.
     category: str | None
+    # The customer's margin exception by this category (2026-12-16): it is ``min_margin_pct``.
+    category_exception: CategoryExceptionResponse | None = None
     # Inventory units the customer would buy.
     quantity: Decimal | None
     # New price, else last price (a local product: its new price).
@@ -904,6 +916,17 @@ def _line(
         origin_label=ORIGIN_LABELS.get(line.origin, line.origin),
         # Looked up without a category is stored as "" so it is not looked up again.
         category=line.category or None,
+        category_exception=(
+            CategoryExceptionResponse(
+                support_id=line.category_exception.support_id,
+                category=line.category_exception.category,
+                margin_pct=line.category_exception.margin_pct,
+                program=line.category_exception.program,
+                valid_to=line.category_exception.valid_to,
+            )
+            if line.category_exception
+            else None
+        ),
         quantity=line.quantity,
         offer_price=offer.offer_price(line),
         in_offer=offer.in_offer(line, scope, quantities=quantities),

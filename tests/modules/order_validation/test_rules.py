@@ -24,6 +24,62 @@ def decide(agreements=(), customer=None, reference=None, product=None, **values)
     return rules.decide(line(**values), list(agreements), customer, product, TODAY)
 
 
+def category_exception(margin: str = "0.08", **values):
+    """The customer's margin exception for the category ASEO (no supplier, no SKU)."""
+
+    base = {
+        "supplier_code": None,
+        "kind": "excepcion_margen",
+        "calc_method": "margen_minimo_categoria",
+        "min_margin_pct": D(margin),
+        "customer_nit": "900315138",
+        "product_category": "ASEO",
+    }
+    return agreement(**{**base, **values})
+
+
+def aseo(list_margin: str = "0.20") -> ProductInfo:
+    return ProductInfo("18294", {"margin_list": D(list_margin)}, category="ASEO")
+
+
+def test_a_category_exception_is_the_line_minimum_over_the_list_margin() -> None:
+    exception = category_exception()
+
+    # 10 % against a 20 % list margin, but the customer's floor for ASEO is 8 %.
+    result = decide([exception], product=aseo())
+
+    assert result.status == "listo_para_liberar" and result.reason == "cumple_con_apoyo"
+    assert result.support_id == exception.id and result.required_margin_pct == D("0.080000")
+    assert "mínimo por categoría ASEO" in result.detail
+    held = decide([category_exception("0.12")], product=aseo("0.05"))
+    # Above its list margin but under the category's 12 %: the category dominates.
+    assert held.status == "pendiente_validacion" and held.reason == "no_cumple_acuerdo"
+    assert held.required_margin_pct == D("0.120000")
+
+
+def test_a_category_exception_counts_the_money_of_a_support() -> None:
+    support = agreement(supplier_value=D("0.05"), target_margin_pct=D("0.30"))
+
+    # 10 % + 5 % x 90 % = 14,5 % with the support: under its 30 %, over the 12 % floor.
+    result = decide([support, category_exception("0.12")], product=aseo())
+
+    assert result.status == "listo_para_liberar" and result.required_margin_pct == D("0.120000")
+    assert result.effective_margin_pct == D("0.145000")
+    assert {item.support_id for item in result.checks} >= {support.id}
+
+
+def test_a_category_exception_of_another_category_or_customer_does_not_apply() -> None:
+    other = ProductInfo("18294", {"margin_list": D("0.20")}, category="LICORES")
+
+    for agreements, product in (
+        ([category_exception()], other),
+        ([category_exception(customer_nit="1")], aseo()),
+        ([category_exception(status="pendiente_revision")], aseo()),
+    ):
+        result = decide(agreements, product=product)
+        assert result.status == "pendiente_validacion" and result.reason == "sin_acuerdo"
+
+
 def test_a_percentage_of_cost_brings_the_margin_up_to_the_target() -> None:
     # cost = 100000 x 0.90; the supplier pays 5 % of it: margin 10 % + 5 % x 90 % = 14,5 %.
     support = agreement(supplier_value=D("0.05"), target_margin_pct=D("0.14"))

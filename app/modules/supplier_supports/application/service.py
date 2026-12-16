@@ -105,6 +105,7 @@ _TEXT_FIELDS = (
     "customer_group",
     "supplier_sku",
     "brand",
+    "product_category",
     "warehouse",
     "conditions",
     "end_condition",
@@ -156,6 +157,7 @@ EDITABLE_FIELDS = frozenset(
         "value_unit",
         "customer_nit",
         "product_sku",
+        "product_category",
         "supplier_value",
         "jdh_pct",
         "jdh_net_cost",
@@ -496,12 +498,43 @@ class SupplierSupportService:
             raise FieldError(
                 f"El tipo «{method}» necesita el «{_label('supplier_value')}»", "supplier_value"
             )
-        if data.calc_method == "margen_minimo" and data.min_margin_pct is None:
+        if data.calc_method in vocabulary.MIN_MARGIN_METHODS and data.min_margin_pct is None:
             # The shown field: _normalize copies it to min_margin_pct.
             raise FieldError(
                 "La Excepción margen JDH necesita el margen mínimo autorizado: escríbelo en "
                 f"«{_label('supported_margin_pct')}»",
                 "supported_margin_pct",
+            )
+        if data.calc_method == vocabulary.CATEGORY_METHOD:
+            # Always one customer and a category; never a supplier or a SKU (2026-12-16).
+            if not data.product_category:
+                raise FieldError(
+                    "La excepción por categoría necesita la categoría del producto",
+                    "product_category",
+                )
+            if not data.customer_nit:
+                raise FieldError(
+                    "La excepción por categoría siempre es para un cliente: escribe su NIT",
+                    "customer_nit",
+                )
+            if data.group_wide or (data.customer_group and not data.customer_nit):
+                raise FieldError(
+                    "La excepción por categoría es para un NIT, no para un grupo empresarial",
+                    "customer_group",
+                )
+            if data.product_sku or data.supplier_sku:
+                raise FieldError(
+                    "La excepción por categoría cubre toda la categoría: quita la referencia",
+                    "product_sku",
+                )
+            if data.commercial_supplier_id is not None:
+                raise FieldError(
+                    "La excepción por categoría no va por proveedor: quita el proveedor",
+                    "supplier_code",
+                )
+        elif data.product_category:
+            raise FieldError(
+                "Solo la excepción de margen por categoría lleva categoría", "product_category"
             )
         if data.calc_method in _PCT_METHODS and data.supplier_value is not None:
             if not Decimal(0) <= data.supplier_value <= Decimal(1):
@@ -570,7 +603,10 @@ class SupplierSupportService:
             changes[name] = _clean(getattr(data, name))
         for name in _ARRAY_FIELDS:
             changes[name] = _normalize_scope(getattr(data, name))
-        if data.calc_method == "margen_minimo":
+        if data.calc_method == vocabulary.CATEGORY_METHOD and changes.get("product_category"):
+            # The category is written as the products master writes it (upper case).
+            changes["product_category"] = " ".join(changes["product_category"].upper().split())
+        if data.calc_method in vocabulary.MIN_MARGIN_METHODS:
             # The form and the template show one JDH margin, «Excepción margen mínimo autorizado
             # JDH» (supported_margin_pct); for a margin exception it is the exception's margin.
             # Either field is accepted and both are kept equal, the shown one winning.
@@ -700,6 +736,22 @@ class SupplierSupportService:
                     customer_group=customer.business_group or data.customer_group,
                     customer_branch_id=branch,
                 )
+
+        if (
+            data.calc_method == vocabulary.CATEGORY_METHOD
+            and data.product_category
+            and (previous is None or previous.product_category != data.product_category)
+        ):
+            known = {
+                " ".join(item.upper().split()): item for item in await lookup.product_categories()
+            }
+            category = known.get(data.product_category)
+            if category is None:
+                raise FieldError(
+                    f"La categoría {data.product_category} no está en el maestro de productos",
+                    "product_category",
+                )
+            data = replace(data, product_category=category)
 
         status = data.status
         if issues and status == "activo" and not strict:

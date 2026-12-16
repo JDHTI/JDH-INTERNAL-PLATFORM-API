@@ -14,6 +14,7 @@ from app.core.errors import ConflictError, NotFoundError
 from app.infrastructure.database import Database
 from app.modules.quotations.domain.entities import (
     AppliedSupport,
+    CategoryException,
     PriceListLoad,
     Quotation,
     QuotationDetail,
@@ -35,7 +36,13 @@ from app.modules.quotations.infrastructure.models import (
 Q = QuotationModel
 L = QuotationLineModel
 _HEADER_FIELDS = tuple(item.name for item in fields(Quotation))
-_LINE_SPECIAL = {"support", "support_candidates", "support_options", "problems"}
+_LINE_SPECIAL = {
+    "support",
+    "support_candidates",
+    "support_options",
+    "problems",
+    "category_exception",
+}
 _LINE_FIELDS = tuple(item.name for item in fields(QuotationLine) if item.name not in _LINE_SPECIAL)
 _CHANGED = "La cotización cambió desde que la abriste; recárgala"
 # Header fields stored as ``{center: [codes]}``.
@@ -91,6 +98,9 @@ def _line_values(quotation_id: UUID, line: QuotationLine) -> dict[str, Any]:
     values["support_candidates"] = [item.as_dict() for item in line.support_candidates]
     values["support_options"] = [item.as_dict() for item in line.support_options]
     values["problems"] = list(line.problems)
+    values["category_exception"] = (
+        line.category_exception.as_dict() if line.category_exception else None
+    )
     return values
 
 
@@ -105,6 +115,11 @@ def _line(model: QuotationLineModel) -> QuotationLine:
             SupportOption.from_dict(item) for item in model.support_options or ()
         ),
         problems=tuple(model.problems or ()),
+        category_exception=(
+            CategoryException.from_dict(model.category_exception)
+            if model.category_exception
+            else None
+        ),
     )
 
 

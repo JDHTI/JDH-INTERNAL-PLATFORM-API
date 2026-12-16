@@ -59,6 +59,8 @@ class SupportData:
     product_sku: str | None = None
     supplier_sku: str | None = None
     brand: str | None = None
+    # A margin exception by category (2026-12-16): the products' category it covers.
+    product_category: str | None = None
     regionals: tuple[str, ...] = ()
     business_units: tuple[str, ...] = ()
     channels: tuple[str, ...] = ()

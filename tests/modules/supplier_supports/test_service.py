@@ -159,6 +159,51 @@ async def test_margin_exceptions_need_no_supplier(service, manager) -> None:
     assert view.support.data.commercial_supplier_id is None
 
 
+def category_exception(**changes) -> SupportData:
+    base = SupportData(
+        kind="excepcion_margen",
+        calc_method="margen_minimo_categoria",
+        supported_margin_pct=D("0.08"),
+        customer_nit="800116299",
+        product_category=" aseo ",
+    )
+    return replace(base, **changes)
+
+
+async def test_a_category_exception_is_for_one_customer_and_a_known_category(
+    service, manager
+) -> None:
+    created = (await service.create(manager, category_exception())).support.data
+
+    assert created.product_category == "ASEO" and created.commercial_supplier_id is None
+    assert (created.min_margin_pct, created.supported_margin_pct) == (D("0.08"), D("0.08"))
+    assert created.customer_name == "LIMPIEZA Y MANTENIMIENTO DE ANTIOQUIA SAS"
+
+
+@pytest.mark.parametrize(
+    ("changes", "field"),
+    [
+        ({"product_category": None}, "product_category"),
+        ({"product_category": "JUGUETES"}, "product_category"),
+        ({"customer_nit": None}, "customer_nit"),
+        ({"product_sku": "1128"}, "product_sku"),
+        ({"supported_margin_pct": None}, "supported_margin_pct"),
+    ],
+)
+async def test_a_bad_category_exception_is_refused(service, manager, changes, field) -> None:
+    with pytest.raises(InvalidInputError) as caught:
+        await service.create(manager, category_exception(**changes))
+
+    assert caught.value.field == field
+
+
+async def test_a_category_exception_needs_no_supplier_and_takes_none(service, manager) -> None:
+    with pytest.raises(InvalidInputError):
+        await service.create(manager, category_exception(), supplier_code="233")
+    with pytest.raises(InvalidInputError, match="Solo la excepción de margen por categoría"):
+        await service.create(manager, tactic(product_category="ASEO"), supplier_code="233")
+
+
 async def test_only_managers_write(service) -> None:
     outsider = person("otro@jdh.com.co")
 

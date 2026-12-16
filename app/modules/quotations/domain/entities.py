@@ -502,6 +502,36 @@ class SupportOption:
 
 
 @dataclass(frozen=True)
+class CategoryException:
+    """The margin exception by category that sets a line's minimum margin (2026-12-16)."""
+
+    support_id: UUID
+    category: str
+    margin_pct: Decimal
+    program: str | None = None
+    valid_to: date | None = None
+
+    def as_dict(self) -> dict[str, Any]:
+        return {
+            "support_id": str(self.support_id),
+            "category": self.category,
+            "margin_pct": _text(self.margin_pct),
+            "program": self.program,
+            "valid_to": self.valid_to.isoformat() if self.valid_to else None,
+        }
+
+    @classmethod
+    def from_dict(cls, data: dict[str, Any]) -> CategoryException:
+        return cls(
+            support_id=UUID(data["support_id"]),
+            category=data.get("category") or "",
+            margin_pct=_decimal(data.get("margin_pct")) or Decimal(0),
+            program=data.get("program"),
+            valid_to=date.fromisoformat(data["valid_to"]) if data.get("valid_to") else None,
+        )
+
+
+@dataclass(frozen=True)
 class QuotationLine:
     """One SKU of a quotation: the snapshot it was built with and the advisor's price."""
 
@@ -594,6 +624,9 @@ class QuotationLine:
     # still in stock, 2026-12-09) and the optimal price would be lower than the current one:
     # it keeps the current price instead. It goes down once, when the lot is sold.
     cost_transition: bool = False
+    # The customer's margin exception by the product's category: it is ``min_margin_pct``
+    # whatever the support (2026-12-16); the optimal margin stays the support's or the list's.
+    category_exception: CategoryException | None = None
 
     @property
     def is_staged(self) -> bool:
