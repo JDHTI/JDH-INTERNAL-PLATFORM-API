@@ -6,7 +6,7 @@ from __future__ import annotations
 import asyncio
 import logging
 from collections.abc import Callable, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
 from typing import Any, Protocol
@@ -74,10 +74,24 @@ class ReportWriter(Protocol):
         kpis: Kpis,
         by_co: Sequence[tuple[str | None, str | None, Kpis]],
         rows: Sequence[tuple],
+        filters_note: str | None = None,
     ) -> bytes: ...
 
 
 _BOGOTA = ZoneInfo("America/Bogota")
+_PENDING_DETAIL_NOTE = (
+    "el nivel de servicio mide todas las líneas del periodo; el detalle, solo las del filtro "
+    "de pendientes o motivo"
+)
+
+
+def summary_filters(filters: LineFilters) -> LineFilters:
+    """The filters of the report's «Resumen» (2026-12-16): the detail's, less the ones that only
+    pick lines by what is pending (the pending flag, the reason and its responsible). Measured
+    over the pending lines alone, every order and line would count as pending and their service
+    levels would be 0 %."""
+
+    return replace(filters, pending=None, reason_id=None, without_reason=False, responsible=None)
 
 
 @dataclass(frozen=True)
@@ -338,8 +352,9 @@ class ServiceLevelService:
             raise InvalidInputError(
                 f"El reporte pasa de {MAX_REPORT_LINES} líneas; acota el periodo o los filtros"
             )
-        totals = await self.repository.totals(filters)
-        by_co, _ = await self.repository.groups(filters, "co", "key", False, None, 0)
+        summary = summary_filters(filters)
+        totals = await self.repository.totals(summary)
+        by_co, _ = await self.repository.groups(summary, "co", "key", False, None, 0)
         content = await asyncio.to_thread(
             self.report_writer,
             filters.since,
@@ -347,6 +362,7 @@ class ServiceLevelService:
             kpis(totals),
             [(group.key, group.name, kpis(group.totals)) for group in by_co],
             rows,
+            _PENDING_DETAIL_NOTE if summary != filters else None,
         )
         name = f"Nivel de servicio {filters.since:%d-%m-%Y} a {filters.until:%d-%m-%Y}.xlsx"
         return name, content, len(rows)

@@ -257,6 +257,33 @@ async def test_the_report_has_the_kpis_and_every_line() -> None:
     assert len(list(openpyxl.load_workbook(io.BytesIO(pending_only[1]))["Detalle"].rows)) == 2
 
 
+async def test_the_summary_of_a_pending_report_measures_every_line() -> None:
+    # 2026-12-16: the «Resumen» of a pending-only report showed 0 % in orders and lines.
+    service, repository, _ = world(
+        line("short", order="1", ordered="10", dispatched="6", value="1000"),
+        line("full", order="1", value="3000", sku="2002"),
+        line("other", order="2", co="001", value="500"),
+    )
+    await service.sync()
+    await service.set_reason(PERSON, ["short"], repository.reason("AGOTADO PROVEEDOR").id, None)
+
+    for narrowed in (
+        LineFilters(since=NOVEMBER.since, until=NOVEMBER.until, pending=True),
+        LineFilters(since=NOVEMBER.since, until=NOVEMBER.until, responsible="PROVEEDOR"),
+    ):
+        _, content, lines = await service.report(narrowed)
+
+        assert lines == 1
+        book = openpyxl.load_workbook(io.BytesIO(content))
+        summary = [[cell.value for cell in row] for row in book["Resumen"].iter_rows()]
+        rows = {row[0]: row[1:4] for row in summary}
+        assert rows["Pedidos"] == [2, 1, pytest.approx(0.5)]
+        assert rows["Líneas"] == [3, 1, pytest.approx(1 - 1 / 3)]
+        assert rows["Valor"] == [4500, 400, pytest.approx(1 - 400 / 4500)]
+        assert any(str(row[0]).startswith("Filtros: el nivel de servicio") for row in summary)
+        assert len(list(book["Detalle"].rows)) == 2
+
+
 async def test_a_report_too_large_asks_to_narrow(monkeypatch) -> None:
     service, _, _ = world(line("a"), line("b", order="2"))
     await service.sync()
