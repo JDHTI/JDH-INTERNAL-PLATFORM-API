@@ -115,8 +115,11 @@ por [Listas principales](listas-principales.md).
     negocio y regional de los clientes.
   - Los apoyos en revisión, de una sola bodega, los rebates y los que no se pueden calcular se
     listan con el motivo y no se aplican.
+  - Un Precio mínimo autorizado JDH deja como precio mínimo el precio autorizado y como óptimo el
+    de lista (ver [Apoyos de proveedores](apoyos-proveedores.md#apoyo-precio-minimo-autorizado)).
+  - La excepción de margen por categoría no aplica aquí: es de un solo cliente.
 - **Desde:** Sin fecha registrada. Los apoyos de grupo empresarial se muestran desde el
-  2026-11-20.
+  2026-11-20; el Precio mínimo autorizado, desde el 2026-12-16.
 
 ## Validación de la lista completa {#actualizacion-flujo-validacion}
 

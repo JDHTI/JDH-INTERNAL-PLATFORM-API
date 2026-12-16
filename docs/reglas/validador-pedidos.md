@@ -127,11 +127,19 @@ liberación automática) o **informa** (solo muestra un dato).
     [Apoyo completo de la línea](validador-pedidos.md#validador-apoyo-completo)).
   - Excepción de margen mínimo: se cumple si el margen de la línea, sin apoyo, alcanza el mínimo
     autorizado.
+  - Precio mínimo autorizado: se cumple si el margen de la línea alcanza 1 − costo ÷ precio
+    autorizado, con el costo del DWH del apoyo; es lo mismo que venderla a ese precio o más. Sin
+    ese costo no es evaluable (ver
+    [Apoyos de proveedores](apoyos-proveedores.md#apoyo-precio-minimo-autorizado)).
+  - Excepción de margen por categoría del cliente: es el mínimo de la línea aunque otro apoyo la
+    decida; la línea cumple si su margen, con el dinero de ese apoyo, lo alcanza (ver
+    [Apoyos de proveedores](apoyos-proveedores.md#apoyo-excepcion-margen-categoria)).
   - Puntos de margen: se cumple si el margen de la línea alcanza el margen lista menos los puntos
     pactados.
   - Rebate sobre ventas: no es evaluable por pedido, porque se liquida por periodo.
 - **Desde:** Sin fecha registrada. El margen garantizado como objetivo del % Margen Garantizado
-  rige desde 2026-11-18 (decisión de BI).
+  rige desde 2026-11-18 (decisión de BI); la excepción por categoría y el Precio mínimo
+  autorizado, desde el 2026-12-16.
 
 ## Apoyo completo de la línea {#validador-apoyo-completo}
 
@@ -574,3 +582,19 @@ liberación automática) o **informa** (solo muestra un dato).
     consecutivo, el número del PV: PV-02592133 es 2592133 y PV-9 va antes que PV-10.
   - Los pedidos sin margen, o los documentos leídos sin número, van al final en los dos sentidos.
 - **Desde:** Sin fecha registrada. El orden por margen y por consecutivo desde 2026-11-23.
+
+## Equipo del vendedor {#validador-equipo-vendedor}
+
+- **Qué hace:** le asigna a cada pedido el equipo de su vendedor, para filtrar por uno o varios
+  equipos y ver lo retenido de todos sus vendedores. Efecto: informa.
+- **Dónde aplica:** Validador de pedidos › vista general (filtro «Equipo» y equipo junto al
+  vendedor de cada pedido).
+- **Excepciones:**
+  - El archivo solo trae el nombre del vendedor («Nombre vendedor cliente»): el equipo se busca por
+    ese nombre en el maestro de vendedores del DWH, sin importar mayúsculas, espacios ni tildes.
+  - Si el nombre está dos veces en el maestro, gana el vendedor activo.
+  - Un vendedor que no está en el maestro deja el pedido sin equipo: no sale al filtrar por
+    ninguno.
+  - El filtro no cambia el estado ni el margen de ningún pedido. Si el DWH no responde, el
+    validador funciona igual, sin el filtro.
+- **Desde:** 2026-12-16.
