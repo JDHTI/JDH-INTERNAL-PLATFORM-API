@@ -18,6 +18,7 @@ from app.modules.supplier_supports.domain.internal_requests import (
     APPROVED,
     PENDING,
     REJECTED,
+    AskedItem,
     InternalRequest,
     QuotedCustomer,
     QuotedLine,
@@ -155,7 +156,8 @@ class FakeRepository:
             replace(
                 item,
                 approved_margin_pct=approval.margins.get(item.sku),
-                support_id=uuid4() if item.sku in approval.margins else None,
+                approved_price=approval.prices.get(item.sku),
+                support_id=uuid4() if approval.approved(item.sku) else None,
             )
             for item in stored.items
         )
@@ -337,6 +339,69 @@ async def test_approve_for_good_creates_margin_exceptions_for_the_kept_skus(
     assert data.customer_nit == "800116299" and data.commercial_supplier_id == FAMILIA_ID
     assert data.program == f"Solicitud de apoyo interno #{request.number}"
     assert data.product_id is not None and data.authorized_by == REVIEWER.email
+
+
+async def test_a_sku_may_ask_a_price_and_its_approval_is_a_minimum_price(
+    requests_service, repo
+) -> None:
+    # 2026-12-16: in the same request one SKU asks a price and another a margin.
+    request = await ask(
+        requests_service,
+        items=[AskedItem("1128", "precio", price=D("95")), ("8749", D("0.15"))],
+    )
+
+    by_price, by_margin = request.items
+    assert (by_price.mode, by_price.requested_price) == ("precio", D("95.0000"))
+    # The margin 95 leaves over the line's cost of 80.
+    assert by_price.requested_margin_pct == D("0.157895")
+    assert by_margin.mode == "margen" and by_margin.requested_price is None
+    response = _response(request).items[0]
+    assert (response.mode, response.requested_price) == ("precio", D("95.0000"))
+
+    with pytest.raises(InvalidInputError, match="pidió un precio"):
+        await requests_service.approve(
+            REVIEWER,
+            request.id,
+            version=1,
+            decision="persistente",
+            valid_from=None,
+            valid_to=None,
+            note=None,
+            items=[AskedItem("1128", "margen", margin_pct=D("0.1"))],
+        )
+    approved = await requests_service.approve(
+        REVIEWER,
+        request.id,
+        version=1,
+        decision="persistente",
+        valid_from=None,
+        valid_to=None,
+        note=None,
+        items=[AskedItem("1128", "precio", price=D("93")), ("8749", D("0.14"))],
+    )
+
+    kept_price, kept_margin = approved.items
+    assert kept_price.approved_price == D("93.0000") and kept_price.support_id is not None
+    assert kept_margin.approved_margin_pct == D("0.140000")
+    data = repo.approvals[request.id].supports["1128"]
+    assert (data.kind, data.calc_method) == ("excepcion_margen", "precio_minimo")
+    assert (data.supplier_value, data.value_unit) == (D("93.0000"), "unidad")
+    assert data.min_margin_pct is None and data.supported_margin_pct is None
+    assert repo.approvals[request.id].supports["8749"].calc_method == "margen_minimo"
+
+
+async def test_a_price_must_be_positive_and_under_the_list_price(requests_service) -> None:
+    with pytest.raises(InvalidInputError, match="mayor que cero"):
+        await ask(requests_service, items=[AskedItem("1128", "precio", price=D("0"))])
+    # 200 over a cost of 80 leaves 60 %: not under the product's optimal margin.
+    with pytest.raises(InvalidInputError, match="precio de lista"):
+        await ask(requests_service, items=[AskedItem("1128", "precio", price=D("200"))])
+    with pytest.raises(InvalidInputError, match="solo pide márgenes"):
+        await ask(
+            requests_service,
+            kind="proveedor",
+            items=[AskedItem("1128", "precio", price=D("90"))],
+        )
 
 
 async def test_approve_once_is_valid_only_on_the_order_date(requests_service, repo) -> None:

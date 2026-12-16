@@ -27,15 +27,19 @@ from app.modules.identity.domain.principal import Principal
 from app.modules.supplier_supports.domain.entities import SupportData
 from app.modules.supplier_supports.domain.internal_requests import (
     FOR_GOOD,
+    ITEM_MODES,
     JDH_KIND,
     KINDS,
+    MARGIN_ITEM,
     MAX_ITEMS,
     ONCE,
     PENDING,
+    PRICE_ITEM,
     SUPPLIER_KIND,
     Approval,
     Approver,
     ApproverDirectory,
+    AskedItem,
     InternalRequest,
     InternalRequestRepository,
     NewRequest,
@@ -53,7 +57,10 @@ from app.modules.supplier_supports.domain.ports import (
     SupportRepository,
 )
 from app.modules.supplier_supports.domain.pricing import GUARANTEED_METHOD
-from app.modules.supplier_supports.domain.vocabulary import INTERNAL_STATUSES
+from app.modules.supplier_supports.domain.vocabulary import (
+    INTERNAL_STATUSES,
+    PRICE_FLOOR_METHOD,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -81,6 +88,42 @@ def _margin(value: Decimal, sku: str) -> Decimal:
             f"El margen de {sku} debe ser una fracción entre 0 y 1 (0.16 = 16 %)"
         )
     return value.quantize(Decimal("0.000001"))
+
+
+def _price(value: Decimal | None, sku: str) -> Decimal:
+    """A price asked or approved: per inventory unit, without IVA, above zero."""
+
+    if value is None or value <= 0 or value >= Decimal("1000000000000"):
+        raise InvalidInputError(f"El precio de {sku} debe ser mayor que cero (por unidad, sin IVA)")
+    return value.quantize(Decimal("0.0001"))
+
+
+def _price_margin(price: Decimal, cost: Decimal | None) -> Decimal | None:
+    """The margin a price leaves over the cost (``1 − cost / price``), when it is known and
+    between -100 % and 100 %."""
+
+    if cost is None or cost <= 0:
+        return None
+    margin = (Decimal(1) - cost / price).quantize(Decimal("0.000001"))
+    return margin if Decimal(-1) < margin < Decimal(1) else None
+
+
+def _asked(items: Sequence[AskedItem | tuple[str, Decimal]]) -> list[AskedItem]:
+    """What each SKU asks; a bare ``(sku, margin)`` pair asks a margin, as before."""
+
+    found: list[AskedItem] = []
+    for item in items:
+        if isinstance(item, AskedItem):
+            asked = replace(item, sku=item.sku.strip())
+        else:
+            sku, margin = item
+            asked = AskedItem(sku.strip(), MARGIN_ITEM, margin_pct=margin)
+        if asked.mode not in ITEM_MODES:
+            raise InvalidInputError(f"El tipo de {asked.sku} es margen o precio")
+        if asked.mode == MARGIN_ITEM and asked.margin_pct is None:
+            raise InvalidInputError(f"Escribe el margen pedido para {asked.sku}")
+        found.append(asked)
+    return found
 
 
 def _pct(value: Decimal) -> str:
@@ -152,6 +195,31 @@ def _below_target(sku: str, asked: Decimal, target: TargetMargin | None) -> Deci
         raise InvalidInputError(
             f"El margen pedido para {sku} ({_pct(asked)}) debe ser menor que su margen actual "
             f"({_pct(target.margin_pct)}, {label})"
+        )
+    return target.margin_pct
+
+
+def _target_for_price(
+    sku: str, price: Decimal, asked: Decimal | None, target: TargetMargin | None
+) -> Decimal:
+    """The product's optimal margin, for a SKU that asks a price: the margin the price leaves
+    must be under it when the cost is known (the price, under the list price); without a cost
+    only the product is checked.
+
+    Raises:
+        InvalidInputError: The SKU is unknown, has no margin on that list, or its price leaves
+            a margin that is not lower.
+    """
+
+    if target is None:
+        raise InvalidInputError(f"Referencia JDH desconocida: {sku}")
+    label = MARGIN_LABELS.get(target.margin_field, target.margin_field)
+    if target.margin_pct is None:
+        raise InvalidInputError(f"La referencia {sku} no tiene {label} en el maestro de márgenes")
+    if asked is not None and asked >= target.margin_pct:
+        raise InvalidInputError(
+            f"El precio pedido para {sku} ({price:,.2f}) deja {_pct(asked)} de margen: debe ser "
+            f"menor que su precio de lista ({_pct(target.margin_pct)}, {label})"
         )
     return target.margin_pct
 
@@ -414,11 +482,16 @@ class InternalRequestService:
         requested_for: date | None,
         agreed_with: str,
         reason: str,
-        items: Sequence[tuple[str, Decimal]],
+        items: Sequence[AskedItem | tuple[str, Decimal]],
         kind: str = JDH_KIND,
         approver_code: str | None = None,
     ) -> InternalRequest:
-        """Ask a supported margin for SKUs of one supplier of a customer quotation.
+        """Ask a supported margin, or a minimum price, for SKUs of one supplier of a customer
+        quotation.
+
+        Each SKU of a JDH request asks a margin or a price per unit without IVA (2026-12-16);
+        the margin the price leaves over the line's cost must be under the product's optimal
+        margin, as a margin asked must. A supplier request only asks margins.
 
         ``approver_code``: the coordinator or director it is assigned to (the master's
         ``nit``); they are told and may decide it. Empty: BI decides, as before 2026-12-16.
@@ -457,14 +530,16 @@ class InternalRequestService:
             raise InvalidInputError(f"kind debe ser uno de: {', '.join(KINDS)}")
         if not 1 <= len(items) <= MAX_ITEMS:
             raise InvalidInputError(f"Pide entre 1 y {MAX_ITEMS} referencias")
-        skus = [sku.strip() for sku, _ in items]
+        wanted = _asked(items)
+        skus = [item.sku for item in wanted]
         if len(set(skus)) != len(skus):
             raise InvalidInputError("Una referencia está repetida en la solicitud")
         approver = await self._approver(approver_code)
         request_items: list[RequestItem] = []
         supplier_name: str | None = None
         targets = await self.masters.target_margins(nit, skus) if kind == JDH_KIND else {}
-        for sku, (_, margin) in zip(skus, items, strict=True):
+        for item in wanted:
+            sku = item.sku
             line = quotation.lines.get(sku)
             if line is None or line.is_local:
                 raise InvalidInputError(f"La referencia {sku} no está en la cotización")
@@ -473,15 +548,27 @@ class InternalRequestService:
                     f"La referencia {sku} es de otro proveedor: todas deben ser de {code}"
                 )
             supplier_name = supplier_name or line.supplier_name
+            price: Decimal | None = None
+            asked: Decimal | None
             if kind == SUPPLIER_KIND:
-                asked, current = _below_supplier_minimum(sku, margin, line)
+                if item.mode == PRICE_ITEM:
+                    raise InvalidInputError(
+                        "Una solicitud de margen proveedor solo pide márgenes, no precios"
+                    )
+                asked, current = _below_supplier_minimum(sku, item.margin_pct, line)  # type: ignore[arg-type]
                 base = line.support_id
+            elif item.mode == PRICE_ITEM:
+                price = _price(item.price, sku)
+                asked = _price_margin(price, line.cost)
+                current, base = _target_for_price(sku, price, asked, targets.get(sku)), None
             else:
-                asked = _margin(margin, sku)
+                asked = _margin(item.margin_pct, sku)  # type: ignore[arg-type]
                 current, base = _below_target(sku, asked, targets.get(sku)), None
             request_items.append(
                 RequestItem(
                     sku=sku,
+                    mode=item.mode,
+                    requested_price=price,
                     requested_margin_pct=asked,
                     description=line.description,
                     unit=line.unit,
@@ -567,13 +654,16 @@ class InternalRequestService:
         requested_for: date | None,
         agreed_with: str,
         reason: str,
-        items: Sequence[tuple[str, Decimal]],
+        items: Sequence[AskedItem | tuple[str, Decimal]],
         approver_code: str | None = None,
     ) -> InternalRequest:
         """Ask an authorized margin from the requests panel, by customer and SKU (BI,
         2026-11-18): no quotation; every SKU of one supplier; each margin lower than the
         product's current one for that customer. Approving creates the same margin exception
         as a request from a quotation. ``approver_code`` as in :meth:`create`.
+
+        A SKU may ask a price instead (2026-12-16); without a quotation there is no cost, so
+        the price is not compared with the list price: the approver sees it.
 
         Raises:
             ForbiddenError: The caller neither quotes nor asks JDH supports, or reviews.
@@ -586,20 +676,30 @@ class InternalRequestService:
         nit, customer_name = await self._customer(customer_nit)
         if not 1 <= len(items) <= MAX_ITEMS:
             raise InvalidInputError(f"Pide entre 1 y {MAX_ITEMS} referencias")
-        skus = [sku.strip() for sku, _ in items]
+        wanted = _asked(items)
+        skus = [item.sku for item in wanted]
         if len(set(skus)) != len(skus):
             raise InvalidInputError("Una referencia está repetida en la solicitud")
         approver = await self._approver(approver_code)
         targets = await self.masters.target_margins(nit, skus)
         codes = {(targets[sku].commercial_supplier_code or "") for sku in skus if sku in targets}
         request_items: list[RequestItem] = []
-        for sku, (_, margin) in zip(skus, items, strict=True):
-            asked = _margin(margin, sku)
+        for item in wanted:
+            sku = item.sku
             target = targets.get(sku)
-            current = _below_target(sku, asked, target)
+            price: Decimal | None = None
+            asked: Decimal | None
+            if item.mode == PRICE_ITEM:
+                price, asked = _price(item.price, sku), None
+                current = _target_for_price(sku, price, None, target)
+            else:
+                asked = _margin(item.margin_pct, sku)  # type: ignore[arg-type]
+                current = _below_target(sku, asked, target)
             request_items.append(
                 RequestItem(
                     sku=sku,
+                    mode=item.mode,
+                    requested_price=price,
                     requested_margin_pct=asked,
                     description=target.description if target else None,
                     unit=target.unit if target else None,
@@ -707,12 +807,14 @@ class InternalRequestService:
         valid_from: date | None,
         valid_to: date | None,
         note: str | None,
-        items: Sequence[tuple[str, Decimal]],
+        items: Sequence[AskedItem | tuple[str, Decimal]],
     ) -> InternalRequest:
         """Approve for good or once; SKUs left out are not approved (at least one).
 
         Each approved SKU becomes a support ``excepcion_margen`` / ``margen_minimo`` with the
         approved margin, for the customer and supplier of the request, published to the DWH.
+        ``items`` pairs each SKU with what is approved: its margin, or its price per unit for a
+        SKU that asked a price, which becomes a ``precio_minimo`` (2026-12-16).
         """
 
         request = await self.repository.get(request_id)
@@ -730,12 +832,30 @@ class InternalRequestService:
             raise InvalidInputError("Aprueba al menos una referencia (o rechaza la solicitud)")
         asked = {item.sku: item for item in request.items}
         margins: dict[str, Decimal] = {}
-        for sku, margin in items:
-            key = sku.strip()
+        prices: dict[str, Decimal] = {}
+        # A bare (sku, value) pair approves what the SKU asked: its margin, or its price.
+        given_items = [
+            AskedItem(item[0].strip(), PRICE_ITEM, price=item[1])
+            if not isinstance(item, AskedItem)
+            and item[0].strip() in asked
+            and asked[item[0].strip()].mode == PRICE_ITEM
+            else item
+            for item in items
+        ]
+        for given in _asked(given_items):
+            key = given.sku
             if key not in asked:
                 raise InvalidInputError(f"La referencia {key} no está en la solicitud")
-            if key in margins:
+            if key in margins or key in prices:
                 raise InvalidInputError(f"La referencia {key} está repetida")
+            if given.mode != asked[key].mode:
+                what = "un precio" if asked[key].mode == PRICE_ITEM else "un margen"
+                raise InvalidInputError(f"La referencia {key} pidió {what}: aprueba {what}")
+            if given.mode == PRICE_ITEM:
+                prices[key] = _price(given.price, key)
+                continue
+            margin = given.margin_pct
+            assert margin is not None  # _asked requires it for a margin
             if request.kind == SUPPLIER_KIND:
                 margins[key] = _approved_supplier_margin(key, margin, asked[key])
             else:
@@ -759,12 +879,12 @@ class InternalRequestService:
                 principal.email,
                 datetime.now(UTC),
             )
-        products = await self.masters.products_by_sku(sorted(margins))
+        products = await self.masters.products_by_sku(sorted([*margins, *prices]))
         supports: dict[str, SupportData] = {}
-        for sku, margin in margins.items():
+        once = f"Única vez: pedido del {request.requested_for.isoformat()}"
+        for sku in [*margins, *prices]:
             product = products.get(sku)
-            once = f"Única vez: pedido del {request.requested_for.isoformat()}"
-            supports[sku] = SupportData(
+            base = SupportData(
                 kind="excepcion_margen",
                 calc_method="margen_minimo",
                 commercial_supplier_id=request.commercial_supplier_id,
@@ -775,8 +895,6 @@ class InternalRequestService:
                 product_id=product.id if product else None,
                 product_sku=sku,
                 brand=product.brand if product else None,
-                min_margin_pct=margin,
-                supported_margin_pct=margin,
                 valid_from=start,
                 valid_to=end,
                 authorized_by=principal.email[:200],
@@ -784,10 +902,22 @@ class InternalRequestService:
                 notes=text,
                 source=f"solicitud interna #{request.number}",
             )
+            if sku in prices:
+                # A price asked becomes a «Precio mínimo autorizado» per unit (2026-12-16).
+                supports[sku] = replace(
+                    base,
+                    calc_method=PRICE_FLOOR_METHOD,
+                    supplier_value=prices[sku],
+                    value_unit="unidad",
+                )
+            else:
+                supports[sku] = replace(
+                    base, min_margin_pct=margins[sku], supported_margin_pct=margins[sku]
+                )
         return await self.repository.approve(
             request_id,
             version,
-            Approval(decision, start, end, text, margins, supports),
+            Approval(decision, start, end, text, margins, supports, prices),
             principal.email,
             datetime.now(UTC),
         )

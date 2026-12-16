@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+from dataclasses import replace
 from datetime import UTC, date, datetime
 from decimal import Decimal
 from uuid import uuid4
@@ -150,6 +151,52 @@ async def test_approving_creates_linked_supports_published_to_the_dwh(storage) -
     assert refs["SKU-A"].status == "aprobada" and refs["SKU-B"].approved_margin_pct is None
     with pytest.raises(ConflictError):  # already decided
         await repo.reject(created.id, 2, "No", "bi", datetime.now(UTC))
+
+
+async def test_a_price_item_is_stored_and_approved_as_a_minimum_price(storage) -> None:
+    # 2026-12-16: a SKU asks a price; approving it creates a «Precio mínimo autorizado».
+    database, supplier_id, quotation_id = storage
+    repo = SqlAlchemyInternalRequestRepository(database)
+    request = replace(
+        new_request(supplier_id, quotation_id),
+        items=(
+            RequestItem("SKU-P", None, mode="precio", requested_price=D("95")),
+            RequestItem("SKU-M", D("0.15"), cost=D("50")),
+        ),
+    )
+    created = await repo.create(request, uuid4(), "v", datetime.now(UTC))
+    by_price = created.items[0]
+    assert (by_price.mode, by_price.requested_price) == ("precio", D("95"))
+    assert by_price.requested_margin_pct is None
+
+    data = SupportData(
+        kind="excepcion_margen",
+        calc_method="precio_minimo",
+        commercial_supplier_id=supplier_id,
+        customer_nit="800116299",
+        product_sku="SKU-P",
+        supplier_value=D("93"),
+        value_unit="unidad",
+        valid_from=date(2026, 11, 13),
+    )
+    approved = await repo.approve(
+        created.id,
+        1,
+        Approval(
+            "persistente", date(2026, 11, 13), None, None, {}, {"SKU-P": data}, {"SKU-P": D("93")}
+        ),
+        "bi@jdh.com.co",
+        datetime.now(UTC),
+    )
+
+    kept = approved.items[0]
+    assert kept.approved_price == D("93") and kept.support_id is not None
+    assert approved.items[1].support_id is None
+    async with database.session_factory() as session:
+        support = await session.get(SupplierSupportModel, kept.support_id)
+        assert support.calc_method == "precio_minimo" and support.supplier_value == D("93")
+    refs = await repo.latest_for_quotation(quotation_id)
+    assert refs["SKU-P"].approved_price == D("93")
 
 
 async def test_the_leader_deletes_internal_requests_and_their_supports_stay(storage) -> None:
