@@ -191,12 +191,24 @@ def catalog(policy: OrderPolicy) -> tuple[Section, ...]:
                 ),
                 Rule(
                     "margen",
-                    "Margen del pedido y umbral",
+                    "Margen del pedido y umbral del pedido",
                     "Un pedido pendiente solo por margen se libera si su margen más el umbral del "
                     "archivo alcanza su objetivo. El umbral (0 a 20 puntos, por defecto 0) se suma "
-                    "al margen del pedido, nunca al de una línea.",
+                    "al margen del pedido cuando el archivo lo aplica al pedido; si lo aplica a "
+                    "cada ítem, el pedido se compara con su margen solo.",
                     RELEASES,
-                    {"umbral": "lo fija cada archivo"},
+                    {"umbral": "lo fija cada archivo", "alcance": "pedido"},
+                ),
+                Rule(
+                    "umbral_item",
+                    "Umbral por ítem",
+                    "Si el archivo aplica el umbral a cada ítem (en vez de al pedido), un pedido "
+                    "pendiente solo por margen se libera cuando cada línea por debajo de su "
+                    "objetivo lo alcanza con su margen (con su apoyo) más el umbral. Una línea a "
+                    f"más de {below} puntos de su objetivo sigue necesitando a una persona. La "
+                    "línea conserva su estado; se marca como cubierta por el umbral.",
+                    RELEASES,
+                    {"umbral": "lo fija cada archivo", "alcance": "item", "puntos_maximos": below},
                 ),
                 Rule(
                     "tolerancia",

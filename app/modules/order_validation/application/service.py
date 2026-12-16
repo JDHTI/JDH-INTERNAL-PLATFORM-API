@@ -223,6 +223,18 @@ class OrderValidationService:
             )
         return (points / 100).quantize(Decimal("0.000001"))
 
+    @staticmethod
+    def _scope(value: str | None) -> str | None:
+        """Where the threshold acts, checked; `None` when not given."""
+
+        if value is None:
+            return None
+        if value not in rules.THRESHOLD_SCOPES:
+            raise InvalidInputError(
+                f"El alcance del umbral debe ser uno de: {', '.join(rules.THRESHOLD_SCOPES)}"
+            )
+        return value
+
     async def _validate(self, lines: Sequence[OrderLine]) -> list[LineResult]:
         """Decide every line against the supports in force on its order date, and against the
         product's average cost and stock in the warehouse of its line."""
@@ -256,6 +268,7 @@ class OrderValidationService:
         filename: str | None,
         content: bytes,
         threshold_points: Decimal | None = None,
+        threshold_scope: str | None = None,
     ) -> Batch:
         """Read a retained orders file, validate every line and keep the result.
 
@@ -265,6 +278,8 @@ class OrderValidationService:
             content (bytes): The file; one byte over the limit is enough to reject it.
             threshold_points (Decimal | None): Margin points an order may fall short by and still
                 be released (0.5 releases an order at 19,5 % against a 20 % target).
+            threshold_scope (str | None): ``pedido`` (default: the order margin) or ``item``
+                (each line's margin).
 
         Returns:
             Batch: The stored file with its counts.
@@ -290,6 +305,7 @@ class OrderValidationService:
         if len(lines) > self.max_lines:
             raise InvalidInputError(f"El archivo supera el máximo de {self.max_lines} líneas")
         threshold = self._threshold(threshold_points) or Decimal(0)
+        scope = self._scope(threshold_scope) or rules.SCOPE_ORDER
         results = await self._validate(lines)
         return await self.repository.create(
             uuid4(),
@@ -298,6 +314,7 @@ class OrderValidationService:
             datetime.now(UTC),
             list(zip(lines, results, strict=True)),
             threshold,
+            scope,
         )
 
     async def revalidate(
@@ -305,6 +322,7 @@ class OrderValidationService:
         principal: Principal,
         batch_id: UUID,
         threshold_points: Decimal | None = None,
+        threshold_scope: str | None = None,
     ) -> Batch:
         """Check a stored file again against the supports and margins as they are now.
 
@@ -313,6 +331,8 @@ class OrderValidationService:
             batch_id (UUID): The stored file.
             threshold_points (Decimal | None): New margin threshold in points; the stored one
                 is kept when omitted. Manual approvals are kept either way.
+            threshold_scope (str | None): New scope (``pedido`` or ``item``); the stored one is
+                kept when omitted.
 
         Raises:
             ForbiddenError: If the caller is not a manager.
@@ -326,6 +346,7 @@ class OrderValidationService:
             raise NotFoundError("Validación no encontrada")
         given = self._threshold(threshold_points)
         threshold = batch.margin_threshold if given is None else given
+        scope = self._scope(threshold_scope) or batch.threshold_scope
         stored = await self.repository.lines(batch_id)
         results = await self._validate([item.line for item in stored])
         return await self.repository.save_results(
@@ -334,25 +355,35 @@ class OrderValidationService:
             principal.email,
             datetime.now(UTC),
             threshold,
+            scope,
         )
 
     async def set_threshold(
-        self, principal: Principal, batch_id: UUID, threshold_points: Decimal
+        self,
+        principal: Principal,
+        batch_id: UUID,
+        threshold_points: Decimal,
+        threshold_scope: str | None = None,
     ) -> Batch:
-        """Save the margin threshold of a file and recount its orders; lines are not re-checked.
+        """Save the margin threshold of a file, and where it acts, and recount its orders;
+        lines are not re-checked.
 
-        The threshold acts on the margin of each order, so changing it does not change any line:
-        only which orders are released. Manual approvals are kept.
+        The threshold never changes a line's own result: only which orders are released (and,
+        with ``item``, which lines reach their target with it). Manual approvals are kept. The
+        stored scope is kept when ``threshold_scope`` is omitted.
 
         Raises:
             ForbiddenError: If the caller is not a manager.
             NotFoundError: If the file does not exist.
-            InvalidInputError: If the threshold is out of range.
+            InvalidInputError: If the threshold or the scope is out of range.
         """
 
         await self._require_manager(principal)
         threshold = self._threshold(threshold_points) or Decimal(0)
-        batch = await self.repository.set_threshold(batch_id, threshold)
+        scope = self._scope(threshold_scope)
+        if scope is None:
+            scope = (await self.get_batch(batch_id)).threshold_scope
+        batch = await self.repository.set_threshold(batch_id, threshold, scope)
         if batch is None:
             raise NotFoundError("Validación no encontrada")
         return batch
@@ -386,7 +417,9 @@ class OrderValidationService:
         batch = await self.get_batch(batch_id)
         orders = {
             order.document: order
-            for order in await self._orders_of(batch_id, batch.margin_threshold)
+            for order in await self._orders_of(
+                batch_id, batch.margin_threshold, batch.threshold_scope
+            )
         }
         missing = [document for document in wanted if document not in orders]
         if missing:
@@ -430,12 +463,17 @@ class OrderValidationService:
 
     # --------------------------------------------------------------- queries
 
-    async def _orders_of(self, batch_id: UUID, threshold: Decimal) -> list[OrderView]:
+    async def _orders_of(
+        self, batch_id: UUID, threshold: Decimal, scope: str = rules.SCOPE_ORDER
+    ) -> list[OrderView]:
         """Every order of a file in file order.
 
         An order a person marked is released (`release_basis` is `manual`). Otherwise it is
-        ready when all its lines are or when the margin `threshold` releases it.
+        ready when all its lines are or when the margin `threshold` releases it, on the order
+        margin or on each line's (`scope`).
         """
+
+        by_item = scope == rules.SCOPE_ITEM
 
         approvals = await self.repository.approvals(batch_id)
         documents: dict[str, list[StoredLine]] = {}
@@ -445,7 +483,7 @@ class OrderValidationService:
         for document, lines in documents.items():
             pairs = [(item.line, item.result) for item in lines]
             margin, required = rules.order_margins(pairs)
-            basis = rules.release_basis(pairs, document in approvals, threshold, self.policy)
+            basis = rules.release_basis(pairs, document in approvals, threshold, self.policy, scope)
             orders.append(
                 OrderView(
                     document=document,
@@ -463,12 +501,26 @@ class OrderValidationService:
                     required_margin_pct=required,
                     file_margin_pct=rules.file_margin(pairs),
                     margin_with_threshold_pct=(
-                        margin + threshold if margin is not None and threshold > 0 else None
+                        margin + threshold
+                        if margin is not None and threshold > 0 and not by_item
+                        else None
                     ),
                     release_basis=basis,
                     released_by_threshold=(
-                        basis == rules.RELEASE_ORDER_MARGIN
-                        and rules.needs_threshold(margin, required)
+                        basis == rules.RELEASE_ITEM_THRESHOLD
+                        or (
+                            basis == rules.RELEASE_ORDER_MARGIN
+                            and not by_item
+                            and rules.needs_threshold(margin, required)
+                        )
+                    ),
+                    threshold_lines=frozenset(
+                        item.id
+                        for item in lines
+                        if by_item
+                        and rules.line_meets_with_threshold(
+                            item.line, item.result, threshold, self.policy
+                        )
                     ),
                     has_liquor_tax=any(item.result.liquor_tax for item in lines),
                     discount_pct=rules.order_discount(item.line for item in lines),
@@ -510,6 +562,7 @@ class OrderValidationService:
         date_from: date | None = None,
         date_to: date | None = None,
         margin_threshold_points: Decimal | None = None,
+        threshold_scope: str | None = None,
         sort: str = "attention",
         page: int = 1,
         size: int = 50,
@@ -532,6 +585,8 @@ class OrderValidationService:
             margin_threshold_points (Decimal | None): Try another margin threshold, in points,
                 without saving it: statuses, counts and margins come out as if the file had it.
                 The saved threshold is used when omitted.
+            threshold_scope (str | None): Try the threshold on the order (``pedido``) or on each
+                line (``item``) without saving it; the saved scope when omitted.
             sort (str): `attention` (default) puts the orders and lines with no support first,
                 then by margin from lowest to highest; `file` keeps the file order.
             page (int): 1-based page.
@@ -555,8 +610,9 @@ class OrderValidationService:
         batch = await self.get_batch(batch_id)
         tried = self._threshold(margin_threshold_points)
         threshold = batch.margin_threshold if tried is None else tried
+        scope = self._scope(threshold_scope) or batch.threshold_scope
 
-        orders = await self._orders_of(batch_id, threshold)
+        orders = await self._orders_of(batch_id, threshold, scope)
         # Whether the threshold releases anything is a fact of the file, not of the search.
         threshold_released = sum(1 for order in orders if order.released_by_threshold)
         # The centers of the whole file, so the filter always offers all of them.

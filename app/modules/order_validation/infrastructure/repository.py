@@ -24,7 +24,11 @@ from app.modules.order_validation.domain.entities import (
     OrderPolicy,
     StoredLine,
 )
-from app.modules.order_validation.domain.rules import DEFAULT_POLICY, summarize_batch
+from app.modules.order_validation.domain.rules import (
+    DEFAULT_POLICY,
+    SCOPE_ORDER,
+    summarize_batch,
+)
 from app.modules.order_validation.infrastructure.models import (
     OrderValidationApprovalModel,
     OrderValidationBatchModel,
@@ -53,6 +57,7 @@ def _batch(model: OrderValidationBatchModel) -> Batch:
         ready_order_count=model.ready_order_count,
         margin_threshold=model.margin_threshold,
         released_order_count=model.released_order_count,
+        threshold_scope=model.margin_threshold_scope or SCOPE_ORDER,
     )
 
 
@@ -106,7 +111,11 @@ def _apply_counts(
     """Counts of the file: an order is ready by its lines, a manual approval or its margin."""
 
     lines, orders, ready_lines, ready_orders, released_orders = summarize_batch(
-        items, approved, model.margin_threshold or Decimal(0), policy
+        items,
+        approved,
+        model.margin_threshold or Decimal(0),
+        policy,
+        model.margin_threshold_scope or SCOPE_ORDER,
     )
     model.line_count = lines
     model.order_count = orders
@@ -162,6 +171,7 @@ class SqlAlchemyOrderValidationRepository:
         now: datetime,
         lines: Sequence[tuple[OrderLine, LineResult]],
         margin_threshold: Decimal,
+        threshold_scope: str = SCOPE_ORDER,
     ) -> Batch:
         """Insert a file with all its lines and their results in one transaction."""
 
@@ -174,6 +184,7 @@ class SqlAlchemyOrderValidationRepository:
                 validated_by=actor,
                 validated_at=now,
                 margin_threshold=margin_threshold,
+                margin_threshold_scope=threshold_scope,
             )
             _apply_counts(batch, lines, (), self.policy)
             session.add(batch)
@@ -241,6 +252,7 @@ class SqlAlchemyOrderValidationRepository:
         actor: str,
         now: datetime,
         margin_threshold: Decimal,
+        threshold_scope: str = SCOPE_ORDER,
     ) -> Batch:
         """Replace the result of each line, the threshold and the counts of the file."""
 
@@ -258,14 +270,18 @@ class SqlAlchemyOrderValidationRepository:
                 )
             await session.flush()
             batch.margin_threshold = margin_threshold
+            batch.margin_threshold_scope = threshold_scope
             await _recount(session, batch, self.policy)
             batch.validated_by = actor
             batch.validated_at = now
             await session.commit()
             return _batch(batch)
 
-    async def set_threshold(self, batch_id: UUID, margin_threshold: Decimal) -> Batch | None:
-        """Save the margin threshold of a file and recount its orders; `None` if it is missing."""
+    async def set_threshold(
+        self, batch_id: UUID, margin_threshold: Decimal, threshold_scope: str = SCOPE_ORDER
+    ) -> Batch | None:
+        """Save the margin threshold of a file and where it acts, and recount its orders;
+        `None` if it is missing."""
 
         async with self.database.session_factory() as session:
             batch = (
@@ -274,6 +290,7 @@ class SqlAlchemyOrderValidationRepository:
             if batch is None:
                 return None
             batch.margin_threshold = margin_threshold
+            batch.margin_threshold_scope = threshold_scope
             await _recount(session, batch, self.policy)
             await session.commit()
             return _batch(batch)

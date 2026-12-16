@@ -418,9 +418,10 @@ liberación automática) o **informa** (solo muestra un dato).
 
 ## Umbral de margen del pedido {#validador-umbral-pedido}
 
-- **Qué hace:** suma unos puntos al margen recompuesto del pedido completo y libera el pedido si
-  así alcanza su objetivo. Nunca se suma al margen de una línea, y las líneas conservan su motivo.
-  Efecto: libera.
+- **Qué hace:** cuando el archivo aplica el umbral **al pedido**, suma unos puntos al margen
+  recompuesto del pedido completo y libera el pedido si así alcanza su objetivo. No se suma al
+  margen de una línea, y las líneas conservan su motivo. Si el archivo lo aplica **por ítem**, ver
+  [Umbral por ítem](validador-pedidos.md#validador-umbral-item): son excluyentes. Efecto: libera.
 - **Dónde aplica:** Validador de pedidos › vista general (campo del umbral, margen con umbral y
   marca de los pedidos que libera el umbral).
 - **Cálculo:**
@@ -439,7 +440,35 @@ liberación automática) o **informa** (solo muestra un dato).
   fija al subir el archivo o al revalidar, y se puede probar o guardar después desde la vista
   general sin revalidar las líneas. No está en Ajuste de criterios.
 - **Ejemplo:** con umbral 0,5, un pedido al 19,5 % frente a un objetivo de 20 % queda listo.
-- **Desde:** Sin fecha registrada.
+- **Desde:** Sin fecha registrada. El alcance (pedido o ítem), desde 2026-12-16.
+
+## Umbral por ítem {#validador-umbral-item}
+
+- **Qué hace:** cuando el archivo aplica el umbral **a cada ítem**, suma los puntos al margen
+  (con su apoyo) de cada línea por debajo de su objetivo. Si todas esas líneas alcanzan su
+  objetivo así, el pedido queda listo. La línea conserva su estado y su motivo; se marca como
+  cubierta por el umbral. Efecto: libera.
+- **Dónde aplica:** Validador de pedidos › vista general (campo del umbral con su alcance
+  «Pedido» o «Ítem») y detalle del pedido (marca en cada línea que cubre el umbral).
+- **Cálculo:**
+  ```formula
+  línea cubierta si: margen con apoyo de la línea + umbral ≥ objetivo de la línea
+  pedido listo (umbral_item) si: todas sus líneas por debajo del objetivo están cubiertas
+  ```
+- **Excepciones:**
+  - El umbral es uno por archivo y su alcance es excluyente: o pedido o ítem. Con ítem, el margen
+    del pedido se compara con su objetivo sin umbral.
+  - Una línea a más de 4 puntos de su objetivo no se cubre: el pedido necesita a una persona.
+  - Solo cubre líneas pendientes únicamente por margen (las mismas que rescata el umbral del
+    pedido). Ver [Lo que el margen no rescata](validador-pedidos.md#validador-no-rescatables).
+  - Si quedan líneas sin cubrir, el pedido aún puede salir por su margen solo o por la
+    tolerancia, contando solo las líneas que el umbral no cubre.
+- **Parámetro:** el mismo umbral del archivo (0 a 20 puntos) con el alcance «ítem». Se fija al
+  subir el archivo, al revalidar o desde la vista general, y se puede probar sin guardar.
+- **Ejemplo:** umbral 1 por ítem; una línea al 11,2 % con objetivo 12 % y otra al 15 % con
+  objetivo 15,5 %: las dos quedan cubiertas y el pedido sale listo. Una línea al 7 % con objetivo
+  12 % (5 puntos) deja el pedido para revisión.
+- **Desde:** 2026-12-16.
 
 ## Tolerancia de líneas por debajo del objetivo {#validador-tolerancia}
 
@@ -510,9 +539,10 @@ liberación automática) o **informa** (solo muestra un dato).
   1. aprobado a mano                       → liberado (manual)
   2. una línea al 100 % sin existencias    → pendiente
   3. todas las líneas listas               → listo (líneas)
-  4. margen + umbral ≥ objetivo            → listo (margen)
-  5. tolerancia                            → listo (tolerancia)
-  6. lo demás                              → pendiente
+  4. umbral por ítem cubre las líneas      → listo (umbral_item, solo con alcance ítem)
+  5. margen + umbral ≥ objetivo            → listo (margen; con alcance ítem, sin umbral)
+  6. tolerancia                            → listo (tolerancia)
+  7. lo demás                              → pendiente
   ```
 - **Excepciones:** en la vista general el pedido solo dice su estado; las alertas se ven en el
   desglose de cada referencia del detalle.

@@ -88,6 +88,7 @@ class FakeBatchRepository:
             ((item.line, item.result) for item in lines),
             self.approved.get(batch.id, {}),
             batch.margin_threshold,
+            scope=batch.threshold_scope,
         )
         return replace(
             batch,
@@ -98,9 +99,24 @@ class FakeBatchRepository:
             released_order_count=released_orders,
         )
 
-    async def create(self, batch_id, file_name, actor, now, lines, margin_threshold) -> Batch:
+    async def create(
+        self, batch_id, file_name, actor, now, lines, margin_threshold, threshold_scope="pedido"
+    ) -> Batch:
         stored = [StoredLine(uuid4(), line, result) for line, result in lines]
-        batch = Batch(batch_id, file_name, actor, now, actor, now, 0, 0, 0, 0, margin_threshold)
+        batch = Batch(
+            batch_id,
+            file_name,
+            actor,
+            now,
+            actor,
+            now,
+            0,
+            0,
+            0,
+            0,
+            margin_threshold,
+            threshold_scope=threshold_scope,
+        )
         self.lines_by_batch[batch_id] = stored
         self.batches[batch_id] = self._counted(batch, stored)
         return self.batches[batch_id]
@@ -122,6 +138,7 @@ class FakeBatchRepository:
         actor: str,
         now: datetime,
         margin_threshold: Decimal,
+        threshold_scope: str = "pedido",
     ) -> Batch:
         if batch_id not in self.batches:
             raise NotFoundError("Validación no encontrada")
@@ -136,14 +153,21 @@ class FakeBatchRepository:
             validated_by=actor,
             validated_at=now,
             margin_threshold=margin_threshold,
+            threshold_scope=threshold_scope,
         )
         self.batches[batch_id] = self._counted(batch, stored)
         return self.batches[batch_id]
 
-    async def set_threshold(self, batch_id: UUID, margin_threshold: Decimal) -> Batch | None:
+    async def set_threshold(
+        self, batch_id: UUID, margin_threshold: Decimal, threshold_scope: str = "pedido"
+    ) -> Batch | None:
         if batch_id not in self.batches:
             return None
-        batch = replace(self.batches[batch_id], margin_threshold=margin_threshold)
+        batch = replace(
+            self.batches[batch_id],
+            margin_threshold=margin_threshold,
+            threshold_scope=threshold_scope,
+        )
         self.batches[batch_id] = self._counted(batch, self.lines_by_batch[batch_id])
         return self.batches[batch_id]
 

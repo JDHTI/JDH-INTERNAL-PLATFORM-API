@@ -58,7 +58,10 @@ Reason = Literal[
     "margen_100",
     "datos_incompletos",
 ]
-ReleaseBasis = Literal["lineas", "margen", "tolerancia", "manual"]
+ReleaseBasis = Literal["lineas", "margen", "umbral_item", "tolerancia", "manual"]
+# Where the file's threshold acts (2026-12-16), one or the other.
+ThresholdScope = Literal["pedido", "item"]
+_TRY_SCOPE = Query(default=None, description="Try the threshold on the order or on each line")
 DiscountSource = Literal["actividad_temporal", "cliente", "mal_montado"]
 AlertCode = Literal["margen_100", "bajo_objetivo", "falta_impuesto_licor", "costo_distinto"]
 # The Salsamentarias margin was removed on 2026-11-23 (those customers use Mayoristas).
@@ -84,6 +87,8 @@ class BatchResponse(BaseModel):
     # Marked as released by a person; counted in neither ready nor pending.
     released_order_count: int
     margin_threshold_points: Decimal
+    # ``pedido``: the threshold adds to the order margin; ``item``: to each line's margin.
+    threshold_scope: ThresholdScope = "pedido"
 
 
 class BatchPageResponse(BaseModel):
@@ -178,6 +183,11 @@ class LineResponse(BaseModel):
         default=False,
         description="The cost the file implies is more than 1 % off the warehouse's average cost",
     )
+    released_by_threshold: bool = Field(
+        default=False,
+        description="With the threshold on each line (scope `item`): the line is below its "
+        "target and reaches it with the threshold. Its own status does not change",
+    )
     alerts: list[AlertCode]
     checks: list[CheckResponse]
 
@@ -207,15 +217,18 @@ class ApprovalRequest(BaseModel):
 
 
 class ThresholdRequest(BaseModel):
-    """The margin threshold of a file, in points."""
+    """The margin threshold of a file, in points, and where it acts (the stored scope when
+    omitted)."""
 
     margin_threshold_points: Decimal = Field(ge=0, le=20)
+    threshold_scope: ThresholdScope | None = None
 
 
 class RevalidateRequest(BaseModel):
     """Optional settings of a new validation."""
 
     margin_threshold_points: Decimal | None = Field(default=None, ge=0, le=20)
+    threshold_scope: ThresholdScope | None = None
 
 
 class OrderResponse(BaseModel):
@@ -352,6 +365,7 @@ def _batch(batch: Batch) -> BatchResponse:
         pending_order_count=batch.pending_order_count,
         released_order_count=batch.released_order_count,
         margin_threshold_points=(batch.margin_threshold * 100).quantize(Decimal("0.01")),
+        threshold_scope=batch.threshold_scope,  # type: ignore[arg-type]
     )
 
 
@@ -410,6 +424,7 @@ def _line(item: StoredLine, order: OrderView) -> LineResponse:
         inventory_date=result.inventory_date,
         file_cost=rules.file_cost(line),
         cost_differs=rules.cost_differs(line, result),
+        released_by_threshold=item.id in order.threshold_lines,
         alerts=list(order.line_alerts.get(item.id, ())),  # type: ignore[arg-type]
         checks=[_check(check) for check in result.checks],
     )
@@ -532,13 +547,16 @@ async def validation_rules(
     description=(
         "multipart/form-data with `file` (.xlsx, .xlsm or .csv, the SIESA retained orders "
         "report). Every line is checked against the supports master at once. Optional form "
-        "field ``margin_threshold_points`` (0.5 releases an order at 19.5 % against a 20 % target)."
+        "field ``margin_threshold_points`` (0.5 releases an order at 19.5 % against a 20 % target) "
+        "and ``threshold_scope``: ``pedido`` (default, the order margin) or ``item`` (each line's "
+        "margin), one or the other."
     ),
 )
 @inject
 async def upload(
     file: UploadFile = File(...),  # noqa: B008
     margin_threshold_points: Decimal | None = Form(default=None),  # noqa: B008
+    threshold_scope: ThresholdScope | None = Form(default=None),  # noqa: B008
     principal: Principal = _principal,
     service: OrderValidationService = _service,
 ) -> BatchResponse:
@@ -546,7 +564,11 @@ async def upload(
 
     # One byte over the limit is enough for the service to reject the file.
     content = await file.read(service.max_upload_bytes + 1)
-    return _batch(await service.upload(principal, file.filename, content, margin_threshold_points))
+    return _batch(
+        await service.upload(
+            principal, file.filename, content, margin_threshold_points, threshold_scope
+        )
+    )
 
 
 @router.get(
@@ -604,6 +626,7 @@ async def list_orders(
     date_from: date | None = Query(default=None, description="Orders dated on or after this day"),  # noqa: B008
     date_to: date | None = Query(default=None, description="Orders dated on or before this day"),  # noqa: B008
     margin_threshold_points: Decimal | None = _TRY_THRESHOLD,
+    threshold_scope: ThresholdScope | None = _TRY_SCOPE,
     sort: Literal[
         "attention", "file", "document_asc", "document_desc", "margin_asc", "margin_desc"
     ] = Query(default="attention"),
@@ -621,7 +644,8 @@ async def list_orders(
     `margin_asc` / `margin_desc` by the order's margin, orders without one last, a tie by the
     consecutive and then the file order. With
     `margin_threshold_points` the statuses and counts come out as if the file had that
-    threshold, without saving it; `PUT /{id}/margin-threshold` saves it. `operation_center`
+    threshold, without saving it (and `threshold_scope`, on the order or on each line);
+    `PUT /{id}/margin-threshold` saves them. `operation_center`
     keeps the orders of one C.O. factura; `operation_centers` lists every one in the file.
     `salesperson` keeps the orders of one salesperson (a `name` of `salespeople`, which lists
     every salesperson in the file). `date_from` / `date_to` keep the orders dated in that range
@@ -639,6 +663,7 @@ async def list_orders(
         date_from=date_from,
         date_to=date_to,
         margin_threshold_points=margin_threshold_points,
+        threshold_scope=threshold_scope,
         sort=sort,
         page=page,
         size=size,
@@ -669,8 +694,9 @@ async def list_orders(
     summary="Validate a file again",
     description=(
         "Checks every line again against the supports and margins as they are now. The body "
-        "is optional: ``margin_threshold_points`` sets the threshold of the file (the stored one "
-        "is kept when omitted). Manual approvals are kept."
+        "is optional: ``margin_threshold_points`` and ``threshold_scope`` set the threshold of "
+        "the file and where it acts (the stored ones are kept when omitted). Manual approvals "
+        "are kept."
     ),
 )
 @inject
@@ -683,7 +709,8 @@ async def revalidate(
     """Re-run the validation, optionally with a new margin threshold. Managers only."""
 
     points = body.margin_threshold_points if body else None
-    return _batch(await service.revalidate(principal, batch_id, points))
+    scope = body.threshold_scope if body else None
+    return _batch(await service.revalidate(principal, batch_id, points, scope))
 
 
 @router.put(
@@ -692,8 +719,10 @@ async def revalidate(
     response_model=BatchResponse,
     summary="Save the margin threshold",
     description=(
-        "Margin points an order may fall short by and still be released, added to the margin "
-        "of each order. Lines are not re-checked, only which orders are released; manual "
+        "Margin points an order may fall short by and still be released. ``threshold_scope`` "
+        "(the stored one when omitted): ``pedido`` adds them to the margin of each order, "
+        "``item`` to the margin of each line below its target (lines more than 4 points below "
+        "still need a person). Lines are not re-checked, only which orders are released; manual "
         "approvals are kept."
     ),
 )
@@ -706,7 +735,11 @@ async def set_margin_threshold(
 ) -> BatchResponse:
     """Save the threshold and recount the orders. Managers only."""
 
-    return _batch(await service.set_threshold(principal, batch_id, body.margin_threshold_points))
+    return _batch(
+        await service.set_threshold(
+            principal, batch_id, body.margin_threshold_points, body.threshold_scope
+        )
+    )
 
 
 @router.post(

@@ -1320,25 +1320,63 @@ def by_supplier(agreements: Iterable[Agreement]) -> Mapping[str | None, list[Agr
 _SHORT_REASONS = ("sin_acuerdo", "no_cumple_acuerdo")
 RELEASE_LINES = "lineas"
 RELEASE_ORDER_MARGIN = "margen"
+RELEASE_ITEM_THRESHOLD = "umbral_item"
 RELEASE_TOLERANCE = "tolerancia"
 RELEASE_MANUAL = "manual"
+
+# Where a file's margin threshold acts (2026-12-16), one or the other: the margin of each
+# order (``pedido``, as before) or the margin of each line (``item``).
+SCOPE_ORDER = "pedido"
+SCOPE_ITEM = "item"
+THRESHOLD_SCOPES = (SCOPE_ORDER, SCOPE_ITEM)
+
+
+def line_meets_with_threshold(
+    line: OrderLine,
+    result: LineResult,
+    threshold: Decimal,
+    policy: OrderPolicy = DEFAULT_POLICY,
+) -> bool:
+    """Whether a line pending only for its margin reaches its target with the item threshold.
+
+    ``line margin (with its support) + threshold >= line target``, for a line no further than
+    ``policy.max_points_below_target`` (4 points) below its target (BI, 2026-12-16: that limit
+    stays), that carries the liquor tax it owes and has a cost.
+    """
+
+    if threshold <= ZERO or result.status == vocabulary.READY:
+        return False
+    if result.reason not in _SHORT_REASONS or result.required_margin_pct is None:
+        return False
+    if result.liquor_tax or holds_full_margin(line, result) or _amount(line) is None:
+        return False
+    if _far_below(line, result, policy):
+        return False
+    margin = line_margin(line, result)
+    if margin is None:
+        return False
+    return (margin + threshold).quantize(QUANTUM) >= result.required_margin_pct.quantize(QUANTUM)
 
 
 def release_by_margin(
     items: Iterable[tuple[OrderLine, LineResult]],
     threshold: Decimal,
     policy: OrderPolicy = DEFAULT_POLICY,
+    scope: str = SCOPE_ORDER,
 ) -> str | None:
-    """Whether the margin of the whole order releases an order pending only for its margin.
+    """Whether the margin releases an order pending only for its margin.
 
-    Two ways, both over the order margin with supports (:func:`order_margins`):
+    Over the order margin with supports (:func:`order_margins`):
 
-    - ``margen``: ``order margin + threshold >= order target``. The threshold is margin points
-      added to the order margin (0 is the margin alone, always checked).
+    - ``margen``: ``order margin + threshold >= order target`` with ``scope`` ``pedido``; with
+      ``item`` the order margin alone (0 is the margin alone, always checked first).
+    - ``umbral_item`` (``scope`` ``item``): the order margin alone falls short, and every line
+      below its target reaches it with the threshold (:func:`line_meets_with_threshold`).
     - ``tolerancia``: the order margin alone reaches ``policy.tolerance_min_order_margin`` (18 %)
-      and at most ``policy.tolerance_max_lines`` (2) lines are below their target.
+      and at most ``policy.tolerance_max_lines`` (2) lines are below their target (with ``item``,
+      the lines the threshold does not bring to their target).
 
-    Neither rescues an order with a line pending for another reason (incomplete data, a support in
+    None rescues an order with a line pending for another reason (incomplete data, a support in
     review or out of date, not evaluable), with no margin to compare with, without the liquor tax
     it owes, with a 100 % margin, or with a line further than ``policy.max_points_below_target``
     (4 points) below its target: those need a person.
@@ -1347,15 +1385,18 @@ def release_by_margin(
         items (Iterable[tuple[OrderLine, LineResult]]): The lines of one order.
         threshold (Decimal): Margin points, as a fraction (0.005 = 0,5 points).
         policy (OrderPolicy): The order-level limits.
+        scope (str): :data:`SCOPE_ORDER` or :data:`SCOPE_ITEM`.
 
     Returns:
-        str | None: :data:`RELEASE_ORDER_MARGIN`, :data:`RELEASE_TOLERANCE` or ``None``.
+        str | None: :data:`RELEASE_ORDER_MARGIN`, :data:`RELEASE_ITEM_THRESHOLD`,
+        :data:`RELEASE_TOLERANCE` or ``None``.
     """
 
     pairs = list(items)
     if threshold < ZERO or not pairs:
         return None
-    short = 0
+    by_item = scope == SCOPE_ITEM
+    short = rescued = 0
     for line, result in pairs:
         if result.liquor_tax or holds_full_margin(line, result):
             # No margin makes up for these: only a person can release the order.
@@ -1366,12 +1407,18 @@ def release_by_margin(
             return None
         if _amount(line) is None or _far_below(line, result, policy):
             return None
+        if by_item and line_meets_with_threshold(line, result, threshold, policy):
+            rescued += 1
+            continue
         short += 1
     margin, required = order_margins(pairs)
     if margin is None or required is None:
         return None
-    if (margin + threshold).quantize(QUANTUM) >= required.quantize(QUANTUM):
+    added = ZERO if by_item else threshold
+    if (margin + added).quantize(QUANTUM) >= required.quantize(QUANTUM):
         return RELEASE_ORDER_MARGIN
+    if by_item and short == 0 and rescued > 0:
+        return RELEASE_ITEM_THRESHOLD
     if 0 < short <= policy.tolerance_max_lines and margin.quantize(
         QUANTUM
     ) >= policy.tolerance_min_order_margin.quantize(QUANTUM):
@@ -1384,8 +1431,10 @@ def release_basis(
     approved: bool,
     threshold: Decimal,
     policy: OrderPolicy = DEFAULT_POLICY,
+    scope: str = SCOPE_ORDER,
 ) -> str | None:
-    """Why an order is ready: ``manual``, all its ``lineas``, its ``margen`` or ``tolerancia``.
+    """Why an order is ready: ``manual``, all its ``lineas``, its ``margen``, the threshold of
+    each line (``umbral_item``) or ``tolerancia``.
 
     An order with a 100 % margin product and no stock of it in the warehouse is only ready with a
     manual approval: neither its lines nor its margin release it. With stock the line is ready
@@ -1398,7 +1447,7 @@ def release_basis(
         return None
     if order_status(result.status for _, result in items) == vocabulary.READY:
         return RELEASE_LINES
-    return release_by_margin(items, threshold, policy)
+    return release_by_margin(items, threshold, policy, scope)
 
 
 def needs_threshold(margin: Decimal | None, required: Decimal | None) -> bool:
@@ -1414,6 +1463,7 @@ def summarize_batch(
     approved: Collection[str] = (),
     threshold: Decimal = ZERO,
     policy: OrderPolicy = DEFAULT_POLICY,
+    scope: str = SCOPE_ORDER,
 ) -> tuple[int, int, int, int, int]:
     """Counts of a batch: lines, orders, ready lines, ready orders and released orders.
 
@@ -1433,6 +1483,7 @@ def summarize_batch(
     ready_orders = sum(
         1
         for document, pairs in orders.items()
-        if document not in approved and release_basis(pairs, False, threshold, policy) is not None
+        if document not in approved
+        and release_basis(pairs, False, threshold, policy, scope) is not None
     )
     return line_count, len(orders), ready_lines, ready_orders, released_orders

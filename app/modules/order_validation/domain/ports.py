@@ -72,6 +72,7 @@ class BatchRepository(Protocol):
         now: datetime,
         lines: Sequence[tuple[OrderLine, LineResult]],
         margin_threshold: Decimal,
+        threshold_scope: str = "pedido",
     ) -> Batch: ...
 
     async def get(self, batch_id: UUID) -> Batch | None: ...
@@ -87,9 +88,12 @@ class BatchRepository(Protocol):
         actor: str,
         now: datetime,
         margin_threshold: Decimal,
+        threshold_scope: str = "pedido",
     ) -> Batch: ...
 
-    async def set_threshold(self, batch_id: UUID, margin_threshold: Decimal) -> Batch | None: ...
+    async def set_threshold(
+        self, batch_id: UUID, margin_threshold: Decimal, threshold_scope: str = "pedido"
+    ) -> Batch | None: ...
 
     async def approvals(self, batch_id: UUID) -> dict[str, ManualApproval]: ...
 

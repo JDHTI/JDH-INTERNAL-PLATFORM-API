@@ -298,8 +298,17 @@ margen del pedido + umbral  ≥  objetivo del pedido
 y ninguna de sus líneas está a más de 4 puntos de su objetivo.
 
 El **umbral de margen** de cada archivo (`margin_threshold_points`, en puntos, de 0 a 20, por
-defecto 0) siempre se suma al margen de cada pedido, nunca al de una línea. Con umbral `0.5`, un
-pedido al 19,5 % frente a un objetivo de 20 % queda listo. Reglas:
+defecto 0) actúa donde dice su alcance (`threshold_scope`, 2026-12-16), uno u otro:
+
+- `pedido` (por defecto): se suma al margen de cada pedido. Con umbral `0.5`, un pedido al 19,5 %
+  frente a un objetivo de 20 % queda listo.
+- `item`: se suma al margen (con su apoyo) de cada línea por debajo de su objetivo. Si todas esas
+  líneas lo alcanzan, el pedido queda listo con `release_basis: umbral_item` y cada línea cubierta
+  trae `released_by_threshold: true` (su estado no cambia). Una línea a más de 4 puntos de su
+  objetivo no se cubre. El margen del pedido se compara sin umbral, y la tolerancia cuenta solo
+  las líneas que el umbral no cubre.
+
+Reglas:
 
 - Solo cuenta para pedidos pendientes por margen: líneas `sin_acuerdo` o `no_cumple_acuerdo` con
   un margen contra el cual comparar. Un pedido con una línea pendiente por otra razón (datos
@@ -307,10 +316,12 @@ pedido al 19,5 % frente a un objetivo de 20 % queda listo. Reglas:
   sigue pendiente: lo decide una persona.
 - Las líneas no cambian: conservan su motivo. El pedido trae `margin_with_threshold_pct`
   (`margin_pct` más el umbral, solo con umbral mayor que 0) y `release_basis`.
-- El umbral se **prueba** sin guardar con `GET /{id}/orders?margin_threshold_points=0.5` (los
-  estados, `counts` y márgenes salen como si el archivo lo tuviera) y se **guarda** con
-  `PUT /{id}/margin-threshold`, que no revalida las líneas. También se puede fijar al subir el
-  archivo o al revalidar. Los totales del lote (`ready_order_count`) usan el umbral guardado.
+- El umbral se **prueba** sin guardar con `GET /{id}/orders?margin_threshold_points=0.5` y
+  `&threshold_scope=item` (los estados, `counts` y márgenes salen como si el archivo lo tuviera)
+  y se **guarda** con `PUT /{id}/margin-threshold` (`threshold_scope` opcional: sin él conserva
+  el guardado), que no revalida las líneas. También se fijan al subir el archivo (campos de
+  formulario) o al revalidar. Los totales del lote (`ready_order_count`) usan el umbral guardado.
+  El lote trae `threshold_scope`. `margin_with_threshold_pct` solo sale con alcance `pedido`.
 
 ### Pedido
 

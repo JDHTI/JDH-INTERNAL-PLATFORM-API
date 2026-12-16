@@ -53,6 +53,17 @@ class OrderValidationBatchModel(Base):
     margin_threshold: Mapped[Decimal] = mapped_column(
         Numeric(8, 6), nullable=False, server_default="0"
     )
+    # Where the threshold acts (2026-12-16): ``pedido`` (the order margin) or ``item`` (each
+    # line's margin), one or the other.
+    margin_threshold_scope: Mapped[str] = mapped_column(
+        String(10),
+        CheckConstraint(
+            "margin_threshold_scope IN ('pedido', 'item')",
+            name="ck_order_validation_batches_threshold_scope",
+        ),
+        nullable=False,
+        server_default="pedido",
+    )
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), nullable=False
     )

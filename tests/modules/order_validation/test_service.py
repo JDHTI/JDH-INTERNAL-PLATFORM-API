@@ -331,6 +331,33 @@ async def test_the_threshold_releases_orders_by_their_margin_and_is_kept(
         await service.upload(manager, "p.xlsx", report(), D("-1"))
 
 
+async def test_the_threshold_on_each_item_is_kept_and_marks_the_lines(
+    service, source, manager
+) -> None:
+    # PV-1 is one 10 % line against a 10,5 % margin: the item threshold covers the line.
+    source.catalog["18294"] = ProductInfo("18294", {"margin_list": D("0.105")})
+
+    batch = await service.upload(manager, "p.xlsx", report(), D("0.5"), "item")
+
+    assert batch.threshold_scope == "item" and batch.ready_order_count == 1
+    page = await service.orders(batch.id, sort="file")
+    pv1 = page.items[0]
+    assert pv1.release_basis == "umbral_item" and pv1.released_by_threshold
+    assert pv1.threshold_lines == frozenset({pv1.lines[0].id})
+    assert pv1.margin_with_threshold_pct is None
+    assert page.threshold_released_count == 1
+    # Tried on the order instead, without saving it: the same order, by its margin.
+    tried = await service.orders(batch.id, sort="file", threshold_scope="pedido")
+    assert tried.items[0].release_basis == "margen" and not tried.items[0].threshold_lines
+    # Saving only the points keeps the scope; revalidating too.
+    assert (await service.set_threshold(manager, batch.id, D("0.4"))).threshold_scope == "item"
+    assert (await service.revalidate(manager, batch.id)).threshold_scope == "item"
+    back = await service.set_threshold(manager, batch.id, D("0.5"), "pedido")
+    assert back.threshold_scope == "pedido" and back.ready_order_count == 1
+    with pytest.raises(InvalidInputError, match="alcance"):
+        await service.set_threshold(manager, batch.id, D("0.5"), "linea")
+
+
 async def test_the_threshold_can_be_tried_and_then_saved(service, source, manager) -> None:
     source.catalog["18294"] = ProductInfo("18294", {"margin_list": D("0.105")})
     batch = await service.upload(manager, "p.xlsx", report())
