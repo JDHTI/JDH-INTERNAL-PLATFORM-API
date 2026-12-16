@@ -21,12 +21,14 @@ support for the customer and SKU with the approved minimum (once, or with a vali
 base support keeps its minimum for everyone else. The quoter then picks the copy, which pays
 more. It is the supplier's exception, not a margin JDH gives up.
 
-**Assigned approver** (2026-12-16): whoever asks picks a coordinator or director of the
-commercial master (``consumo.supervisores``), by default the coordinator of the customer's
-salesperson. That person sees it in their pending requests, gets a notice in the bell and
-decides it; BI still decides every request. A request assigned to a director whose requests the
-administrators decide (``admins_decide``, Roberto Montoya) goes to the platform administrators
-instead: that person neither sees it as theirs nor decides it. Without an approver (requests
+**Assigned approver** (2026-12-16): whoever asks picks a director of the commercial master
+(``consumo.supervisores``: ``Director`` or ``Coordinador y Director``; coordinators do not
+approve), by default the customer's coordinator when they are also a director. That person
+sees it in their pending requests, gets a notice in the bell and decides it; BI, the platform
+administrators and the configured reviewers (Johan Mazo) still decide every request. A request
+assigned to a director whose requests the administrators decide (``admins_decide``, Roberto
+Montoya) goes to the platform administrators instead: that person neither sees it as theirs nor
+decides it. Without an approver (requests
 before 2026-12-16) BI decides, as before.
 """
 
@@ -74,10 +76,17 @@ class Approver:
     admins_decide: bool = False
 
     @property
+    def is_director(self) -> bool:
+        """A director of the master (``Director`` or ``Coordinador y Director``): only they
+        approve exceptions (2026-12-16; coordinators do not)."""
+
+        return "director" in (self.role or "").casefold()
+
+    @property
     def decides(self) -> bool:
         """Whether the person decides the requests assigned to them."""
 
-        return bool(self.email) and not self.admins_decide
+        return bool(self.email) and not self.admins_decide and self.is_director
 
 
 @dataclass(frozen=True)

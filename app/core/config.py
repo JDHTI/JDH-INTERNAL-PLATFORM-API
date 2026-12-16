@@ -213,6 +213,9 @@ class Settings(BaseSettings):
     INTERNAL_REQUESTS_ADMINS_DECIDE_EMAILS: str = "roberto.montoya@jdh.com.co"
     # Area whose requests page the assigned coordinator or director opens from the bell.
     INTERNAL_REQUESTS_APPROVER_AREA_SLUG: str = "comercial"
+    # People (comma-separated e-mails) who decide every margin request as BI does
+    # (2026-12-16); only directors are assigned requests.
+    INTERNAL_REQUESTS_REVIEWER_EMAILS: str = "johan.mazo@jdh.com.co"
     # Most supports one upload may be linked to.
     SUPPLIER_SUPPORTS_MAX_ATTACH_SUPPORTS: int = 1000
     # SIG formats (2026-12-10): the area whose document manager keeps the original sheets, the
@@ -847,6 +850,7 @@ class Settings(BaseSettings):
                 "max_attach_supports": self.SUPPLIER_SUPPORTS_MAX_ATTACH_SUPPORTS,
                 "admins_decide_emails": _split_lower(self.INTERNAL_REQUESTS_ADMINS_DECIDE_EMAILS),
                 "approver_area_slug": self.INTERNAL_REQUESTS_APPROVER_AREA_SLUG,
+                "reviewer_emails": _split_lower(self.INTERNAL_REQUESTS_REVIEWER_EMAILS),
             },
             "sig_formats": {
                 "area_slug": self.SIG_FORMATS_AREA_SLUG,
