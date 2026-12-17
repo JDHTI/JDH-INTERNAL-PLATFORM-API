@@ -455,7 +455,7 @@ def template_workbook(
         "La columna Excepción margen mínimo autorizado JDH es el margen del Margen mínimo "
         "autorizado; en los demás tipos, el margen mínimo que da el precio apoyado mínimo. La "
         "Excepción vale en cualquier tipo, también en el % Margen Garantizado, pero no en el "
-        "Precio mínimo autorizado.",
+        "Precio mínimo autorizado: precio o margen, nunca los dos (la fila falla).",
         "Precio mínimo autorizado JDH: el precio del Tipo apoyo Precio mínimo autorizado, en "
         "pesos y sin IVA, por la Unidad valor (Unidad o Caja; la caja se divide por la unidad "
         "de empaque). Es el precio más bajo al que se puede vender la referencia: lleva SKU "

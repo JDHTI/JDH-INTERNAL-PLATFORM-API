@@ -554,6 +554,14 @@ class SupplierSupportService:
                 raise FieldError(
                     "El precio mínimo autorizado debe ser mayor que cero", "supplier_value"
                 )
+            # Price or margin, never both (2026-12-17): the exception is the price.
+            if data.supported_margin_pct is not None or data.min_margin_pct is not None:
+                raise FieldError(
+                    "El precio mínimo autorizado no lleva margen mínimo JDH: la excepción es el "
+                    f"precio. Deja vacía la «{_label('supported_margin_pct')}» o usa el tipo "
+                    "Margen mínimo autorizado",
+                    "supported_margin_pct",
+                )
         if data.calc_method in _PCT_METHODS and data.supplier_value is not None:
             if not Decimal(0) <= data.supplier_value <= Decimal(1):
                 raise FieldError(

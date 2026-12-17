@@ -115,6 +115,16 @@ async def test_a_wrong_authorized_price_row_is_an_error(bulk, manager, row, mess
     assert message in report.errors[0].message
 
 
+async def test_a_price_row_with_a_jdh_margin_is_an_error(bulk, repo, manager) -> None:
+    # Price or margin, never both (2026-12-17).
+    header = PRICE_HEADER.replace("\n", ",Excepción margen mínimo autorizado JDH\n")
+
+    report = await load(bulk, manager, header + PRICE_ROW.replace("\n", ",8%\n"), apply=True)
+
+    assert report.blocked and not report.applied and repo.items == {}
+    assert "no lleva margen mínimo JDH" in report.errors[0].message
+
+
 async def test_a_row_that_crosses_a_stored_support_blocks_or_expires_it(
     bulk, repo, manager
 ) -> None:
