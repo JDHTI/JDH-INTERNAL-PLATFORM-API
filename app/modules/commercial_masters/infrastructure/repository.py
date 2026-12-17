@@ -32,7 +32,6 @@ from app.modules.commercial_masters.domain.entities import (
     clean_nit,
 )
 from app.modules.commercial_masters.domain.margins import (
-    EMPLOYEE_MARGIN_FIELD,
     MARGIN_FIELDS,
     branches_margin_field,
     margin_for,
@@ -52,8 +51,10 @@ from app.modules.masters.infrastructure.models import MasterDefinitionModel
 # Rows of an executemany upsert; SQLAlchemy splits it under asyncpg's parameter cap.
 _UPSERT_CHUNK = 1000
 IMPORT_ACTOR = "importacion"
-# Columns whose change stamps who set the margins and when.
-_STAMPED = frozenset({*MARGIN_FIELDS, EMPLOYEE_MARGIN_FIELD, "margin_notes"})
+# Columns whose change stamps who set the margins and when. Since 2026-12-17 only Ajuste de
+# márgenes writes the channel margins (with its own stamp, ``regla``); the notes and the
+# employee margin no longer stamp, so ``margin_source`` keeps saying where they came from.
+_STAMPED = frozenset(MARGIN_FIELDS)
 _SYNC_TABLES: dict[str, tuple[type[Base], str]] = {
     "commercial_suppliers": (CommercialSupplierModel, "update"),
     "suppliers": (SupplierModel, "update"),
@@ -172,6 +173,7 @@ def _product(model: ProductModel, supplier_name: str | None = None) -> Product:
             source=model.margin_source,
             updated_by=model.margin_updated_by,
             updated_at=model.margin_updated_at,
+            rules=model.margin_rules,
         ),
         liquor_tax=model.liquor_tax,
         liquor_tax_coast=model.liquor_tax_coast,

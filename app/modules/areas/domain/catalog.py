@@ -418,6 +418,16 @@ MODULES: tuple[Module, ...] = (
         "Criterios de BI: factor de costo por familia, umbral de negociación y sucursal del "
         "proveedor por C.O.",
     ),
+    # Ajuste de márgenes (2026-12-17): each product's margins come from its supplier's margin
+    # by channel, corrected by exceptions by SKU, group, subcategory or category. BI by
+    # default; ``read`` sees them, ``manage`` changes them and every change recomputes.
+    Module(
+        "ajuste-margenes",
+        "Ajuste de márgenes",
+        ("bi",),
+        "Margen por proveedor y canal, y excepciones por referencia, grupo, subcategoría o "
+        "categoría",
+    ),
     # Reglas de negocio (2026-12-15): what each rule of BI's modules does, where it applies and
     # how it is calculated, read from docs/reglas. ``read`` only: the documents change with the
     # code, in the same pull request.

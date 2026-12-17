@@ -22,7 +22,7 @@ from sqlalchemy import (
     func,
     text,
 )
-from sqlalchemy.dialects.postgresql import UUID
+from sqlalchemy.dialects.postgresql import JSONB, UUID
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.infrastructure.database import Base
@@ -203,6 +203,9 @@ class ProductModel(Base):
     )
     margin_notes: Mapped[str | None] = mapped_column(Text)
     margin_source: Mapped[str | None] = mapped_column(String(20))
+    # Since 2026-12-17 the channel margins come from Ajuste de márgenes (``margin_rules``):
+    # the rule behind each column, ``"proveedor"`` or ``"excepcion:<id>"`` (``None`` = none).
+    margin_rules: Mapped[dict[str, str | None] | None] = mapped_column(JSONB)
     margin_updated_by: Mapped[str | None] = mapped_column(String(320))
     margin_updated_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     # Liquor consumption tax per unit (``IMPTOLIC``); orders may be keyed without it.

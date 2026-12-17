@@ -136,6 +136,8 @@ class ProductMargins:
     source: str | None = None
     updated_by: str | None = None
     updated_at: datetime | None = None
+    # The rule of Ajuste de márgenes behind each channel margin (2026-12-17), by column.
+    rules: dict[str, str | None] | None = None
 
     @property
     def defined(self) -> bool:

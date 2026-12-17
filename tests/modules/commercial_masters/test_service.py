@@ -287,31 +287,41 @@ async def test_updating_an_unknown_supplier_is_not_found(service) -> None:
 
 async def test_only_managers_edit_a_product_and_its_margins(service, repo) -> None:
     with pytest.raises(ForbiddenError):
-        await service.update_product(principal(), "7244", {"margin_list": D("0.2")})
+        await service.update_product(principal(), "7244", {"margin_notes": "x"})
 
-    updated = await service.update_product(
+    await service.update_product(
         principal(admin=True),
         "7244",
-        {"margin_list": D("0.2"), "brand": "  COLOMBINA   SA ", "margin_notes": " Aseo 20% "},
+        {"brand": "  COLOMBINA   SA ", "margin_notes": " Aseo 20% "},
     )
 
     assert repo.calls[-1] == (
         "update_product",
         "7244",
-        {"margin_list": D("0.2"), "brand": "COLOMBINA SA", "margin_notes": "Aseo 20%"},
+        {"brand": "COLOMBINA SA", "margin_notes": "Aseo 20%"},
         "ana@jdh.com.co",
     )
-    assert updated.margins.list == D("0.2") and updated.margins.source == "manual"
 
 
-async def test_a_margin_can_be_cleared_but_must_be_a_fraction(service, repo) -> None:
+async def test_channel_margins_not_editable(service, repo) -> None:
+    """Since 2026-12-17 the channel margins come from Ajuste de márgenes."""
+
     admin = principal(admin=True)
+    repo.products["1569"] = product("1569", margins=ProductMargins(list=D("0.18")))
 
-    await service.update_product(admin, "7244", {"margin_wholesale": None})
-    assert repo.calls[-1][2] == {"margin_wholesale": None}
-    for bad in (D("0"), D("1"), D("18"), D("-0.1")):
-        with pytest.raises(InvalidInputError, match="entre 0 y 1"):
-            await service.update_product(admin, "7244", {"margin_list": bad})
+    for change in ({"margin_list": D("0.2")}, {"margin_wholesale": D("0.13")}):
+        with pytest.raises(InvalidInputError, match="Ajuste de márgenes"):
+            await service.update_product(admin, "1569", change)
+    with pytest.raises(InvalidInputError, match="Ajuste de márgenes"):
+        await service.set_product_margins(admin, "1569", {"margin_list": D("0.2")}, None, None)
+    calls = len(repo.calls)
+    # The current value, as the screen sends it back, is accepted and not written.
+    await service.update_product(admin, "1569", {"margin_list": D("0.180000"), "brand": "X"})
+    assert repo.calls[calls][2] == {"brand": "X"}
+    await service.set_product_margins(
+        admin, "1569", {"margin_list": D("0.18"), "margin_wholesale": None}, "nota", None
+    )
+    assert repo.calls[-1][2] == {"margin_notes": "nota"}
 
 
 async def test_warehouse_fields_are_not_editable(service) -> None:
@@ -327,29 +337,24 @@ async def test_warehouse_fields_are_not_editable(service) -> None:
         await service.get_product("0")
 
 
-FOUR = {
-    "margin_list": D("0.18"),
-    "margin_wholesale": D("0.12"),
-    "margin_mass_food": D("0.15"),
-    "margin_market": D("0.2"),
-}
+# The channel margins come from Ajuste de márgenes: the screen sends none (or the current).
+FOUR: dict = {}
 
 
 async def test_setting_the_margins_of_one_product_by_hand(service, repo) -> None:
     with pytest.raises(ForbiddenError):
         await service.set_product_margins(principal(), "7244", FOUR, None, None)
 
-    updated = await service.set_product_margins(
+    await service.set_product_margins(
         principal(admin=True), " 7244 ", FOUR, "  Revisado   con compras ", None
     )
 
     assert repo.calls[-1] == (
         "update_product",
         "7244",
-        {**FOUR, "margin_notes": "Revisado con compras"},
+        {"margin_notes": "Revisado con compras"},
         "ana@jdh.com.co",
     )
-    assert updated.margins.market == D("0.2") and updated.margins.source == "manual"
 
 
 async def test_the_employee_margin_is_optional_and_does_not_count_as_a_margin(
@@ -372,19 +377,11 @@ async def test_the_employee_margin_is_optional_and_does_not_count_as_a_margin(
         await service.update_product(admin, "1569", {"margin_employee": D("13")})
 
 
-async def test_every_margin_is_required_and_a_fraction(service) -> None:
+async def test_unknown_margins_and_products_rejected(service) -> None:
     admin = principal(admin=True)
-    partial = {k: v for k, v in FOUR.items() if k != "margin_market"}
 
-    with pytest.raises(InvalidInputError, match="Faltan márgenes: Margen Market Apartadó"):
-        await service.set_product_margins(admin, "7244", partial, None, None)
-    with pytest.raises(InvalidInputError, match="Faltan"):
-        await service.set_product_margins(admin, "7244", {**FOUR, "margin_list": None}, None, None)
-    for bad in (D("0"), D("1"), D("18")):
-        with pytest.raises(InvalidInputError, match="entre 0 y 1"):
-            await service.set_product_margins(
-                admin, "7244", {**FOUR, "margin_wholesale": bad}, None, None
-            )
+    with pytest.raises(InvalidInputError, match="desconocidos"):
+        await service.set_product_margins(admin, "7244", {"margin_otro": D("0.1")}, None, None)
     with pytest.raises(NotFoundError):
         await service.set_product_margins(admin, "0", FOUR, None, None)
 
@@ -402,7 +399,6 @@ async def test_the_liquor_tax_stays_with_the_products_that_pay_it(service, repo)
         admin, "9001", FOUR, None, LiquorTax(D("1250.12345"), D("1400"), " 0509 ")
     )
     assert repo.calls[-1][2] == {
-        **FOUR,
         "margin_notes": None,
         "liquor_tax": D("1250.1235"),
         "liquor_tax_coast": D("1400.0000"),
@@ -427,54 +423,39 @@ def rows(*items: MarginRow) -> list[MarginRow]:
     return list(items)
 
 
-async def test_margin_rows_report_changes_unknown_skus_and_unchanged(service, repo) -> None:
+async def test_margin_rows_ignore_channel_margins(service, repo) -> None:
+    """Since 2026-12-17 a file never changes a channel margin: it is reported once."""
+
     repo.products["1569"] = product(
-        "1569", margins=ProductMargins(list=D("0.18"), wholesale=D("0.13"))
+        "1569", margins=ProductMargins(list=D("0.18"), wholesale=D("0.13"), notes="vieja")
     )
     report = await service.apply_margin_rows(
         rows(
             MarginRow(2, "7244", {"margin_list": D("0.2"), "margin_wholesale": None}),
-            MarginRow(3, "1569", {"margin_list": D("0.180000"), "margin_wholesale": D("0.14")}),
+            MarginRow(3, "1569", {"margin_wholesale": D("0.14")}, "nueva", True),
             MarginRow(4, "0000", {"margin_list": D("0.2")}),
-            MarginRow(5, "7244", {"margin_list": D("0.22")}, problems=()),
-        ),
-        "ana@jdh.com.co",
-        apply=False,
-    )
-
-    # SKU 7244 repeats: the last row wins; the report does not write anything.
-    assert (report.rows_read, report.updated, report.unchanged, report.duplicated) == (4, 2, 0, 1)
-    assert report.unknown_skus == ("0000",) and report.applied is False
-    assert not any(call[0] == "bulk" for call in repo.calls)
-    by_sku = {change.sku: change for change in report.changes}
-    assert by_sku["7244"].changes == {"margin_list": (None, D("0.22"))}
-    assert by_sku["1569"].changes == {"margin_wholesale": (D("0.13"), D("0.14"))}
-
-
-async def test_applying_writes_the_merged_margins_of_the_changed_products(service, repo) -> None:
-    repo.products["1569"] = product(
-        "1569", margins=ProductMargins(list=D("0.18"), wholesale=D("0.13"), notes="vieja")
-    )
-
-    report = await service.apply_margin_rows(
-        rows(
-            MarginRow(2, "1569", {"margin_wholesale": None}, "nueva", True),
-            MarginRow(3, "7244", {"margin_list": D("0.2")}),
         ),
         "importacion",
         apply=True,
     )
 
-    assert report.applied and report.updated == 2
-    _, written, actor = repo.calls[-1]
-    assert actor == "importacion"
-    by_sku = {row["sku"]: row for row in written}
-    # Margins the file did not mention keep their value; a 0 cleared the wholesale one.
-    assert by_sku["1569"]["margin_list"] == D("0.18")
-    assert by_sku["1569"]["margin_wholesale"] is None
-    assert by_sku["1569"]["margin_notes"] == "nueva"
-    assert by_sku["7244"]["margin_list"] == D("0.2") and by_sku["7244"]["margin_notes"] is None
-    assert set(by_sku["7244"]) == set(by_sku["1569"])
+    assert (report.rows_read, report.updated, report.unchanged) == (3, 1, 1)
+    assert report.unknown_skus == ("0000",)
+    assert [issue.problem for issue in report.issues] == [
+        "Los márgenes por canal se calculan en Ajuste de márgenes: esas columnas se ignoraron"
+    ]
+    (change,) = report.changes
+    assert change.sku == "1569" and change.changes == {} and change.notes == ("vieja", "nueva")
+    _, written, _ = repo.calls[-1]
+    assert written == [
+        {
+            "sku": "1569",
+            "margin_notes": "nueva",
+            "liquor_tax": None,
+            "liquor_tax_coast": None,
+            "liquor_tax_group": None,
+        }
+    ]
 
 
 async def test_liquor_tax_by_regional_is_compared_and_written(service, repo) -> None:
@@ -491,7 +472,7 @@ async def test_liquor_tax_by_regional_is_compared_and_written(service, repo) -> 
                     "liquor_tax_group": "0509",
                 },
             ),
-            MarginRow(3, "7244", {"margin_list": D("0.2")}),
+            MarginRow(3, "7244", {}, "con nota", True),
         ),
         "importacion",
         apply=True,
@@ -549,5 +530,5 @@ async def test_a_csv_updates_margins_end_to_end(service, repo) -> None:
 
     assert report.updated == 1 and report.unchanged == 1
     row = repo.calls[-1][1][0]
-    assert row["sku"] == "7244" and row["margin_list"] == D("0.200000")
-    assert row["margin_wholesale"] == D("0.130000") and row["margin_notes"] == "Aseo 20%"
+    assert row["sku"] == "7244" and row["margin_notes"] == "Aseo 20%"
+    assert "margin_list" not in row and len(report.issues) == 1

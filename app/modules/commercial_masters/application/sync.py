@@ -2,14 +2,17 @@
 
 from __future__ import annotations
 
+import logging
 from collections.abc import AsyncIterator, Callable, Mapping, Sequence
 from datetime import UTC, datetime
-from typing import Any
+from typing import Any, Protocol
 
 from app.core.errors import InvalidInputError
 from app.modules.commercial_masters.application import mapping
 from app.modules.commercial_masters.domain.entities import SyncReport, clean_nit
 from app.modules.commercial_masters.domain.ports import MasterSyncRepository, WarehouseSource
+
+logger = logging.getLogger(__name__)
 
 MASTERS = (
     "commercial_suppliers",
@@ -31,6 +34,12 @@ Row = Mapping[str, Any]
 RowMapper = Callable[[Row], dict[str, Any] | None]
 
 
+class MarginRecalculator(Protocol):
+    """Ajuste de márgenes: recomputes every product's margins from the supplier rules."""
+
+    async def recompute(self, actor: str) -> Any: ...
+
+
 class MasterSyncService:
     """Read ``consumo.*`` in pages and upsert them by warehouse key.
 
@@ -44,6 +53,7 @@ class MasterSyncService:
         source: WarehouseSource,
         repository: MasterSyncRepository,
         batch_size: int = 2000,
+        margins: MarginRecalculator | None = None,
     ) -> None:
         """Create the service.
 
@@ -51,11 +61,14 @@ class MasterSyncService:
             source (WarehouseSource): Read-only warehouse access.
             repository (MasterSyncRepository): Local master persistence.
             batch_size (int): Rows per warehouse page and per upsert.
+            margins (MarginRecalculator | None): Recomputes the products' margins after the
+                products sync writes (Ajuste de márgenes, 2026-12-17).
         """
 
         self.source = source
         self.repository = repository
         self.batch_size = batch_size
+        self.margins = margins
 
     async def run(self, only: Sequence[str] | None = None, apply: bool = False) -> list[SyncReport]:
         """Sync the selected masters in dependency order.
@@ -128,6 +141,17 @@ class MasterSyncService:
             slug = _DEFINITION_SLUGS.get(name)
             if slug:
                 await self.repository.touch_master_definition(slug, started)
+            if name == "products" and self.margins is not None:
+                # A new product, or one whose supplier or group changed, takes its margins
+                # from the rules right away. A failure here does not fail the products copy,
+                # already written: the next change or copy recomputes.
+                try:
+                    report = await self.margins.recompute("sync")
+                except Exception:
+                    logger.exception("No se pudieron recalcular los márgenes tras la copia")
+                    extra["margenes_error"] = 1
+                else:
+                    extra["margenes_actualizados"] = report.changed
         return SyncReport(
             master=name,
             read=read,

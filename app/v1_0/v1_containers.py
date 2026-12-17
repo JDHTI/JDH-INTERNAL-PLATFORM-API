@@ -138,6 +138,9 @@ from app.modules.jobs.infrastructure.repository import (
 )
 from app.modules.jobs.infrastructure.worker import RunRequest
 from app.modules.mail.infrastructure.graph import GraphMailClient
+from app.modules.margin_rules.application.service import MarginRulesService
+from app.modules.margin_rules.infrastructure.repository import SqlAlchemyMarginRulesRepository
+from app.modules.margin_rules.infrastructure.suppliers_file import read_suppliers
 from app.modules.masters.application.service import MasterService
 from app.modules.masters.infrastructure.access import AreaMasterAccess
 from app.modules.masters.infrastructure.cache import MasterReadCache
@@ -840,11 +843,23 @@ class V1Container(containers.DeclarativeContainer):
         repository=commercial_master_repository,
         costs=warehouse_master_source,
     )
+    # --- Ajuste de márgenes: margins by supplier and exceptions (2026-12-17) ---
+    # ``read`` and ``manage`` on ``ajuste-margenes`` in any area where it is on (BI by default).
+    margin_rules_repository = providers.Factory(SqlAlchemyMarginRulesRepository, database=database)
+    margin_rules_service = providers.Factory(
+        MarginRulesService,
+        repository=margin_rules_repository,
+        managers=providers.Factory(
+            PermissionPolicy, areas=area_service, area_slug=None, module="ajuste-margenes"
+        ),
+        reader=providers.Object(read_suppliers),
+    )
     master_sync_service = providers.Factory(
         MasterSyncService,
         source=warehouse_master_source,
         repository=commercial_master_repository,
         batch_size=config.masters_sync.batch_size,
+        margins=margin_rules_service,
     )
     supplier_support_repository = providers.Factory(SqlAlchemySupportRepository, database=database)
     supplier_support_service = providers.Factory(

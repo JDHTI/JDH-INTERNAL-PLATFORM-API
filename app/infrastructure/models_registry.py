@@ -18,6 +18,7 @@ from app.modules.dwh_monitoring.infrastructure import models as dwh_monitoring_m
 from app.modules.dwh_publish.infrastructure import models as dwh_publish_models
 from app.modules.identity.infrastructure import models as identity_models
 from app.modules.jobs.infrastructure import models as jobs_models
+from app.modules.margin_rules.infrastructure import models as margin_rules_models
 from app.modules.masters.infrastructure import models as masters_models
 from app.modules.masters_refresh.infrastructure import models as masters_refresh_models
 from app.modules.notifications.infrastructure import models as notifications_models
@@ -53,6 +54,7 @@ __all__ = [
     "dwh_publish_models",
     "identity_models",
     "jobs_models",
+    "margin_rules_models",
     "masters_models",
     "masters_refresh_models",
     "notifications_models",

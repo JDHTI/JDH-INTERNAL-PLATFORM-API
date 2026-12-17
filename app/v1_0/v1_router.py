@@ -26,6 +26,7 @@ from app.modules.dwh_publish.presentation.router import router as dwh_publish_ro
 from app.modules.identity.presentation.router import router as identity_router
 from app.modules.inventory.presentation.router import router as inventory_router
 from app.modules.jobs.presentation.router import router as jobs_router
+from app.modules.margin_rules.presentation.router import router as margin_rules_router
 from app.modules.masters.presentation.router import router as masters_router
 from app.modules.masters_refresh.presentation.router import router as masters_refresh_router
 from app.modules.notifications.presentation.router import (
@@ -123,6 +124,7 @@ v1_router.include_router(
     support_settlements_router, prefix="/support-settlements", tags=["support-settlements"]
 )
 v1_router.include_router(cost_settings_router, prefix="/cost-settings", tags=["cost-settings"])
+v1_router.include_router(margin_rules_router, prefix="/margin-rules", tags=["margin-rules"])
 v1_router.include_router(business_rules_router, prefix="/business-rules", tags=["business-rules"])
 v1_router.include_router(service_level_router, prefix="/service-level", tags=["service-level"])
 v1_router.include_router(

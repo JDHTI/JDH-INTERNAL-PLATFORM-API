@@ -225,9 +225,12 @@ class ProductResponse(BaseModel):
     # Margen Empleado JDH: the employee price list (MDE1 cost), not a channel margin.
     margin_employee: Decimal | None
     margin_notes: str | None
+    # ``regla`` since 2026-12-17: the channel margins come from Ajuste de márgenes.
     margin_source: str | None
     margin_updated_by: str | None
     margin_updated_at: datetime | None
+    # The rule behind each channel margin: ``proveedor``, ``excepcion:<id>`` or null.
+    margin_rules: dict[str, str | None] | None = None
     has_margin: bool
     liquor_tax: Decimal | None
     liquor_tax_coast: Decimal | None
@@ -293,8 +296,10 @@ class LiquorTaxRequest(BaseModel):
 
 
 class ProductMarginsRequest(BaseModel):
-    """Every margin of a product, set by hand. All fields are required but the employee one.
+    """The notes, the employee margin and the liquor tax of a product, set by hand.
 
+    Since 2026-12-17 the channel margins come from Ajuste de márgenes: they may be left out
+    or sent with the product's current value (ignored); another value is rejected (422).
     Margins are fractions (0.18 = 18 %). ``notes`` may be ``null``. ``liquor_tax`` is
     ``null`` for a product that does not pay it; a product that already pays it must send it.
     ``margin_employee`` (Margen Empleado JDH) may be left out to keep the product's.
@@ -303,10 +308,10 @@ class ProductMarginsRequest(BaseModel):
 
     model_config = ConfigDict(extra="forbid")
 
-    margin_list: _Margin
-    margin_wholesale: _Margin
-    margin_mass_food: _Margin
-    margin_market: _Margin
+    margin_list: _Margin | None = None
+    margin_wholesale: _Margin | None = None
+    margin_mass_food: _Margin | None = None
+    margin_market: _Margin | None = None
     margin_employee: _Margin | None = None
     notes: str | None = Field(max_length=1000)
     liquor_tax: LiquorTaxRequest | None
@@ -384,6 +389,7 @@ def _product(product: Product, sees_margins: bool = True) -> ProductResponse:
         margin_source=margins.source,
         margin_updated_by=margins.updated_by,
         margin_updated_at=margins.updated_at,
+        margin_rules=margins.rules,
         has_margin=margins.defined,
         liquor_tax=product.liquor_tax,
         liquor_tax_coast=product.liquor_tax_coast,
@@ -402,6 +408,7 @@ _MARGIN_FIELDS = (
     "margin_source",
     "margin_updated_by",
     "margin_updated_at",
+    "margin_rules",
     "liquor_tax",
     "liquor_tax_coast",
     "liquor_tax_group",
@@ -1922,16 +1929,18 @@ async def set_product_margins(
     principal: Principal = _principal,
     service: CommercialMasterService = _service,
 ) -> ProductResponse:
-    """Fija los cuatro márgenes de un producto, sus notas y su impuesto licor, sin archivo.
+    """Fija las notas, el margen Empleado JDH y el impuesto licor de un producto, sin archivo.
 
-    Solo gestores. 422 si falta un margen o si el producto paga impuesto licor y no llega.
+    Solo gestores. Desde 2026-12-17 los márgenes por canal salen de Ajuste de márgenes: se
+    pueden enviar con su valor actual (se ignoran) y otro valor da 422. También 422 si el
+    producto paga impuesto licor y no llega.
     """
 
     liquor = body.liquor_tax
     product = await service.set_product_margins(
         principal,
         sku,
-        {name: getattr(body, name) for name in MARGIN_FIELDS},
+        {name: getattr(body, name) for name in MARGIN_FIELDS if name in body.model_fields_set},
         body.notes,
         LiquorTax(liquor.national, liquor.coast, liquor.group) if liquor else None,
         employee_margin=body.margin_employee,
