@@ -495,6 +495,12 @@ class SupplierSupportService:
         if data.valid_from and data.valid_to and data.valid_to < data.valid_from:
             raise FieldError("La Fecha Fin no puede ser anterior a la Fecha Inicio", "valid_to")
         method = vocabulary.CALC_METHOD_LABELS.get(data.calc_method, data.calc_method)
+        if data.calc_method == vocabulary.PRICE_FLOOR_METHOD and data.supplier_value is None:
+            raise FieldError(
+                f"El precio mínimo autorizado necesita el precio: «{_label('supplier_value')}» "
+                f"en el formulario, «{_label(fields.BULK_PRICE_FIELD)}» en la carga masiva",
+                "supplier_value",
+            )
         if data.calc_method in _VALUE_REQUIRED and data.supplier_value is None:
             raise FieldError(
                 f"El tipo «{method}» necesita el «{_label('supplier_value')}»", "supplier_value"

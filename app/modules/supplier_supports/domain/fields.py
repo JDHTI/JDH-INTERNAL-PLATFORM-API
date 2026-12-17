@@ -24,6 +24,10 @@ TEXT, SKU, NIT, DATE, NUMBER, FRACTION, CHOICE, LIST, FLAG = (
     "flag",
 )
 
+# The bulk template's own column for the price of a «Precio mínimo autorizado» (not a field of
+# the support: the load writes it to ``supplier_value``).
+BULK_PRICE_FIELD = "authorized_price"
+
 GROUP_IDENTITY = "Identidad"
 GROUP_SCOPE = "Alcance"
 GROUP_BENEFIT = "Beneficio"
@@ -247,7 +251,8 @@ FIELD_SPECS: tuple[FieldSpec, ...] = (
             "costo apoyado",
         ),
         help="Porcentaje (5 %, 0,05 o 5) o dinero, según el tipo de apoyo. En el % Margen "
-        "Garantizado es el margen garantizado óptimo, en puntos: 18 = 18 %.",
+        "Garantizado es el margen garantizado óptimo, en puntos: 18 = 18 %. En el Precio "
+        "mínimo autorizado, el precio va en la columna Precio mínimo autorizado JDH.",
         core=True,
     ),
     FieldSpec(
@@ -272,11 +277,28 @@ FIELD_SPECS: tuple[FieldSpec, ...] = (
             "excepcion margen minimo",
             "margen minimo autorizado jdh",
         ),
-        help="Obligatorio en una Excepción margen JDH: es su margen mínimo autorizado. En los "
-        "demás tipos es opcional y da el Precio Apoyado Mínimo = (costo − apoyo) / (1 − margen). "
+        help="Obligatorio con Tipo apoyo Margen mínimo autorizado: es su margen mínimo "
+        "autorizado. No va en el Precio mínimo autorizado. En los demás tipos es opcional y "
+        "da el Precio Apoyado Mínimo = (costo − apoyo) / (1 − margen). "
         "En puntos, entre 0 y 99,99: 15 = 15 %. Un archivo anterior que trae aquí el margen "
         "garantizado de un % Margen Garantizado se sigue leyendo.",
         core=True,
+    ),
+    # The price of a «Precio mínimo autorizado», only in the bulk template (2026-12-17): the
+    # load moves it to ``supplier_value``, which is where the support keeps it. The form asks
+    # it as that type's «Valor apoyo».
+    FieldSpec(
+        BULK_PRICE_FIELD,
+        "Precio mínimo autorizado JDH",
+        GROUP_BENEFIT,
+        NUMBER,
+        ("precio minimo autorizado", "precio minimo autorizado jdh", "precio autorizado"),
+        help="Obligatorio con Tipo apoyo Precio mínimo autorizado: el precio más bajo al que se "
+        "puede vender la referencia, en pesos y sin IVA, por la Unidad valor (Unidad o Caja). "
+        "Solo va en ese tipo. Un archivo anterior que trae el precio en Valor apoyo se sigue "
+        "leyendo.",
+        core=True,
+        in_form=False,
     ),
     FieldSpec(
         "value_unit",
@@ -286,8 +308,8 @@ FIELD_SPECS: tuple[FieldSpec, ...] = (
         ("unidad del valor", "unidad del costo", "unidad", "unidad costo", "costo por"),
         vocabulary.VALUE_UNITS,
         "Unidad, Caja o Kg: un valor en pesos por caja se divide por la unidad de empaque del "
-        "maestro de productos (vacía = 1). Obligatoria al crear, salvo en la Excepción margen "
-        "JDH.",
+        "maestro de productos (vacía = 1). Obligatoria al crear, salvo en el Margen mínimo "
+        "autorizado y el Margen mínimo por categoría.",
         core=True,
     ),
     # The % Margen Garantizado's guaranteed margin. Since 2026-12-10 it is written as the
@@ -494,6 +516,7 @@ _ORDER = (
     "supplier_value",
     "value_unit",
     "supported_margin_pct",
+    BULK_PRICE_FIELD,
     "target_margin_pct",
     "supplier_min_margin_pct",
     "valid_from",
@@ -677,12 +700,22 @@ def bulk_methods() -> tuple[str, ...]:
     return tuple(method for method in active_methods() if method not in FORM_ONLY_METHODS)
 
 
+# What a type requires in the bulk template when it differs from the form: the price of a
+# «Precio mínimo autorizado» has its own column there (2026-12-17).
+BULK_REQUIRES = {
+    vocabulary.PRICE_FLOOR_METHOD: tuple(
+        BULK_PRICE_FIELD if name == "supplier_value" else name
+        for name in METHOD_RULES[vocabulary.PRICE_FLOOR_METHOD].requires
+    ),
+}
+
+
 def methods_requiring() -> dict[str, tuple[str, ...]]:
     """``field -> bulk calc methods that require it`` (from :data:`METHOD_RULES`)."""
 
     found: dict[str, list[str]] = {}
     for method in bulk_methods():
-        for name in METHOD_RULES[method].requires:
+        for name in BULK_REQUIRES.get(method, METHOD_RULES[method].requires):
             found.setdefault(name, []).append(method)
     return {name: tuple(methods) for name, methods in found.items()}
 
@@ -724,6 +757,8 @@ def form_schema() -> dict[str, object]:
 
 
 __all__ = [
+    "BULK_PRICE_FIELD",
+    "BULK_REQUIRES",
     "FIELDS",
     "FIELD_SPECS",
     "FRACTION_FIELDS",

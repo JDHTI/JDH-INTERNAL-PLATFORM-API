@@ -449,11 +449,17 @@ def template_workbook(
         "Desde el SKU JDH se toman del maestro de productos el SKU Proveedor, la marca y la "
         "unidad de empaque. Solo si la fila no trae SKU JDH, el SKU Proveedor se usa para "
         "encontrarlo: si no corresponde a ninguno, o a varios, la fila falla.",
-        "Valor apoyo: el valor de todos los tipos. En el % Margen Garantizado es el margen "
-        "garantizado óptimo (18 = 18 %).",
-        "La columna Excepción margen mínimo autorizado JDH es el margen de la Excepción margen "
-        "JDH; en los demás tipos, el margen mínimo que da el precio apoyado mínimo. La "
-        "Excepción vale en cualquier tipo, también en el % Margen Garantizado.",
+        "Valor apoyo: el valor de todos los tipos, salvo el Margen mínimo autorizado y el "
+        "Precio mínimo autorizado. En el % Margen Garantizado es el margen garantizado óptimo "
+        "(18 = 18 %).",
+        "La columna Excepción margen mínimo autorizado JDH es el margen del Margen mínimo "
+        "autorizado; en los demás tipos, el margen mínimo que da el precio apoyado mínimo. La "
+        "Excepción vale en cualquier tipo, también en el % Margen Garantizado, pero no en el "
+        "Precio mínimo autorizado.",
+        "Precio mínimo autorizado JDH: el precio del Tipo apoyo Precio mínimo autorizado, en "
+        "pesos y sin IVA, por la Unidad valor (Unidad o Caja; la caja se divide por la unidad "
+        "de empaque). Es el precio más bajo al que se puede vender la referencia: lleva SKU "
+        "JDH y no usa plata del proveedor. Solo va en ese tipo.",
         "Margen mínimo garantizado proveedor: solo en el % Margen Garantizado y opcional. Es el "
         "margen mínimo de la línea en cotización, liberación de pedidos y actualización de "
         "listas. Vacío = el Mínimo apoyado por proveedor del Ajuste de criterios (13 % hoy).",
@@ -471,8 +477,8 @@ def template_workbook(
         + ". Tipo apoyo: "
         + "; ".join(_active_methods())
         + " (listas desplegables).",
-        "Unidad valor: Unidad, Caja o Kg, obligatoria en la fila que crea un apoyo (salvo la "
-        "Excepción margen JDH). Un valor en pesos por caja se divide por la unidad de "
+        "Unidad valor: Unidad, Caja o Kg, obligatoria en la fila que crea un apoyo (salvo el "
+        "Margen mínimo autorizado). Un valor en pesos por caja se divide por la unidad de "
         "empaque del maestro de productos (vacía = 1). La fila que actualiza un apoyo y la "
         "deja vacía conserva la guardada.",
         "No se permiten dos apoyos de la misma clase, cliente, sucursal y referencia con "
@@ -505,8 +511,8 @@ def template_workbook(
         (
             _REQUIRED_COLOR,
             "Rojo",
-            "Obligatoria en toda fila (Unidad valor: en la que crea un apoyo, salvo la "
-            "Excepción margen JDH).",
+            "Obligatoria en toda fila (Unidad valor: en la que crea un apoyo, salvo el Margen "
+            "mínimo autorizado).",
         ),
         (
             _BY_TYPE_COLOR,
@@ -631,6 +637,16 @@ def _add_checks(
                 showErrorMessage=True,
                 errorTitle="Margen no válido",
                 error=f"{_MARGIN_ERRORS[name]} La celda tiene formato de porcentaje.",
+            )
+        elif name == fields.BULK_PRICE_FIELD:
+            check = DataValidation(
+                type="decimal",
+                operator="greaterThan",
+                formula1="0",
+                allow_blank=True,
+                showErrorMessage=True,
+                errorTitle="Precio no válido",
+                error="Escribe el precio en pesos, sin IVA y mayor que cero.",
             )
         else:
             continue
