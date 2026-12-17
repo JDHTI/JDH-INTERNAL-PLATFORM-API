@@ -46,8 +46,9 @@ apoyos (ver [Costos y márgenes](costos-y-margenes.md)).
   - Las tres vistas de alzas, con sus costos, son solo de BI y Abastecimiento: Comercial no las
     puede tener, ni encendidas desde el panel ni con un permiso guardado antes. Sus directores y
     coordinadores ven [Cambios de precio](maestros.md#alzas-cambios-precio), sin costos.
-  - Editar productos, márgenes y proveedores, y subir el archivo de márgenes, es para quien
-    gestiona Maestros en BI, o un administrador.
+  - Editar productos, observaciones de margen y proveedores, y subir el archivo de márgenes, es
+    para quien gestiona Maestros en BI, o un administrador. Los márgenes por canal se cambian en
+    [Ajuste de márgenes](ajuste-margenes.md).
   - Gestionar el histórico de alzas (subir el libro, poner la fecha de SIESA, generar, confirmar
     o anular lotes) es para quien gestiona Maestros en BI o Acumulado de alzas en Abastecimiento.
     Las vistas de Abastecimiento Acumulado de alzas y Alzas de proveedor leen el mismo histórico.
@@ -59,20 +60,23 @@ apoyos (ver [Costos y márgenes](costos-y-margenes.md)).
 
 - **Qué hace:** cada producto tiene un margen óptimo por lista de unidad de negocio: Food service
   (Lista 1), Mayoristas, Masivo Food y Market Apartadó, guardados como fracción (0,18 = 18 %).
-  Cuál le toca a cada cliente o lista está en
+  Desde 2026-12-17 esos márgenes salen de [Ajuste de márgenes](ajuste-margenes.md): el margen
+  del proveedor corregido por excepciones. En el maestro de productos son de solo lectura y
+  muestran la regla de la que salen. Cuál le toca a cada cliente o lista está en
   [Costos y márgenes](costos-y-margenes.md#margen-objetivo-por-canal).
 - **Dónde aplica:** Maestros › Productos (márgenes); los usan el Cotizador, Actualización de
   listas, Listas principales, el Validador de pedidos y el Maestro de apoyos.
 - **Excepciones:**
   - Vacío significa «sin margen definido». Un producto «tiene margen» si tiene al menos uno de los
-    cuatro.
+    cuatro. Un producto cuyo proveedor no tiene margen queda sin margen.
   - Masivo Food y Market Apartadó toman el margen Food service cuando el producto no los tiene;
     Mayoristas nunca toma otro.
-  - La copia diaria del DWH nunca toca los márgenes, sus observaciones ni el impuesto al licor.
+  - La copia diaria del DWH no escribe márgenes, observaciones ni impuesto al licor; al terminar,
+    Ajuste de márgenes recalcula los márgenes con el proveedor, el grupo y la categoría que trajo.
     Los demás datos del producto que se editen a mano (descripción, marca, categoría…) se
     sobrescriben en la siguiente copia. El estado y el proveedor comercial no se editan.
-  - Cada producto guarda de dónde vino su margen (archivo o edición manual), quién lo cambió y
-    cuándo.
+  - Cada producto guarda de dónde vino su margen («regla» desde 2026-12-17), qué regla le dio cada
+    canal, quién lo cambió y cuándo.
   - El Margen Empleado JDH es aparte: solo arma la lista de precios de empleados, ningún margen
     objetivo lo lee y no cuenta para «tiene margen». Todo producto arranca en 13 %.
 - **Desde:** Sin fecha registrada. El margen Salsamentarias se eliminó el 2026-11-23: esos
@@ -80,10 +84,13 @@ apoyos (ver [Costos y márgenes](costos-y-margenes.md)).
 
 ## Carga masiva de márgenes {#maestros-margenes-carga-masiva}
 
-- **Qué hace:** cambia muchos márgenes a la vez con un archivo .xlsx o .csv con la columna
-  Referencia y al menos una de margen. Todo archivo se simula primero: se ve cuántos productos
-  cambian, cuántos quedan igual, qué referencias no existen y qué filas son inválidas, con el
-  antes y el después. Solo al aplicar se escribe.
+- **Qué hace:** carga a la vez las observaciones y el impuesto al licor de muchos productos con un
+  archivo .xlsx o .csv con la columna Referencia y al menos una de margen. Todo archivo se simula
+  primero: se ve cuántos productos cambian, cuántos quedan igual, qué referencias no existen y qué
+  filas son inválidas, con el antes y el después. Solo al aplicar se escribe. Desde 2026-12-17 las
+  columnas de margen por canal se leen pero no se escriben: si alguna trae un valor distinto al
+  del producto, el reporte avisa una vez que se ignoró (los márgenes salen de
+  [Ajuste de márgenes](ajuste-margenes.md)).
 - **Dónde aplica:** Maestros › Productos › actualizar márgenes (plantilla, simulación y carga).
 - **Cálculo:**
   ```formula
@@ -111,12 +118,13 @@ apoyos (ver [Costos y márgenes](costos-y-margenes.md)).
 
 ## Edición manual de márgenes {#maestros-margen-manual}
 
-- **Qué hace:** corrige los márgenes de un producto sin armar un archivo. Se envían los cuatro
-  márgenes, las observaciones y el impuesto al licor.
+- **Qué hace:** corrige las observaciones, el Margen Empleado JDH y el impuesto al licor de un
+  producto sin armar un archivo.
 - **Dónde aplica:** Maestros › Productos › editar márgenes de un producto.
 - **Excepciones:**
-  - Los cuatro márgenes son obligatorios y deben estar entre 0 y 1, sin incluir los extremos.
-    Para dejar un producto sin margen se usa el archivo (celda en 0) o la edición del producto.
+  - Desde 2026-12-17 los márgenes por canal no se editan a mano: salen de
+    [Ajuste de márgenes](ajuste-margenes.md). Si se envían con su valor actual se ignoran; con
+    otro valor se rechazan.
   - Observaciones vacías las borran.
   - Un producto que ya paga impuesto al licor debe traer los tres valores (Nacional, Costa y
     grupo impositivo). Uno que no lo pagaba puede empezar a pagarlo.
