@@ -109,16 +109,21 @@ def test_the_instructions_explain_the_colors_and_which_types_require_a_column() 
     swatches = {row[0].value: row[0].fill.start_color.rgb[-6:] for row in guide.iter_rows()}
 
     assert rows["Rojo"][1] == (
-        "Obligatoria en toda fila (Unidad valor: en la que crea un apoyo, salvo la "
-        "Excepción margen JDH)."
+        "Obligatoria en toda fila (Unidad valor: en la que crea un apoyo, salvo el Margen "
+        "mínimo autorizado)."
     )
     assert (swatches["Rojo"], swatches["Naranja"], swatches["Azul"]) == (RED, ORANGE, BLUE)
     assert rows["value_unit"][2] == "Sí, salvo con Tipo apoyo Margen mínimo autorizado"
     unit = next(line for line in rows if str(line).startswith("Unidad valor:"))
     assert "obligatoria en la fila que crea un apoyo" in unit and "conserva la guardada" in unit
     # The guaranteed margin is the «Valor apoyo» (2026-12-10), so every type but the JDH
-    # exception needs it, and the supplier's minimum is optional.
-    assert rows["supplier_value"][2] == "Sí, salvo con Tipo apoyo Margen mínimo autorizado"
+    # exception needs it, and the supplier's minimum is optional. The authorized price has its
+    # own column (2026-12-17).
+    assert rows["supplier_value"][2] == (
+        "Sí, salvo con Tipo apoyo Margen mínimo autorizado o Precio mínimo autorizado"
+    )
+    assert rows["authorized_price"][2] == "Con Tipo apoyo Precio mínimo autorizado"
+    assert any(str(line).startswith("Precio mínimo autorizado JDH: el precio") for line in rows)
     assert rows["supported_margin_pct"][2] == "Con Tipo apoyo Margen mínimo autorizado"
     assert not rows["supplier_min_margin_pct"][2]
     assert "target_margin_pct" not in rows

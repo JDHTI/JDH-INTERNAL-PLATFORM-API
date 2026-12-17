@@ -363,6 +363,9 @@ class SupportBulkService:
         for support in chosen:
             row = {spec.name: getattr(support.data, spec.name, None) for spec in fields.FIELD_SPECS}
             row["supplier_code"] = code
+            if support.data.calc_method == vocabulary.PRICE_FLOOR_METHOD:
+                # The price goes out in its own column, as the template asks it.
+                row[fields.BULK_PRICE_FIELD] = row.pop("supplier_value")
             # What comes from the masters is read again, so an old support goes out current.
             product = products.get(support.data.product_sku or "")
             if product is not None:
@@ -1073,6 +1076,7 @@ class SupportBulkService:
         for name, value in defaults.items():
             if values.get(name) in (None, ()) and name not in row_cells:
                 values[name] = _default_value(name, value)
+        _authorized_price(number, values, problems)
 
         row_supplier = n.clean_text(row_cells.get("supplier_code")) or supplier_code
         if row_supplier is None:
@@ -1175,6 +1179,35 @@ class SupportBulkService:
             action=action,
             support_id=support.id if support is not None else None,
         )
+
+
+def _authorized_price(number: int, values: dict[str, Any], problems: list[RowIssue]) -> None:
+    """Move the «Precio mínimo autorizado JDH» column to the support's value (2026-12-17).
+
+    Only a «Precio mínimo autorizado» takes it. A file that writes the price in «Valor apoyo»
+    (before the column) is still read; the same price in both columns is accepted.
+    """
+
+    name = fields.BULK_PRICE_FIELD
+    price = values.pop(name, None)
+    if price is None:
+        return
+    label = fields.FIELDS[name].label
+    if values.get("calc_method") != vocabulary.PRICE_FLOOR_METHOD:
+        problems.append(
+            RowIssue(number, name, f"{label}: solo va con Tipo apoyo Precio mínimo autorizado")
+        )
+    elif values.get("supplier_value") not in (None, price):
+        problems.append(
+            RowIssue(
+                number,
+                name,
+                f"{label}: la fila trae otro valor en Valor apoyo; escribe el precio solo en "
+                f"{label}",
+            )
+        )
+    else:
+        values["supplier_value"] = price
 
 
 def _default_kind(values: Mapping[str, Any]) -> str:

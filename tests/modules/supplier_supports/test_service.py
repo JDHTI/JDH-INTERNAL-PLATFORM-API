@@ -181,6 +181,18 @@ async def test_a_minimum_price_is_for_one_sku_with_a_positive_price(service, man
     assert caught.value.field == "supplier_value"
     with pytest.raises(InvalidInputError, match="Valor apoyo"):
         await service.create(manager, replace(exception, supplier_value=None), supplier_code="233")
+    # Price or JDH margin, never both (2026-12-17), also when it is edited in.
+    for margin in ({"supported_margin_pct": D("0.1")}, {"min_margin_pct": D("0.1")}):
+        with pytest.raises(InvalidInputError, match="no lleva margen mínimo JDH") as caught:
+            await service.create(manager, replace(exception, **margin), supplier_code="233")
+        assert caught.value.field == "supported_margin_pct"
+    with pytest.raises(InvalidInputError, match="no lleva margen mínimo JDH"):
+        await service.update(
+            manager,
+            view.support.id,
+            expected_version=view.support.version,
+            changes={"supported_margin_pct": D("0.1")},
+        )
 
 
 def test_the_form_asks_a_minimum_price_its_price_sku_and_unit() -> None:

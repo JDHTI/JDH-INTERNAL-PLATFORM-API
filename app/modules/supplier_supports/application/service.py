@@ -495,6 +495,12 @@ class SupplierSupportService:
         if data.valid_from and data.valid_to and data.valid_to < data.valid_from:
             raise FieldError("La Fecha Fin no puede ser anterior a la Fecha Inicio", "valid_to")
         method = vocabulary.CALC_METHOD_LABELS.get(data.calc_method, data.calc_method)
+        if data.calc_method == vocabulary.PRICE_FLOOR_METHOD and data.supplier_value is None:
+            raise FieldError(
+                f"El precio mínimo autorizado necesita el precio: «{_label('supplier_value')}» "
+                f"en el formulario, «{_label(fields.BULK_PRICE_FIELD)}» en la carga masiva",
+                "supplier_value",
+            )
         if data.calc_method in _VALUE_REQUIRED and data.supplier_value is None:
             raise FieldError(
                 f"El tipo «{method}» necesita el «{_label('supplier_value')}»", "supplier_value"
@@ -547,6 +553,14 @@ class SupplierSupportService:
             if data.supplier_value is not None and data.supplier_value <= 0:
                 raise FieldError(
                     "El precio mínimo autorizado debe ser mayor que cero", "supplier_value"
+                )
+            # Price or margin, never both (2026-12-17): the exception is the price.
+            if data.supported_margin_pct is not None or data.min_margin_pct is not None:
+                raise FieldError(
+                    "El precio mínimo autorizado no lleva margen mínimo JDH: la excepción es el "
+                    f"precio. Deja vacía la «{_label('supported_margin_pct')}» o usa el tipo "
+                    "Margen mínimo autorizado",
+                    "supported_margin_pct",
                 )
         if data.calc_method in _PCT_METHODS and data.supplier_value is not None:
             if not Decimal(0) <= data.supplier_value <= Decimal(1):

@@ -326,6 +326,8 @@ async def test_template_follows_the_profile_layout(profiles, manager) -> None:
         "Valor apoyo",
         "Unidad valor",
         "Excepción margen mínimo autorizado JDH",
+        # The price of a «Precio mínimo autorizado» (2026-12-17).
+        "Precio mínimo autorizado JDH",
         # The guaranteed margin is the «Valor apoyo» since 2026-12-10.
         "Margen mínimo garantizado proveedor",
         "Fecha Inicio",

@@ -267,9 +267,16 @@ sola.
   - El job `supplier-supports-costs` sigue siendo solo la actualización diaria de los costos;
     la carga no depende de él.
 - Plantilla (`GET /bulk/template`), solo estas columnas y en este orden (BI, 2026-11-18): Clase
-  apoyo, Tipo apoyo, Valor apoyo, Unidad valor, Excepción margen mínimo autorizado JDH, Margen
-  mínimo garantizado proveedor, Fecha Inicio, Fecha Fin, NIT Cliente, Cliente, Sucursal, Grupo
-  Empresarial, SKU JDH, SKU Proveedor, Regional, Unidad Negocio, Canal, Bodega.
+  apoyo, Tipo apoyo, Valor apoyo, Unidad valor, Excepción margen mínimo autorizado JDH, Precio
+  mínimo autorizado JDH, Margen mínimo garantizado proveedor, Fecha Inicio, Fecha Fin, NIT
+  Cliente, Cliente, Sucursal, Grupo Empresarial, SKU JDH, SKU Proveedor, Regional, Unidad
+  Negocio, Canal, Bodega.
+  - **Precio mínimo autorizado JDH** (2026-12-17): la columna del precio del tipo Precio mínimo
+    autorizado, en pesos sin IVA por la Unidad valor. No es un campo del apoyo
+    (`fields.BULK_PRICE_FIELD`, `in_form=False`): la carga lo pasa a `supplier_value`
+    (`bulk._authorized_price`). Solo se acepta con ese tipo; un archivo con el precio en Valor
+    apoyo se sigue leyendo, y precios distintos en las dos columnas son error. Validación decimal
+    mayor que cero. La descarga con datos lo escribe en su columna y deja vacío el Valor apoyo.
   - **Un solo valor** (2026-12-10): el Valor apoyo vale para todos los tipos. En el % Margen
     Garantizado es su margen garantizado óptimo (18 = 18 %), así que la columna «Margen
     garantizado» salió de la plantilla corta. Sigue en la completa como «Margen garantizado
@@ -305,9 +312,11 @@ sola.
     la subida por grupo;
   - **naranja**: obligatoria según el tipo, con una nota en el encabezado y la columna
     Obligatorio de la hoja Instrucciones;
-    - Valor apoyo: todos los tipos salvo Margen mínimo autorizado (también el % Margen
-      Garantizado desde el 2026-12-10);
+    - Valor apoyo: todos los tipos salvo Margen mínimo autorizado y Precio mínimo autorizado
+      (también el % Margen Garantizado desde el 2026-12-10);
     - Excepción margen mínimo autorizado JDH: Margen mínimo autorizado;
+    - Precio mínimo autorizado JDH y SKU JDH: Precio mínimo autorizado (`fields.BULK_REQUIRES`,
+      2026-12-17);
   - **azul**: opcional. La fecha inicio es parte de la llave, pero vacía vale (sin inicio);
   - si el perfil fija el tipo, sus campos pasan a rojo.
 - **Bodegas promocionales (grupo 23)** en la carga (`promo_warehouses`):
@@ -619,7 +628,8 @@ al subir.
 | `Tipo apoyo` | Los seis tipos de las reglas v2 (lista) |
 | `Valor apoyo` | El valor según el tipo; en el % Margen Garantizado, el margen garantizado óptimo (2026-12-10) |
 | `Unidad valor` | Unidad o Caja (lista); la caja se divide por el factor de empaque del maestro |
-| `Excepción margen mínimo autorizado JDH` | Obligatoria en la Excepción margen JDH; en los demás, opcional: da el precio apoyado mínimo |
+| `Excepción margen mínimo autorizado JDH` | Obligatoria en el Margen mínimo autorizado; en los demás, opcional: da el precio apoyado mínimo. No va en el Precio mínimo autorizado |
+| `Precio mínimo autorizado JDH` | Solo el Precio mínimo autorizado, obligatoria: el precio en pesos sin IVA por la Unidad valor (2026-12-17) |
 | `Margen mínimo garantizado proveedor` | Solo % Margen Garantizado, opcional (vacía = el Mínimo apoyado por proveedor del Ajuste de criterios, 13 %); puede ser 0 o negativo y menor que el Valor apoyo |
 | `Fecha Inicio`, `Fecha Fin` | Formato de fecha ya aplicado. Fecha Fin vacía o `INDEFINIDO` = sin fin. La fecha inicio es parte de la llave |
 | `NIT Cliente`, `Cliente` | Vacío = todos los clientes. El nombre sale del maestro si se deja vacío |

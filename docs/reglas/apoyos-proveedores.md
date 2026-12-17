@@ -302,7 +302,15 @@ cambia cuando hay un apoyo.
 - **Excepciones:**
   - Siempre es para una referencia (SKU) y el precio debe ser mayor que cero. La unidad del
     valor (unidad o caja) es obligatoria.
-  - No lleva el margen «Excepción margen mínimo autorizado JDH»: la excepción es el precio.
+  - No lleva el margen «Excepción margen mínimo autorizado JDH»: la excepción es el precio. Son
+    excluyentes (2026-12-17): un apoyo de este tipo con margen mínimo JDH se rechaza al crearlo,
+    al editarlo y en la carga masiva. Para autorizar un margen se usa el tipo Margen mínimo
+    autorizado.
+  - Carga masiva (desde el 2026-12-17): el precio va en su propia columna, «Precio mínimo
+    autorizado JDH», naranja (obligatoria con este tipo), y la fila lleva SKU JDH y Unidad
+    valor. Esa columna solo se acepta con este tipo. Un archivo que trae el precio en «Valor
+    apoyo» se sigue leyendo; si las dos columnas traen precios distintos, la fila falla. La
+    descarga con datos escribe el precio en su columna.
   - Como no trae dinero, solo aplica si ningún apoyo con dinero cubre la línea. Entre varias
     excepciones (de margen o de precio) gana la que deja el mínimo más bajo.
   - El costo es el de la línea en el cotizador y el costo del DWH del apoyo en el validador de
