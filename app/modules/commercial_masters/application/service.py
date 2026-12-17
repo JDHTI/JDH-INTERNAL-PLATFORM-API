@@ -117,6 +117,25 @@ def _same_margin(left: Decimal | None, right: Decimal | None) -> bool:
     return left.quantize(_SIX_PLACES) == right.quantize(_SIX_PLACES)
 
 
+CHANNEL_MARGINS_READ_ONLY = "Los márgenes por canal se calculan en Ajuste de márgenes"
+_IGNORED_CHANNEL_COLUMNS = f"{CHANNEL_MARGINS_READ_ONLY}: esas columnas se ignoraron"
+
+
+def _drop_unchanged_channel_margins(product: Product, values: Mapping[str, Any]) -> dict[str, Any]:
+    """The values without the channel margins (Ajuste de márgenes, 2026-12-17).
+
+    A channel margin equal to the product's (the screen sends it back) is dropped; a different
+    one is rejected: the margins come from the supplier rules.
+    """
+
+    for name in MARGIN_FIELDS:
+        if name in values and not _same_margin(
+            getattr(product.margins, _MARGIN_ATTRIBUTE[name]), values[name]
+        ):
+            raise InvalidInputError(CHANNEL_MARGINS_READ_ONLY)
+    return {name: value for name, value in values.items() if name not in MARGIN_FIELDS}
+
+
 def _same_tax(left: Decimal | str | None, right: Decimal | str | None) -> bool:
     if isinstance(left, Decimal) and isinstance(right, Decimal):
         return left.quantize(_FOUR_PLACES) == right.quantize(_FOUR_PLACES)
@@ -370,6 +389,8 @@ class CommercialMasterService:
             values[name] = value
         if "description" in values and values["description"] is None:
             raise InvalidInputError("El producto necesita descripción")
+        if any(name in values for name in MARGIN_FIELDS):
+            values = _drop_unchanged_channel_margins(await self.get_product(sku), values)
         if not values:
             return await self.get_product(sku)
         product = await self.repository.update_product(
@@ -388,12 +409,14 @@ class CommercialMasterService:
         liquor_tax: LiquorTax | None,
         employee_margin: Decimal | None = None,
     ) -> Product:
-        """Set every margin of one product by hand, without a file.
+        """Set the notes, the employee margin and the liquor tax of one product by hand.
 
-        All four channel margins are required. The employee margin is optional: ``None``
-        keeps the product's. The liquor tax is stored only for the products that
-        pay it: a product that already pays it must keep the three values (Nacional, Costa
-        and the tax group); one that does not may start paying it.
+        The channel margins come from Ajuste de márgenes since 2026-12-17: ``margins`` may
+        carry the product's current ones (the screen sends them back) and a different value
+        is rejected. The employee margin is optional: ``None`` keeps the product's. The liquor
+        tax is stored only for the products that pay it: a product that already pays it must
+        keep the three values (Nacional, Costa and the tax group); one that does not may start
+        paying it.
 
         Args:
             principal (Principal): The caller; must be a manager.
@@ -415,21 +438,11 @@ class CommercialMasterService:
         """
 
         await self._require_manager(principal, "editar márgenes")
-        missing = [MARGIN_LABELS[name] for name in MARGIN_FIELDS if margins.get(name) is None]
-        if missing:
-            raise InvalidInputError(f"Faltan márgenes: {', '.join(missing)}")
         unknown = sorted(set(margins) - set(MARGIN_FIELDS))
         if unknown:
             raise InvalidInputError(f"Márgenes desconocidos: {', '.join(unknown)}")
-        values: dict[str, Any] = {}
-        for name in MARGIN_FIELDS:
-            value = margins[name]
-            if not Decimal(0) < value < _ONE:
-                raise InvalidInputError(
-                    f"{MARGIN_LABELS[name]} debe estar entre 0 y 1 (0.18 = 18 %)"
-                )
-            # Half up, as PostgreSQL rounds a numeric column.
-            values[name] = value.quantize(_SIX_PLACES, ROUND_HALF_UP)
+        product = await self.get_product(sku)
+        values: dict[str, Any] = _drop_unchanged_channel_margins(product, margins)
         if employee_margin is not None:
             if not Decimal(0) < employee_margin < _ONE:
                 raise InvalidInputError(
@@ -437,7 +450,6 @@ class CommercialMasterService:
                 )
             values[EMPLOYEE_MARGIN_FIELD] = employee_margin.quantize(_SIX_PLACES, ROUND_HALF_UP)
         values["margin_notes"] = _term(notes)
-        product = await self.get_product(sku)
         pays_liquor_tax = any(getattr(product, name) is not None for name in LIQUOR_TAX_FIELDS)
         if liquor_tax is None:
             if pays_liquor_tax:
@@ -524,6 +536,7 @@ class CommercialMasterService:
         changes: list[MarginChange] = []
         updates: list[dict[str, Any]] = []
         unchanged = 0
+        ignored_channels = False
         for sku, row in by_sku.items():
             if row.problems:
                 issues.extend(MarginIssue(row.row_number, sku, item) for item in row.problems)
@@ -533,14 +546,15 @@ class CommercialMasterService:
                 unknown.append(sku)
                 continue
             current = product.margins
+            # The channel margins come from Ajuste de márgenes (2026-12-17): a file that would
+            # change one is reported once and the column is not written.
+            ignored_channels = ignored_channels or any(
+                not _same_margin(getattr(current, _MARGIN_ATTRIBUTE[name]), row.values[name])
+                for name in MARGIN_FIELDS
+                if name in row.values
+            )
             diff: dict[str, tuple[Decimal | None, Decimal | None]] = {}
             merged: dict[str, Any] = {"sku": sku}
-            for name in MARGIN_FIELDS:
-                before = getattr(current, _MARGIN_ATTRIBUTE[name])
-                after = row.values.get(name, before) if name in row.values else before
-                merged[name] = after
-                if name in row.values and not _same_margin(before, after):
-                    diff[name] = (before, after)
             notes_change = None
             merged["margin_notes"] = current.notes
             if row.has_notes and row.notes != current.notes:
@@ -558,6 +572,8 @@ class CommercialMasterService:
                 continue
             changes.append(MarginChange(sku, product.description, diff, notes_change, tax_diff))
             updates.append(merged)
+        if ignored_channels:
+            issues.append(MarginIssue(0, None, _IGNORED_CHANNEL_COLUMNS))
         if apply and updates:
             await self.repository.bulk_update_products(updates, actor, datetime.now(UTC))
         return MarginReport(

@@ -185,23 +185,21 @@ def test_patch_a_product_and_its_margins(api) -> None:
     client, repo = api
 
     response = client.patch(
-        f"{BASE}/products/7244", json={"margin_list": "0.2", "margin_wholesale": None}
+        f"{BASE}/products/7244", json={"margin_notes": "Aseo", "margin_wholesale": None}
     )
 
     assert response.status_code == 200
-    body = response.json()
-    assert body["margin_list"] == "0.2" and body["has_margin"] is True
-    assert body["margin_source"] == "manual" and body["margin_updated_by"] == "ana@jdh.com.co"
-    assert repo.calls[-1][2].keys() == {"margin_list", "margin_wholesale"}
+    assert "margin_rules" in response.json()
+    # The current (empty) wholesale margin is sent back and ignored.
+    assert repo.calls[-1][2].keys() == {"margin_notes"}
+    # Since 2026-12-17 the channel margins come from Ajuste de márgenes.
+    assert client.patch(f"{BASE}/products/7244", json={"margin_list": "0.2"}).status_code == 422
     assert client.patch(f"{BASE}/products/7244", json={"margin_list": 18}).status_code == 422
     assert client.patch(f"{BASE}/products/7244", json={"state": "Activo"}).status_code == 422
 
 
+# Since 2026-12-17 the channel margins are not sent: they come from Ajuste de márgenes.
 MARGINS = {
-    "margin_list": "0.18",
-    "margin_wholesale": "0.12",
-    "margin_mass_food": "0.15",
-    "margin_market": "0.2",
     "notes": "Revisado con compras",
     "liquor_tax": None,
 }
@@ -216,12 +214,12 @@ def test_the_deprecated_salsamentarias_margin_is_accepted_and_ignored(api) -> No
 
     assert response.status_code == 200
     written = repo.calls[-1][2]
-    assert "margin_salsamentarias" not in written and written["margin_list"] == Decimal("0.18")
+    assert "margin_salsamentarias" not in written and written["margin_notes"] == MARGINS["notes"]
     assert "margin_salsamentarias" not in response.json()
     patched = client.patch(
-        f"{BASE}/products/7244", json={"margin_salsamentarias": None, "margin_list": "0.2"}
+        f"{BASE}/products/7244", json={"margin_salsamentarias": None, "margin_notes": "x"}
     )
-    assert patched.status_code == 200 and repo.calls[-1][2] == {"margin_list": Decimal("0.2")}
+    assert patched.status_code == 200 and repo.calls[-1][2] == {"margin_notes": "x"}
     # Alone it changes nothing: nothing is written.
     calls = len(repo.calls)
     alone = client.patch(f"{BASE}/products/7244", json={"margin_salsamentarias": "0.1"})
@@ -234,9 +232,9 @@ def test_put_sets_every_margin_of_one_product(api) -> None:
     response = client.put(f"{BASE}/products/7244/margins", json=MARGINS)
 
     assert response.status_code == 200
-    body = response.json()
-    assert body["margin_market"] == "0.200000" and body["margin_source"] == "manual"
     assert repo.calls[-1][2]["margin_notes"] == "Revisado con compras"
+    changed = client.put(f"{BASE}/products/7244/margins", json={**MARGINS, "margin_list": "0.2"})
+    assert changed.status_code == 422
     with_tax = {**MARGINS, "liquor_tax": {"national": "1200", "coast": "1350", "group": "0509"}}
     assert client.put(f"{BASE}/products/7244/margins", json=with_tax).status_code == 200
     assert repo.calls[-1][2]["liquor_tax_coast"] == 1350
@@ -254,10 +252,8 @@ def test_put_sets_every_margin_of_one_product(api) -> None:
 @pytest.mark.parametrize(
     "body",
     [
-        {k: v for k, v in MARGINS.items() if k != "margin_market"},  # a margin missing
         {k: v for k, v in MARGINS.items() if k != "liquor_tax"},  # liquor_tax must be sent
         {k: v for k, v in MARGINS.items() if k != "notes"},  # notes must be sent (or null)
-        {**MARGINS, "margin_list": None},
         {**MARGINS, "margin_list": 18},
         {**MARGINS, "liquor_tax": {"national": "1", "coast": "1"}},
         {**MARGINS, "brand": "X"},
@@ -279,8 +275,12 @@ def test_margin_file_simulation_then_apply(api) -> None:
     assert preview.status_code == 200
     body = preview.json()
     assert body["applied"] is False and body["updated"] == 1 and body["unknown_skus"] == ["0000"]
-    assert body["changes"][0]["margins"]["margin_list"] == {"from": None, "to": "0.180000"}
+    # Since 2026-12-17 the channel margins are ignored (reported once); the notes change.
+    assert body["changes"][0]["margins"] == {}
     assert body["changes"][0]["notes"] == {"from": None, "to": "Aseo"}
+    assert [issue["problem"] for issue in body["issues"]] == [
+        "Los márgenes por canal se calculan en Ajuste de márgenes: esas columnas se ignoraron"
+    ]
     assert not any(call[0] == "bulk" for call in repo.calls)
 
     applied = client.post(f"{BASE}/products/margins", params={"apply": "true"}, files=files).json()

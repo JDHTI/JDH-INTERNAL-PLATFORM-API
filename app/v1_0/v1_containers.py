@@ -140,6 +140,7 @@ from app.modules.jobs.infrastructure.worker import RunRequest
 from app.modules.mail.infrastructure.graph import GraphMailClient
 from app.modules.margin_rules.application.service import MarginRulesService
 from app.modules.margin_rules.infrastructure.repository import SqlAlchemyMarginRulesRepository
+from app.modules.margin_rules.infrastructure.suppliers_file import read_suppliers
 from app.modules.masters.application.service import MasterService
 from app.modules.masters.infrastructure.access import AreaMasterAccess
 from app.modules.masters.infrastructure.cache import MasterReadCache
@@ -851,6 +852,7 @@ class V1Container(containers.DeclarativeContainer):
         managers=providers.Factory(
             PermissionPolicy, areas=area_service, area_slug=None, module="ajuste-margenes"
         ),
+        reader=providers.Object(read_suppliers),
     )
     master_sync_service = providers.Factory(
         MasterSyncService,

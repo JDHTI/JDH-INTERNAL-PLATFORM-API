@@ -405,6 +405,12 @@ class MarginRulesService:
 
     # --- recompute ----------------------------------------------------------------------
 
+    async def recompute_now(self, principal: Principal) -> RecomputeReport:
+        """A manager asks for a recompute (the sync and every change already run one)."""
+
+        await self._require(principal, manage=True)
+        return await self.recompute(principal.email)
+
     async def recompute(self, actor: str) -> RecomputeReport:
         """Resolve every product's margins and write those that changed."""
 
