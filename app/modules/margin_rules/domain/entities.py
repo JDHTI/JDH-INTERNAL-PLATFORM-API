@@ -160,6 +160,30 @@ class RecomputeReport:
 
 
 @dataclass(frozen=True)
+class SupplierChange:
+    """A supplier whose margins a file changes (``before`` ``None``: a new supplier)."""
+
+    supplier_code: str
+    supplier_name: str | None
+    before: SupplierMargin | None
+    after: SupplierMargin
+
+
+@dataclass(frozen=True)
+class SupplierImportReport:
+    """What a supplier margins file does, simulated or applied."""
+
+    applied: bool
+    rows_read: int
+    changes: list[SupplierChange]
+    unchanged: int
+    unknown_codes: list[str]
+    conflicts: list[str]
+    issues: list[str]
+    recompute: RecomputeReport | None
+
+
+@dataclass(frozen=True)
 class UnconfiguredSupplier:
     """A supplier with active products and no margins (``supplier_code`` ``None``: products
     without a supplier)."""

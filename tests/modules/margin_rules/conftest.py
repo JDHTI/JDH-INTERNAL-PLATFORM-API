@@ -10,6 +10,7 @@ import pytest
 from app.core.errors import ConflictError
 from app.modules.margin_rules.application.service import MarginRulesService
 from app.modules.margin_rules.domain.entities import ProductKey, ProductMarginRow
+from app.modules.margin_rules.infrastructure.suppliers_file import read_suppliers
 from tests.modules.supplier_supports.conftest import FakeManagers
 
 MARGIN_MANAGER = "analista.bi@jdh.com.co"
@@ -117,5 +118,7 @@ def margin_repository() -> FakeMarginRepository:
 @pytest.fixture
 def margin_service(margin_repository) -> MarginRulesService:
     return MarginRulesService(
-        margin_repository, managers=ReadersAndManagers([MARGIN_MANAGER], [MARGIN_READER])
+        margin_repository,
+        managers=ReadersAndManagers([MARGIN_MANAGER], [MARGIN_READER]),
+        reader=read_suppliers,
     )

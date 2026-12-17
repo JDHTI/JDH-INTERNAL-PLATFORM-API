@@ -32,10 +32,16 @@ from app.modules.margin_rules.domain.entities import (
     ProductMarginRow,
     RecomputeReport,
     RuleChange,
+    SupplierChange,
+    SupplierImportReport,
     SupplierMargin,
     UnconfiguredSupplier,
 )
-from app.modules.margin_rules.domain.ports import ManagerPolicy, MarginRulesRepository
+from app.modules.margin_rules.domain.ports import (
+    ManagerPolicy,
+    MarginRulesRepository,
+    SupplierFileReader,
+)
 
 # Supplier margin inputs, in the screen's order, with their labels.
 SUPPLIER_INPUTS = {
@@ -45,6 +51,8 @@ SUPPLIER_INPUTS = {
     "market": "Market Apartadó",
 }
 _SIX = Decimal("0.000001")
+MAX_UPLOAD_BYTES = 25 * 1024 * 1024
+_COMPARED = ("food", "mayoristas", "masivo_food", "market", "note")
 
 
 def _quantize(value: Decimal | None) -> Decimal | None:
@@ -78,16 +86,26 @@ def _jsonable(data: Mapping[str, Any]) -> dict[str, Any]:
 class MarginRulesService:
     """Supplier margins, exceptions and the recompute of every product's margins."""
 
-    def __init__(self, repository: MarginRulesRepository, managers: ManagerPolicy | None) -> None:
+    def __init__(
+        self,
+        repository: MarginRulesRepository,
+        managers: ManagerPolicy | None,
+        reader: SupplierFileReader | None = None,
+        max_upload_bytes: int = MAX_UPLOAD_BYTES,
+    ) -> None:
         """Create the service.
 
         Args:
             repository (MarginRulesRepository): Rules and products persistence.
             managers (ManagerPolicy | None): ``read`` and ``manage`` on ``ajuste-margenes``.
+            reader (SupplierFileReader | None): Reads a supplier margins file.
+            max_upload_bytes (int): Largest file accepted (the whole margin master is ~15 MB).
         """
 
         self.repository = repository
         self.managers = managers
+        self.reader = reader
+        self.max_upload_bytes = max_upload_bytes
 
     # --- access -------------------------------------------------------------------------
 
@@ -195,6 +213,69 @@ class MarginRulesService:
         )
         await self.repository.save_suppliers([supplier], [change])
         return supplier, await self.recompute(principal.email)
+
+    async def import_suppliers(
+        self, principal: Principal, filename: str | None, content: bytes, apply: bool
+    ) -> SupplierImportReport:
+        """Compare a supplier margins file with the stored margins; store them if ``apply``.
+
+        A row of a supplier that is not in the commercial master is reported and skipped.
+        """
+
+        await self._require(principal, manage=True)
+        if self.reader is None:
+            raise InvalidInputError("La lectura de archivos de márgenes no está disponible")
+        if not filename or not filename.strip():
+            raise InvalidInputError("El archivo no tiene nombre")
+        if not content:
+            raise InvalidInputError("El archivo está vacío")
+        if len(content) > self.max_upload_bytes:
+            raise InvalidInputError(
+                f"El archivo supera el máximo de {self.max_upload_bytes // (1024 * 1024)} MB"
+            )
+        result = self.reader(filename.strip(), content)
+        names = await self.repository.supplier_names()
+        current = {item.supplier_code: item for item in await self.repository.suppliers()}
+        changes: list[SupplierChange] = []
+        unknown: list[str] = []
+        unchanged = 0
+        for row in result.rows:
+            if row.supplier_code not in names:
+                unknown.append(row.supplier_code)
+                continue
+            after = replace(
+                row,
+                supplier_name=names[row.supplier_code],
+                **{name: _quantize(getattr(row, name)) for name in _COMPARED[:4]},
+            )
+            before = current.get(row.supplier_code)
+            if before is not None and all(
+                getattr(before, name) == getattr(after, name) for name in _COMPARED
+            ):
+                unchanged += 1
+                continue
+            changes.append(SupplierChange(row.supplier_code, after.supplier_name, before, after))
+        recompute = None
+        if apply and changes:
+            recompute = await self.save_suppliers([item.after for item in changes], principal.email)
+        return SupplierImportReport(
+            applied=apply,
+            rows_read=result.rows_read,
+            changes=changes,
+            unchanged=unchanged,
+            unknown_codes=unknown,
+            conflicts=list(result.conflicts),
+            issues=list(result.issues),
+            recompute=recompute,
+        )
+
+    async def supplier_template(
+        self, principal: Principal
+    ) -> tuple[list[SupplierMargin], dict[str, str]]:
+        """What the template lists: the stored margins and every commercial supplier."""
+
+        await self._require(principal)
+        return await self.repository.suppliers(), await self.repository.supplier_names()
 
     async def save_suppliers(self, rows: Sequence[SupplierMargin], actor: str) -> RecomputeReport:
         """Store many supplier margins at once (the template import) and recompute."""

@@ -62,6 +62,17 @@ class MarginRulesRepository(Protocol):
     async def changes(self, limit: int = 50) -> list[RuleChange]: ...
 
 
+class SupplierFileResultLike(Protocol):
+    rows: list[SupplierMargin]
+    issues: list[str]
+    conflicts: list[str]
+    rows_read: int
+
+
+class SupplierFileReader(Protocol):
+    def __call__(self, filename: str, content: bytes) -> SupplierFileResultLike: ...
+
+
 class ManagerPolicy(Protocol):
     async def is_manager(self, principal: Principal) -> bool: ...
 
