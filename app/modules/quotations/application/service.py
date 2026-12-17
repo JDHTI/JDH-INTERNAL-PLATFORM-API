@@ -7,7 +7,7 @@ import logging
 import re
 import unicodedata
 from collections import defaultdict
-from collections.abc import Mapping, Sequence
+from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal, InvalidOperation
@@ -2461,6 +2461,7 @@ class QuotationService:
         *,
         ready: bool = False,
         validated: bool = False,
+        restage: Collection[str] = (),
     ) -> tuple[QuotationDetail, tuple[Skipped, ...]]:
         """New prices on a few rows of a large list update (the board of the main lists).
 
@@ -2472,6 +2473,8 @@ class QuotationService:
         With ``ready`` a row whose price changed goes to ``por_validar``, by whoever priced it,
         when it can (active and with a unit); with ``validated`` too, straight to ``validada``
         (the caller checks that the person validates). Without a price it is ``sin_marcar``.
+        A SKU in ``restage`` starts a new cycle even with the same price: a loaded row whose
+        price SIESA does not have (2026-12-17, ``board.not_applied``).
 
         Returns:
             tuple[QuotationDetail, tuple[Skipped, ...]]: The header and those rows as stored
@@ -2502,7 +2505,9 @@ class QuotationService:
             if priced is None:
                 skipped.append(reason)  # type: ignore[arg-type]
                 continue
-            if priced.new_price != line.new_price:
+            if priced.new_price != line.new_price or (
+                change.sku in restage and priced.new_price is not None
+            ):
                 priced = _unreviewed(priced)
                 if ready and priced.new_price is not None and priced.is_active and priced.unit:
                     priced = replace(

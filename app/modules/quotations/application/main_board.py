@@ -41,8 +41,10 @@ from app.modules.quotations.domain.board import (
     WarehouseStock,
 )
 from app.modules.quotations.domain.entities import (
+    PriceListLoad,
     Quotation,
     QuotationDetail,
+    QuotationLine,
     StockRow,
     StockTotal,
 )
@@ -604,9 +606,10 @@ class MainBoardService:
 
         A row whose price changed goes straight to ``validada``, by whoever priced it, when it
         can (active and with a unit): BI, 2026-12-02, whoever puts the price already reviewed
-        it, so it goes to the staging at once. A cleared one goes to ``sin_marcar``. Only the
-        rows written are read and written, so a price on list 1 is as quick as one on a small
-        list.
+        it, so it goes to the staging at once. A cleared one goes to ``sin_marcar``. A loaded
+        row whose price SIESA does not have (2026-12-17, ``board.not_applied``) goes back to
+        the staging with the same price too. Only the rows written are read and written, so a
+        price on list 1 is as quick as one on a small list.
         """
 
         await self._require(principal, manage=True)
@@ -617,11 +620,19 @@ class MainBoardService:
         written = 0
         for quotation_id, skus in groups.items():
             lines = [LineChange(sku, prices[(quotation_id, sku)]) for sku in skus]
+            restage = await self._not_applied(
+                quotation_id, {sku: prices[(quotation_id, sku)] for sku in skus}
+            )
             saved = None
             for attempt in range(2):
                 try:
                     saved, missed = await self.quotations.price_rows(
-                        principal, quotation_id, lines, ready=True, validated=True
+                        principal,
+                        quotation_id,
+                        lines,
+                        ready=True,
+                        validated=True,
+                        restage=restage,
                     )
                     break
                 except InvalidInputError as exc:
@@ -633,8 +644,61 @@ class MainBoardService:
             skipped += missed
             if saved is not None:
                 written += len(skus) - len(missed)
-                rows += self._rows(saved, skus)
+                rows += await self._flagged(saved, skus)
         return BoardEdit(written, tuple(skipped), tuple(await self._with_increases(rows)))
+
+    async def _loads(self, lines: Sequence[QuotationLine]) -> dict[UUID, PriceListLoad | None]:
+        """The loads of the loaded ``lines`` whose current price is not their new one: the
+        only ones :func:`board.not_applied` may flag."""
+
+        wanted = {
+            line.load_id
+            for line in lines
+            if line.load_id is not None
+            and line.new_price is not None
+            and line.last_price != line.new_price
+        }
+        return {
+            load_id: await self.review.repository.get_load(load_id) for load_id in sorted(wanted)
+        }
+
+    async def _not_applied(
+        self, quotation_id: UUID, prices: dict[str, Decimal | None]
+    ) -> frozenset[str]:
+        """The SKUs priced with the price they were loaded with while SIESA does not have it:
+        they go back to the staging (BI, 2026-12-17)."""
+
+        detail = await self.quotations.repository.get_lines(quotation_id, list(prices))
+        if detail is None:
+            return frozenset()
+        same = [
+            line
+            for line in detail.lines
+            if prices.get(line.sku) is not None and prices[line.sku] == line.new_price
+        ]
+        loads = await self._loads(same)
+        built_at = detail.quotation.built_at
+        return frozenset(
+            line.sku
+            for line in same
+            if line.load_id in loads and board.not_applied(line, loads[line.load_id], built_at)
+        )
+
+    async def _flagged(self, detail: QuotationDetail, skus: Sequence[str]) -> list[BoardRow]:
+        """:meth:`_rows` with :attr:`BoardRow.not_applied` set, as the page reads it."""
+
+        rows = self._rows(detail, skus)
+        loads = await self._loads([row.line for row in rows])
+        if not loads:
+            return rows
+        built_at = detail.quotation.built_at
+        return [
+            replace(row, not_applied=True)
+            if row.line.load_id in loads
+            and board.not_applied(row.line, loads[row.line.load_id], built_at)
+            else row
+            for row in rows
+        ]
 
     async def apply(self, principal: Principal, keys: Sequence[BoardKey], mode: str) -> BoardEdit:
         """Price rows at their optimal or minimum price, or clear their new price."""
@@ -689,7 +753,7 @@ class MainBoardService:
                 continue
             skipped += missed
             marked += len(skus) - len(missed)
-            rows += self._rows(saved, skus)
+            rows += await self._flagged(saved, skus)
         return BoardEdit(marked, tuple(skipped), tuple(await self._with_increases(rows)))
 
     async def note(
@@ -708,16 +772,8 @@ class MainBoardService:
             )
 
         await self._each(quotation_id, run)
-        quotation = saved.quotation  # type: ignore[union-attr]
-        line = next(item for item in saved.lines if item.sku == sku)  # type: ignore[union-attr]
-        row = BoardRow(
-            quotation.id,
-            quotation.version,
-            quotation.price_list_id or "",
-            quotation.price_list_name,
-            replace(line),
-        )
-        return (await self._with_increases([row]))[0]
+        rows = await self._flagged(saved, [sku])  # type: ignore[arg-type]
+        return (await self._with_increases(rows[:1]))[0]
 
 
 __all__ = [

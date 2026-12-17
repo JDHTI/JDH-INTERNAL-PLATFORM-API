@@ -1,4 +1,4 @@
-"""Opt-in: the trend and «sin precio» filters of the board on PostgreSQL (2026-11-25).
+"""Opt-in: the trend, «sin precio» and «no aplicada» filters of the board on PostgreSQL.
 
 Runs with ``SUPPORT_REQUEST_TEST_DATABASE_URL`` (a scratch database at the head revision).
 A main list is built with the real service and repository, then read with the board's SQL.
@@ -7,7 +7,9 @@ A main list is built with the real service and repository, then read with the bo
 from __future__ import annotations
 
 import os
+from datetime import UTC, datetime
 from decimal import Decimal
+from uuid import uuid4
 
 import pytest
 from sqlalchemy import text
@@ -73,6 +75,7 @@ async def test_the_trend_and_the_rows_without_a_list_price(
     manager = person(MAIN_MANAGER)
     detail = await service.create_list_update(manager, price_list_id="001", kind="principal")
     quotation_id = detail.quotation.id
+    load_id = uuid4()
     try:
         await service.update_lines(
             manager,
@@ -242,5 +245,55 @@ async def test_the_trend_and_the_rows_without_a_list_price(
         assert [item.warehouse for item in breakdown["2537"]] == ["MDE3", "MDE1"]
         # A warehouse of no list of the board's updates leaves nothing.
         assert (await skus(warehouses=("BAQ1",)))[0] == []
+
+        # 2026-12-17: 2537 loaded at 5000 while SIESA still has 995 is «no_aplicada» once the
+        # list was synced after the load and on or after its activation date (Bogotá).
+        def utc(day: int, hour: int) -> datetime:
+            return datetime(2026, 12, day, hour, tzinfo=UTC)
+
+        async def loaded(created: datetime, built: datetime) -> None:
+            async with database.session_factory() as session, session.begin():
+                await session.execute(
+                    text("update price_list_loads set created_at = :created where id = :load"),
+                    {"load": load_id, "created": created},
+                )
+                await session.execute(
+                    text("update quotations set built_at = :built where id = :id"),
+                    {"id": quotation_id, "built": built},
+                )
+
+        async with database.session_factory() as session, session.begin():
+            await session.execute(
+                text(
+                    "insert into price_list_loads (id, kind, price_list_id, activation_date,"
+                    " line_count, rows, created_by, created_at) values (:load, 'principal',"
+                    " '001', date '2026-12-16', 1, '[]', 'prueba@jdh.com.co', now())"
+                ),
+                {"load": load_id},
+            )
+            await session.execute(
+                text(
+                    "update quotation_lines set load_id = :load, review_status = 'validada'"
+                    " where quotation_id = :id and sku = '2537'"
+                ),
+                {"id": quotation_id, "load": load_id},
+            )
+        # Marked 2026-12-15 14:19 Bogotá, synced 2026-12-16 06:00 Bogotá.
+        await loaded(utc(15, 19), utc(16, 11))
+        found, counts = await skus(chip="no_aplicada")
+        assert found == ["2537"] and counts["no_aplicada"] == 1
+        rows, _, _ = await board.rows([quotation_id], BoardFilter(), 1, 50)
+        assert [row.line.sku for row in rows if row.not_applied] == ["2537"]
+        assert (await board.list_counts([quotation_id]))[quotation_id]["no_aplicada"] == 1
+        # Synced on 2026-12-15 at 23:00 Bogotá (04:00 UTC on the 16th): before the activation.
+        await loaded(utc(15, 19), utc(16, 4))
+        assert (await skus(chip="no_aplicada"))[0] == []
+        # Synced before the load was marked.
+        await loaded(utc(16, 12), utc(16, 11))
+        assert (await skus(chip="no_aplicada"))[0] == []
     finally:
         await repository.delete(quotation_id)
+        async with database.session_factory() as session, session.begin():
+            await session.execute(
+                text("delete from price_list_loads where id = :load"), {"load": load_id}
+            )

@@ -12,8 +12,12 @@ from dataclasses import dataclass, field
 from datetime import date, datetime
 from decimal import Decimal
 from uuid import UUID
+from zoneinfo import ZoneInfo
 
-from app.modules.quotations.domain.entities import QuotationLine
+from app.modules.quotations.domain.entities import PriceListLoad, QuotationLine
+
+# The activation date of a load is a Bogotá date.
+BOGOTA = ZoneInfo("America/Bogota")
 
 # The filters of the review and of where the list price leaves the margin (the UI's chips).
 REVIEW_CHIPS = ("sin_marcar", "por_validar", "validada", "cargada")
@@ -22,7 +26,13 @@ MARGIN_CHIPS = ("alza", "objetivo", "encima", "alerta")
 # way, not loaded yet (BI, 2026-12-14: SKU 10360 of list 002 was validated at +0,38 %). The
 # board only points it out: it can still be validated and loaded.
 UNDER_THRESHOLD = "bajo_umbral"
-CHIPS = REVIEW_CHIPS + MARGIN_CHIPS + (UNDER_THRESHOLD,)
+# A loaded row whose price SIESA does not have (BI, 2026-12-17: SKU 10734 of list 001 was
+# marked loaded at $64,874 on 2026-12-15 and SIESA kept $55,143): the list was synced on or
+# after the load's activation date, and after the load was marked, and its current price is
+# not the loaded one. Putting a price on it again, even the same one, takes it back to the
+# staging (:func:`not_applied`).
+NOT_APPLIED = "no_aplicada"
+CHIPS = REVIEW_CHIPS + MARGIN_CHIPS + (UNDER_THRESHOLD, NOT_APPLIED)
 # What goes up and what down (BI, 2026-11-26): the current price under the minimum price goes
 # up. A row without a current price is in none: it is «sin precio»; one without a cost or a
 # minimum margin, in none either. «transicion» (2026-12-04) is a price that would go down but
@@ -154,6 +164,8 @@ class BoardRow:
     stock_by_warehouse: tuple[WarehouseStock, ...] = ()
     # The SKU's latest supplier price increase, read with the page (2026-12-02).
     increase: IncreaseInfo | None = None
+    # Loaded, and SIESA does not have the loaded price (:data:`NOT_APPLIED`).
+    not_applied: bool = False
 
 
 @dataclass(frozen=True)
@@ -191,12 +203,29 @@ class BoardPage:
     counts: dict[str, int]
 
 
+def not_applied(line: QuotationLine, load: PriceListLoad | None, built_at: datetime) -> bool:
+    """A loaded row whose price SIESA does not have (:data:`NOT_APPLIED`).
+
+    The list's current price is what SIESA had when it was synced (``built_at``). It only
+    says something once that sync ran on or after the load's activation date (Bogotá) and
+    after the load was marked: before, SIESA may not have the new price yet.
+    """
+
+    if load is None or line.load_id != load.id or line.new_price is None:
+        return False
+    if line.last_price == line.new_price:
+        return False
+    return load.created_at < built_at and load.activation_date <= built_at.astimezone(BOGOTA).date()
+
+
 __all__ = [
+    "BOGOTA",
     "CHIPS",
     "MARGIN_CHIPS",
     "MAX_KEYS",
     "MAX_PAGE_SIZE",
     "MIN_INCREASE",
+    "NOT_APPLIED",
     "NOT_LISTED",
     "NO_LIST_PRICE",
     "REVIEW_CHIPS",
@@ -213,4 +242,5 @@ __all__ = [
     "FacetValue",
     "IncreaseInfo",
     "WarehouseStock",
+    "not_applied",
 ]
