@@ -220,12 +220,24 @@ aplican apoyos de proveedores.
   - **Validada:** quien valida aceptó el precio; espera en «Por cargar» hasta que se cargue en SIESA.
   - **Cargada:** su precio ya se cargó en SIESA. Conserva «validada» y queda unida a la carga.
 - **Dónde aplica:** Listas principales › tablero (chips de revisión) y por cargar.
-- **Excepciones:** para marcar una fila «por validar» o «validada» la referencia debe estar activa en SIESA, tener precio nuevo y tener unidad. Una fila cargada conserva su estado hasta que le cambien el precio.
+- **Excepciones:** para marcar una fila «por validar» o «validada» la referencia debe estar activa en SIESA, tener precio nuevo y tener unidad. Una fila cargada conserva su estado hasta que le cambien el precio, salvo que SIESA no tenga el precio cargado (ver [Carga no aplicada en SIESA](#listas-carga-no-aplicada)).
 - **Desde:** 2026-11-19. Desde ese día solo las listas principales se revisan referencia por referencia; Actualización de listas se valida completa.
+
+## Carga no aplicada en SIESA {#listas-carga-no-aplicada}
+
+- **Qué hace:** una fila «cargada» cuyo precio vigente en SIESA no es el que se cargó queda señalada con el chip «No aplicada en SIESA». Si se le vuelve a poner el precio, aunque sea el mismo, o se le aplica el precio óptimo o el mínimo, sale de la carga y vuelve a «Por cargar» como validada.
+- **Cálculo:** `no aplicada = cargada ∧ precio actual ≠ precio cargado ∧ la lista se sincronizó después de marcar la carga ∧ el día de esa sincronización (Bogotá) ≥ fecha de activación`. El precio actual es el que SIESA tenía en la última sincronización de la lista.
+- **Dónde aplica:** Listas principales › tablero (chip de revisión y conteo por lista) y precio por fila o acciones sobre la selección.
+- **Excepciones:**
+  - Antes de la fecha de activación, o si la lista no se ha sincronizado desde que se marcó la carga, la fila no se señala: SIESA puede no tener aún el precio.
+  - Si SIESA ya tiene el precio cargado, poner el mismo precio no cambia nada y la fila sigue «cargada».
+  - También se señala si alguien cambió el precio directamente en SIESA después de la carga.
+- **Ejemplo:** la 10734 de la lista 001 se marcó cargada a $64.874 el 15 de diciembre con activación el 16, y SIESA siguió con $55.143. Antes de este cambio, poner de nuevo $64.874 no la movía de «Cargada».
+- **Desde:** 2026-12-17. Decisión de BI.
 
 ## Un precio nuevo empieza otra revisión {#listas-precio-nuevo-validada}
 
-- **Qué hace:** cuando a una fila le cambian el precio nuevo, sale de cualquier carga y empieza un ciclo nuevo. En el tablero queda «validada» de inmediato, a nombre de quien puso el precio, porque quien pone el precio ya lo revisó, y pasa directo a «Por cargar». Vale también para «Precio óptimo» y «Precio mínimo» aplicados a una selección.
+- **Qué hace:** cuando a una fila le cambian el precio nuevo, o le ponen el mismo a una carga no aplicada en SIESA, sale de cualquier carga y empieza un ciclo nuevo. En el tablero queda «validada» de inmediato, a nombre de quien puso el precio, porque quien pone el precio ya lo revisó, y pasa directo a «Por cargar». Vale también para «Precio óptimo» y «Precio mínimo» aplicados a una selección.
 - **Dónde aplica:** Listas principales › tablero (precio por fila y acciones sobre la selección).
 - **Excepciones:**
   - Si la referencia está inactiva o no tiene unidad, la fila queda «sin marcar».

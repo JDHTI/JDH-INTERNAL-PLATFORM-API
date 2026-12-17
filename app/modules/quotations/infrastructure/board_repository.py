@@ -27,6 +27,7 @@ from app.infrastructure.database import Database
 from app.modules.quotations.domain.board import (
     MAX_KEYS,
     NO_LIST_PRICE,
+    NOT_APPLIED,
     NOT_LISTED,
     TARGET_TOLERANCE,
     UNDER_THRESHOLD,
@@ -46,6 +47,7 @@ from app.modules.quotations.domain.vocabulary import (
 )
 from app.modules.quotations.infrastructure.models import (
     MainListStockModel,
+    PriceListLoadModel,
     QuotationLineModel,
     QuotationModel,
 )
@@ -77,6 +79,19 @@ _TRANSITION = and_(_FLOORED, L.last_price >= _FLOOR, L.cost_transition)
 _OVER_TARGET = and_(_JUDGED, _MARGIN > _TARGET + TARGET_TOLERANCE)
 _HELD_OR_ABOVE = and_(_FLOORED, L.last_price >= _FLOOR, ~L.cost_transition)
 _UNDER_FLOOR = and_(_FLOORED, L.last_price < _FLOOR)
+# Loaded, and SIESA does not have the loaded price (``board.not_applied``, 2026-12-17): the
+# list was synced after the load was marked and on or after its activation date (Bogotá).
+_LOAD = PriceListLoadModel
+_NOT_APPLIED = and_(
+    L.load_id.is_not(None),
+    L.new_price.is_not(None),
+    L.last_price.is_distinct_from(L.new_price),
+    exists().where(
+        _LOAD.id == L.load_id,
+        _LOAD.created_at < Q.built_at,
+        _LOAD.activation_date <= func.date(func.timezone("America/Bogota", Q.built_at)),
+    ),
+)
 
 
 def _up(variation: Decimal) -> ColumnElement[bool]:
@@ -155,6 +170,7 @@ def _chip_conditions(variation: Decimal) -> dict[str, ColumnElement[bool]]:
             or_(L.below_target, L.cost.is_(None), L.problems.contains(["precio_marcador"])),
         ),
         UNDER_THRESHOLD: _under_threshold(variation),
+        NOT_APPLIED: _NOT_APPLIED,
     }
 
 
@@ -476,7 +492,14 @@ class SqlAlchemyBoardRepository:
             ).scalar_one()
             found = (
                 await session.execute(
-                    select(L, Q.id, Q.version, Q.price_list_id, Q.price_list_name)
+                    select(
+                        L,
+                        Q.id,
+                        Q.version,
+                        Q.price_list_id,
+                        Q.price_list_name,
+                        _NOT_APPLIED.label("not_applied"),
+                    )
                     .join(Q, Q.id == L.quotation_id)
                     .where(*filtered)
                     .order_by(*order)
@@ -497,8 +520,9 @@ class SqlAlchemyBoardRepository:
                 stock_on_hand=line.stock_on_hand,
                 stock_available=line.stock_available,
                 stock_by_warehouse=breakdown.get((quotation_id, line.sku), ()),
+                not_applied=bool(stale),
             )
-            for line, quotation_id, version, list_id, list_name in found
+            for line, quotation_id, version, list_id, list_name, stale in found
         ]
         counts = {name: int(getattr(counts_row, name) or 0) for name in _zero_counts()}
         return rows, int(total), counts
@@ -522,8 +546,9 @@ class SqlAlchemyBoardRepository:
         return [BoardKey(quotation_id, sku) for quotation_id, sku in found]
 
     async def list_counts(self, quotation_ids: Sequence[UUID]) -> dict[UUID, dict[str, int]]:
-        """Rows of each review state, and the ones pending to be assigned to the list
-        (``por_asignar``), per update."""
+        """Rows of each review state, the ones pending to be assigned to the list
+        (``por_asignar``) and the loaded ones SIESA does not have (``no_aplicada``), per
+        update."""
 
         if not quotation_ids:
             return {}
@@ -546,11 +571,21 @@ class SqlAlchemyBoardRepository:
                     .group_by(L.quotation_id)
                 )
             ).all()
+            stale = (
+                await session.execute(
+                    select(L.quotation_id, func.count())
+                    .join(Q, Q.id == L.quotation_id)
+                    .where(L.quotation_id.in_(list(quotation_ids)), _NOT_APPLIED)
+                    .group_by(L.quotation_id)
+                )
+            ).all()
         result: dict[UUID, dict[str, int]] = {}
         for quotation_id, state, count in found:
             result.setdefault(quotation_id, {})[str(state)] = int(count)
         for quotation_id, count in pending:
             result.setdefault(quotation_id, {})[NOT_LISTED] = int(count)
+        for quotation_id, count in stale:
+            result.setdefault(quotation_id, {})[NOT_APPLIED] = int(count)
         return result
 
     async def set_stock(

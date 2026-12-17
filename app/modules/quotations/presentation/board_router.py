@@ -51,6 +51,7 @@ Chip = Literal[
     "encima",
     "alerta",
     "bajo_umbral",
+    "no_aplicada",
 ]
 Trend = Literal["sube", "baja", "estable", "transicion"]
 Sort = Literal[
@@ -66,7 +67,8 @@ class BoardListResponse(BaseModel):
     built_at: datetime | None
     line_count: int
     # Rows of each review state: ``sin_marcar``, ``por_validar``, ``validada``, ``cargada``;
-    # and ``por_asignar`` (2026-12-02): the ones pending to be assigned to the list.
+    # ``por_asignar`` (2026-12-02): the ones pending to be assigned to the list; and
+    # ``no_aplicada`` (2026-12-17): loaded ones whose price SIESA does not have.
     counts: dict[str, int]
     warnings: list[WarningResponse]
     # The warehouses whose stock the board reads for the list (2026-11-26).
@@ -152,6 +154,9 @@ class BoardRowResponse(LineResponse):
     stock_by_warehouse: list[WarehouseStockResponse] = []
     # The SKU's latest supplier price increase, if it has one (2026-12-02).
     increase: IncreaseResponse | None = None
+    # Loaded, and the list's current price (SIESA's, synced on or after the activation date)
+    # is not the loaded one (2026-12-17). Putting a price again takes it back to the staging.
+    not_applied: bool = False
 
 
 class BoardPageResponse(BaseModel):
@@ -236,6 +241,7 @@ def _row(row: BoardRow, stock: StockTotal | None = None) -> BoardRowResponse:
             if row.increase
             else None
         ),
+        not_applied=row.not_applied,
     )
 
 
@@ -417,7 +423,11 @@ async def rows(
     SKU's latest supplier price increase (date, costs, variation and reason).
     The ``bajo_umbral`` chip (2026-12-14) keeps the rows not loaded whose new price moves the
     current one less than ``variation_threshold`` either way; they can still be validated and
-    loaded. ``without_list_price`` keeps only the rows on the list without a price. ``not_listed``
+    loaded. The ``no_aplicada`` chip (2026-12-17) keeps the loaded rows whose current price is
+    not the loaded one once the list was synced after the load and on or after its activation
+    date (``not_applied`` on each row): SIESA did not take it. Putting a price on one again,
+    even the same, takes it back to «Por cargar».
+    ``without_list_price`` keeps only the rows on the list without a price. ``not_listed``
     (2026-12-02) keeps only the rows pending to be assigned to their list: active SKUs in
     stock in one of the list's warehouses that the list does not carry (added lines, priced
     and loaded like any other). ``in_stock`` (default ``true``) leaves out what the sync read

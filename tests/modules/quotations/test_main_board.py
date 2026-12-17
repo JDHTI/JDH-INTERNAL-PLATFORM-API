@@ -3,8 +3,9 @@
 from __future__ import annotations
 
 from dataclasses import replace
-from datetime import date
+from datetime import UTC, date, datetime
 from decimal import Decimal
+from types import SimpleNamespace
 from uuid import uuid4
 
 import pytest
@@ -14,13 +15,21 @@ from app.modules.jobs.domain.entities import JobRun
 from app.modules.jobs.domain.registry import OPEN_STATUSES, RunStatus
 from app.modules.quotations.application.main_board import MainBoardService, PriceInput
 from app.modules.quotations.domain.board import (
+    BOGOTA,
     BoardFilter,
     BoardKey,
     BoardRow,
     IncreaseInfo,
     WarehouseStock,
+    not_applied,
 )
-from app.modules.quotations.domain.entities import ItemInfo, ListItem, PriceListInfo, StockRow
+from app.modules.quotations.domain.entities import (
+    ItemInfo,
+    ListItem,
+    PriceListInfo,
+    PriceListLoad,
+    StockRow,
+)
 from app.modules.quotations.domain.pricing import MAIN_LIST_WAREHOUSES
 from app.modules.quotations.domain.vocabulary import MAIN_LIST
 from tests.modules.quotations.conftest import MAIN_APPROVER, MAIN_MANAGER, NIT, branch
@@ -130,7 +139,11 @@ class FakeBoardRepository:
                     or board.q.lower() in (line.description or "").lower()
                 ):
                     continue
-                if with_chip and board.chip and not _chip(line, board.chip):
+                stale = self._not_applied(line, quotation)
+                if with_chip and board.chip == "no_aplicada":
+                    if not stale:
+                        continue
+                elif with_chip and board.chip and not _chip(line, board.chip):
                     continue
                 if board.trend and not _trend(line, board.trend):
                     continue
@@ -156,7 +169,14 @@ class FakeBoardRepository:
                     on_hand,
                     available,
                     by_warehouse,
+                    not_applied=stale,
                 )
+
+    def _not_applied(self, line, quotation) -> bool:
+        """As the board's SQL: the row's load, read from the loads made."""
+
+        load = next((item for item in self.quotations.loads_made if item.id == line.load_id), None)
+        return not_applied(line, load, quotation.built_at)
 
     async def rows(self, ids, board, page, size):
         rows = list(self._matching(ids, board))
@@ -178,6 +198,7 @@ class FakeBoardRepository:
                 "bajo_umbral",
             )
         }
+        counts["no_aplicada"] = sum(1 for row in everything if row.not_applied)
         counts["todos"] = len(everything)
         return rows[(page - 1) * size : page * size], len(rows), counts
 
@@ -670,6 +691,93 @@ async def test_a_price_is_validated_at_once(board, collaborator, analyst) -> Non
     # Clearing the price unmarks it, whoever does it.
     cleared = await board.set_prices(analyst, [PriceInput(row.quotation_id, "2537", None)])
     assert cleared.rows[0].line.review_status == "sin_marcar"
+
+
+async def test_a_loaded_price_siesa_does_not_have_goes_back_to_the_staging(
+    board, review, warehouse, collaborator, analyst
+) -> None:
+    """BI, 2026-12-17 (SKU 10734 of list 001, loaded at $64,874 on 2026-12-15 while SIESA kept
+    $55,143): a loaded row whose current price, synced after the load and on or after its
+    activation date, is not the loaded one is «no_aplicada». Putting the same price on it
+    again takes it back to «Por cargar»; it was stuck as «cargada»."""
+
+    await board.build(collaborator, "001")
+    row = (await board.rows(analyst, BoardFilter(), 1, 50)).page.rows[0]
+    priced = await board.set_prices(analyst, [PriceInput(row.quotation_id, "2537", Decimal(4700))])
+    line = priced.rows[0].line
+    today = datetime.now(BOGOTA).date()
+    await review.load(analyst, MAIN_LIST, "001", [line.id], today)
+
+    # Not synced since the load: SIESA may not have it yet.
+    loaded = (await board.rows(analyst, BoardFilter(), 1, 50)).page.rows[0]
+    assert loaded.line.load_id is not None and not loaded.not_applied
+
+    # Synced after the load and SIESA still has the old price.
+    await board.build(collaborator, "001")
+    page = (await board.rows(analyst, BoardFilter(chip="no_aplicada"), 1, 50)).page
+    assert [item.line.sku for item in page.rows] == ["2537"] and page.rows[0].not_applied
+    assert page.counts["no_aplicada"] == 1
+
+    # A note keeps the flag in its answer.
+    noted = await board.note(analyst, row.quotation_id, "2537", "Revisar en SIESA")
+    assert noted.not_applied
+
+    # The same price again: validated and back in the staging, out of the load.
+    again = await board.set_prices(analyst, [PriceInput(row.quotation_id, "2537", Decimal(4700))])
+    back = again.rows[0]
+    assert back.line.load_id is None and back.line.is_staged and not back.not_applied
+    assert (back.line.review_status, back.line.reviewed_by) == ("validada", MAIN_APPROVER)
+
+
+async def test_a_loaded_price_siesa_has_stays_loaded(board, review, repository, analyst) -> None:
+    """The same price on a loaded row SIESA took changes nothing: it stays «cargada»."""
+
+    await board.build(analyst, "001")
+    row = (await board.rows(analyst, BoardFilter(), 1, 50)).page.rows[0]
+    priced = await board.set_prices(analyst, [PriceInput(row.quotation_id, "2537", Decimal(4700))])
+    await review.load(
+        analyst, MAIN_LIST, "001", [priced.rows[0].line.id], datetime.now(BOGOTA).date()
+    )
+    await board.build(analyst, "001")
+    # SIESA took it: the sync read $4,700.
+    detail = repository.items[row.quotation_id]
+    repository.items[row.quotation_id] = replace(
+        detail, lines=tuple(replace(line, last_price=Decimal(4700)) for line in detail.lines)
+    )
+
+    again = await board.set_prices(analyst, [PriceInput(row.quotation_id, "2537", Decimal(4700))])
+    assert again.rows[0].line.load_id is not None and not again.rows[0].not_applied
+
+
+def test_not_applied_waits_for_the_activation_date(board) -> None:
+    """A load whose activation date is after the sync's day is not judged yet."""
+
+    load_id = uuid4()
+    built_at = datetime(2026, 12, 16, 12, 0, tzinfo=UTC)
+    load = PriceListLoad(
+        load_id,
+        MAIN_LIST,
+        "001",
+        None,
+        date(2026, 12, 16),
+        1,
+        (),
+        "a@jdh.com.co",
+        datetime(2026, 12, 15, 19, 19, tzinfo=UTC),
+    )
+    line = SimpleNamespace(load_id=load_id, new_price=Decimal(64874), last_price=Decimal(55143))
+
+    assert not_applied(line, load, built_at)  # type: ignore[arg-type]
+    assert not not_applied(line, replace(load, activation_date=date(2026, 12, 17)), built_at)  # type: ignore[arg-type]
+    # Marked after the sync.
+    assert not not_applied(  # type: ignore[arg-type]
+        line, replace(load, created_at=datetime(2026, 12, 16, 13, tzinfo=UTC)), built_at
+    )
+    # SIESA has it, or the row left the load.
+    assert not not_applied(
+        SimpleNamespace(**{**vars(line), "last_price": Decimal(64874)}), load, built_at
+    )  # type: ignore[arg-type]
+    assert not not_applied(SimpleNamespace(**{**vars(line), "load_id": uuid4()}), load, built_at)  # type: ignore[arg-type]
 
 
 async def test_each_row_brings_its_latest_price_increase(board, masters, collaborator) -> None:
