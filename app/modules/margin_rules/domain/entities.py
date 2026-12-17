@@ -11,6 +11,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from datetime import datetime
 from decimal import Decimal
+from typing import Any
 from uuid import UUID
 
 # Channels an exception may name; ``None`` on an exception means all three. Market Apartadó
@@ -111,6 +112,72 @@ class ResolvedMargins:
 
     values: dict[str, Decimal | None]
     rules: dict[str, str | None]
+
+
+@dataclass(frozen=True)
+class ProductMarginRow:
+    """A product as the recompute reads it: its key, state and current margins and rules."""
+
+    key: ProductKey
+    is_active: bool
+    values: dict[str, Decimal | None]
+    rules: dict[str, str | None] | None
+
+
+@dataclass(frozen=True)
+class ExceptionInput:
+    """An exception as a manager writes it; ``margin`` is parsed (``0.18``, ``18``, ``18 %``)."""
+
+    supplier_code: str | None
+    scope: str
+    value: str
+    channel: str | None
+    margin: object
+    note: str | None
+
+
+@dataclass(frozen=True)
+class RuleChange:
+    """One entry of the history: a supplier margin, an exception or a recompute."""
+
+    id: UUID
+    entity: str
+    ref: str
+    before: dict[str, Any] | None
+    after: dict[str, Any] | None
+    actor: str
+    at: datetime
+
+
+@dataclass(frozen=True)
+class RecomputeReport:
+    """What a recompute did: products read, products whose margins changed, and active
+    products whose supplier has no margins."""
+
+    products: int
+    changed: int
+    without_supplier: int
+
+
+@dataclass(frozen=True)
+class UnconfiguredSupplier:
+    """A supplier with active products and no margins (``supplier_code`` ``None``: products
+    without a supplier)."""
+
+    supplier_code: str | None
+    supplier_name: str | None
+    active_products: int
+
+
+@dataclass(frozen=True)
+class MarginOverview:
+    """Everything the screen shows."""
+
+    suppliers: list[SupplierMargin]
+    exceptions: list[MarginException]
+    unconfigured: list[UnconfiguredSupplier]
+    changes: list[RuleChange]
+    can_manage: bool
 
 
 def supplier_code_from_label(text: object) -> str | None:
