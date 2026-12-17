@@ -303,11 +303,9 @@ def settled_percent(
         return value, ZERO
     base = base_cost if support.calc_method == "pct_costo" else price_list
     amount = base * value
-    authorized = support.supported_margin_pct
-    if authorized is not None and authorized < ONE:
-        negotiated_price = (base_cost - amount) / (ONE - authorized)
-    else:
-        negotiated_price = price_list - amount
+    # The suggested supported price, also with JDH's authorized minimum (2026-12-17): the
+    # minimum is JDH's margin floor, not the price negotiated with the supplier.
+    negotiated_price = price_list - amount
     negotiated = ONE - negotiated_price / price_list
     granted = ONE - unit_price / price_list
     gap = max(ZERO, negotiated - granted)
