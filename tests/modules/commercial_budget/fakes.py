@@ -18,6 +18,7 @@ from app.modules.commercial_budget.domain.entities import (
     Budget,
     BudgetChange,
     BudgetPeriod,
+    CustomerCollection,
     CustomerMonth,
     HiddenRep,
     MonthLoad,
@@ -44,6 +45,10 @@ def rep(code: str, name: str, team: str = "Senior Medellin", regional: str = "AN
 
 def sold(customer: str, net: str, cost: str, lines: int = 1) -> CustomerMonth:
     return CustomerMonth(customer, D(net), D(cost), lines)
+
+
+def paid(customer: str, amount: str, receipts: int = 1) -> CustomerCollection:
+    return CustomerCollection(customer, D(amount), receipts)
 
 
 class Policy:
@@ -81,15 +86,24 @@ class Scopes:
 
 
 class FakeWarehouse:
-    def __init__(self, months: Mapping[str, list[CustomerMonth]], reps: list[SalesRep]) -> None:
+    def __init__(
+        self,
+        months: Mapping[str, list[CustomerMonth]],
+        reps: list[SalesRep],
+        collections: Mapping[str, list[CustomerCollection]] | None = None,
+    ) -> None:
         self.months = dict(months)
         self.rep_list = list(reps)
+        self.collections = dict(collections or {})
         self.reads: list[str] = []
 
     async def month(self, start: date, following: date) -> list[CustomerMonth]:
         period = f"{start.year:04d}-{start.month:02d}"
         self.reads.append(period)
         return list(self.months.get(period, []))
+
+    async def collection(self, start: date, following: date) -> list[CustomerCollection]:
+        return list(self.collections.get(f"{start.year:04d}-{start.month:02d}", []))
 
     async def reps(self) -> list[SalesRep]:
         return list(self.rep_list)
@@ -98,6 +112,7 @@ class FakeWarehouse:
 class FakeRepository:
     def __init__(self, assignments: Mapping[str, Assignment] | None = None) -> None:
         self.sales_by_month: dict[str, list[CustomerMonth]] = {}
+        self.collections_by_month: dict[str, list[CustomerCollection]] = {}
         self.load_by_month: dict[str, MonthLoad] = {}
         self.rep_map: dict[str, SalesRep] = {}
         self.assignment_map: dict[str, Assignment] = dict(assignments or {})
@@ -111,10 +126,16 @@ class FakeRepository:
     def assign(self, customer: str, code: str | None, name: str | None = None) -> None:
         self.assignment_map[customer] = Assignment(customer, code, name)
 
-    async def replace_month(self, period, sales, now) -> MonthLoad:
+    async def replace_month(self, period, sales, now, collections=()) -> MonthLoad:
         self.sales_by_month[period] = list(sales)
+        self.collections_by_month[period] = list(collections)
         load = MonthLoad(
-            period, now, len(sales), sum(i.lines for i in sales), sum((i.net for i in sales), D(0))
+            period,
+            now,
+            len(sales),
+            sum(i.lines for i in sales),
+            sum((i.net for i in sales), D(0)),
+            sum((i.amount for i in collections), D(0)),
         )
         self.load_by_month[period] = load
         return load
@@ -125,7 +146,10 @@ class FakeRepository:
     async def rep_months(self, months: Sequence[str]) -> list[RepMonth]:
         # The same rule the repository runs in SQL.
         sales = {m: list(self.sales_by_month[m]) for m in months if m in self.sales_by_month}
-        return rules.rep_months(sales, self.assignment_map)
+        collections = {
+            m: list(self.collections_by_month[m]) for m in months if m in self.collections_by_month
+        }
+        return rules.rep_months(sales, self.assignment_map, collections)
 
     async def replace_reps(self, reps, now) -> int:
         if reps:
@@ -245,6 +269,7 @@ __all__ = [
     "FakeWarehouse",
     "Policy",
     "Scopes",
+    "paid",
     "rep",
     "sold",
 ]

@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import io
-from datetime import date
+from datetime import UTC, date, datetime
 from decimal import Decimal
 from uuid import uuid4
 
@@ -12,7 +12,14 @@ from openpyxl import Workbook, load_workbook
 
 from app.core.errors import ConflictError, ForbiddenError, InvalidInputError, NotFoundError
 from app.modules.commercial_budget.application.service import BudgetService, Filters
-from app.modules.commercial_budget.domain.entities import CLOSED, NO_REP, OPEN
+from app.modules.commercial_budget.domain import periods, rules
+from app.modules.commercial_budget.domain.entities import (
+    CLOSED,
+    NO_REP,
+    OPEN,
+    BudgetPeriod,
+    MonthLoad,
+)
 from app.modules.commercial_budget.infrastructure.budget_file import (
     budget_template,
     read_budget_file,
@@ -25,6 +32,7 @@ from tests.modules.commercial_budget.fakes import (
     FakeWarehouse,
     Policy,
     Scopes,
+    paid,
     rep,
     sold,
 )
@@ -32,6 +40,7 @@ from tests.modules.fakes import principal
 
 D = Decimal
 TODAY = date(2026, 10, 5)
+NOW = datetime(2026, 10, 5, 12, tzinfo=UTC)
 ANALYST = principal("analista.bi@jdh.com.co")
 COORDINATOR = principal("coordinador@jdh.com.co")
 READER = principal("lector@jdh.com.co")
@@ -95,6 +104,68 @@ async def test_the_copy_takes_the_reps_the_open_months_and_the_missing_history(
     # From a year before the start (2025-01) to today: 22 months, newest first.
     assert len(warehouse.reads) == 22 and report["pendientes"] == []
     assert (await service.refresh())["meses"].keys() == {"2026-10", "2026-09"}
+
+
+async def test_the_collection_goes_to_the_customers_current_rep_and_is_compared_to_its_budget(
+    repository,
+) -> None:
+    warehouse = FakeWarehouse(
+        MONTHS,
+        REPS,
+        collections={"2026-10": [paid("c1", "600"), paid("c3", "250"), paid("c9", "40")]},
+    )
+    service = BudgetService(
+        repository,
+        warehouse,
+        Policy(managers={ANALYST.email}),
+        Policy(managers={LEADER.email}),
+        Scopes(),
+        start_period="2026-01",
+        backfill_months=20,
+        writer=board_workbook,
+        template_writer=budget_template,
+        reader=read_budget_file,
+        today=lambda: TODAY,
+    )
+    report = await service.refresh()
+    await service.update_budgets(
+        ANALYST, "2026-10", [{"salesperson_code": "101", "budget_collection": D(800)}]
+    )
+
+    board = await service.board(ANALYST, "2026-10")
+    rows = {row.code: row for row in board.rows}
+
+    assert report["meses"]["2026-10"]["recaudo"] == "890"
+    # A rep collects with no sale in the month.
+    assert rows["101"].current.net == 0 and rows["101"].current.collection == D(600)
+    assert rows[NO_REP].current.collection == D(40)
+    assert board.totals.current.collection == D(890)
+    assert board.totals.budget_collection == D(800)
+
+
+async def test_a_month_copied_before_the_collection_is_copied_again_unless_closed(
+    service, repository, warehouse
+) -> None:
+    for month in ("2026-03", "2026-04"):
+        repository.load_by_month[month] = MonthLoad(month, NOW, 1, 1, D(1))
+    repository.period_map["2026-04"] = BudgetPeriod("2026-04", status=CLOSED)
+    repository.load_by_month.update(
+        {
+            month: MonthLoad(month, NOW, 1, 1, D(1), D(0))
+            for month in periods.months_between("2025-01", "2026-10")
+            if month not in ("2026-03", "2026-04")
+        }
+    )
+
+    report = await service.refresh()
+
+    assert "2026-03" in report["meses"] and "2026-04" not in report["meses"]
+
+
+def test_compliance_of_every_figure() -> None:
+    assert rules.compliance(D("0.162"), D("0.17")) == D("0.952941")
+    assert rules.compliance(D(1850), 2000) == D("0.925")
+    assert rules.compliance(D(10), 0) is None and rules.compliance(None, D(1)) is None
 
 
 class Runs:

@@ -67,13 +67,15 @@ class PeriodResponse(BaseModel):
 
 
 class FiguresResponse(BaseModel):
-    """A cut: sale (net before VAT), margin not recomposed (fraction) and customers."""
+    """A cut: sale (net before VAT), margin not recomposed (fraction), customers and the cash
+    received from them (``collection``, 2026-12-17; ``None`` when not copied)."""
 
     net: Decimal
     margin: Decimal | None
     customers: Decimal
     # Months with sales behind the average (the average cut only).
     months: int | None = None
+    collection: Decimal | None = None
 
 
 class BudgetResponse(BaseModel):
@@ -88,12 +90,19 @@ class BudgetResponse(BaseModel):
 
 class DerivedResponse(BaseModel):
     """Budget against the real: ``variation`` = budget / last year − 1, ``compliance`` = sale /
-    budget, ``margin_gap`` = margin − budget margin, ``customers_gap`` = customers − budget."""
+    budget, ``margin_gap`` = margin − budget margin, ``customers_gap`` = customers − budget.
+    Since 2026-12-17 each figure has its compliance (real / budget): ``margin_compliance``,
+    ``customers_compliance`` and ``collection_compliance``, with ``collection_gap`` =
+    collection − budget."""
 
     variation: Decimal | None
     compliance: Decimal | None
     margin_gap: Decimal | None
     customers_gap: Decimal | None
+    margin_compliance: Decimal | None = None
+    customers_compliance: Decimal | None = None
+    collection_compliance: Decimal | None = None
+    collection_gap: Decimal | None = None
 
 
 class RowResponse(BaseModel):
@@ -255,7 +264,11 @@ def _period(item: BudgetPeriod, is_current: bool, is_finished: bool) -> PeriodRe
 
 def _figures(item: Figures) -> FiguresResponse:
     return FiguresResponse(
-        net=item.net, margin=item.margin, customers=item.customers, months=item.months
+        net=item.net,
+        margin=item.margin,
+        customers=item.customers,
+        months=item.months,
+        collection=item.collection,
     )
 
 
@@ -279,6 +292,7 @@ def _derived(
     budget_sales: Decimal | None,
     budget_margin: Decimal | None,
     budget_customers: int | None,
+    budget_collection: Decimal | None,
 ) -> DerivedResponse:
     return DerivedResponse(
         variation=rules.variation(budget_sales, last_year.net),
@@ -286,6 +300,14 @@ def _derived(
         margin_gap=rules.margin_gap(current.margin, budget_margin),
         customers_gap=(
             None if budget_customers is None else current.customers - Decimal(budget_customers)
+        ),
+        margin_compliance=rules.compliance(current.margin, budget_margin),
+        customers_compliance=rules.compliance(current.customers, budget_customers),
+        collection_compliance=rules.compliance(current.collection, budget_collection),
+        collection_gap=(
+            None
+            if budget_collection is None or current.collection is None
+            else current.collection - budget_collection
         ),
     )
 
@@ -310,6 +332,7 @@ def _row(row: RepRow) -> RowResponse:
             budget.budget_sales if budget else None,
             budget.budget_margin if budget else None,
             budget.budget_customers if budget else None,
+            budget.budget_collection if budget else None,
         ),
         hidden=row.hidden is not None,
         hidden_by=row.hidden.hidden_by if row.hidden else None,
@@ -333,6 +356,7 @@ def _totals(item: Totals) -> dict[str, Any]:
             item.budget_sales,
             item.budget_margin,
             item.budget_customers,
+            item.budget_collection,
         ),
     }
 

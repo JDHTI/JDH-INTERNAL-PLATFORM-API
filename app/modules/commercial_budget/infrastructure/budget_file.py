@@ -96,7 +96,7 @@ def budget_template(period: str, rows: Sequence[RepRow]) -> bytes:
         sheet.cell(index, 1).number_format = "@"
         for column in (6, 9, 10, 11):
             sheet.cell(index, column).number_format = "#,##0"
-        sheet.cell(index, 7).number_format = "0.0%"
+        sheet.cell(index, 7).number_format = "0.00%"
         for column in (6, 7, 8, 9):
             sheet.cell(index, column).fill = _INPUT
     widths = (14, 38, 14, 18, 26, 16, 12, 12, 16, 18, 18)

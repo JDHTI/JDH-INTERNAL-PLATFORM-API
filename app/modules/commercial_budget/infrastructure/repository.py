@@ -22,6 +22,7 @@ from app.modules.commercial_budget.domain.entities import (
     Budget,
     BudgetChange,
     BudgetPeriod,
+    CustomerCollection,
     CustomerMonth,
     Figures,
     HiddenRep,
@@ -33,6 +34,7 @@ from app.modules.commercial_budget.domain.entities import (
 )
 from app.modules.commercial_budget.domain.rules import sort_rows
 from app.modules.commercial_budget.infrastructure.models import (
+    CollectionMonthCustomerModel,
     SalesBudgetChangeModel,
     SalesBudgetHiddenRepModel,
     SalesBudgetModel,
@@ -84,7 +86,9 @@ def _json(value: Any) -> Any:
 
 
 def _load(model: SalesMonthLoadModel) -> MonthLoad:
-    return MonthLoad(model.period, model.loaded_at, model.customers, model.lines, model.net)
+    return MonthLoad(
+        model.period, model.loaded_at, model.customers, model.lines, model.net, model.collection
+    )
 
 
 async def _insert(session: AsyncSession, table: Any, rows: list[dict]) -> None:
@@ -92,17 +96,28 @@ async def _insert(session: AsyncSession, table: Any, rows: list[dict]) -> None:
         await session.execute(insert(table), rows[start : start + _CHUNK])
 
 
-# Each month's sales per current rep (``customers.salesperson_code``); the sales of a customer
-# with no rep, or not in the customer master, go to the blank code (shown as «sin vendedor»).
+# Each month's sales and collection per current rep (``customers.salesperson_code``); a
+# customer with no rep, or not in the customer master, goes to the blank code («sin
+# vendedor»). The collection is NULL for a month copied before it was (2026-12-17).
 _REP_MONTHS = text(
     """
-    select s.period, nullif(btrim(c.salesperson_code), '') as code,
+    with figures as (
+        select coalesce(s.period, k.period) as period,
+               coalesce(s.customer_key, k.customer_key) as customer_key,
+               coalesce(s.net, 0) as net, coalesce(s.cost, 0) as cost,
+               coalesce(k.amount, 0) as collection
+        from (select * from sales_month_customers where period = any(:months)) s
+        full join (select * from collection_month_customers where period = any(:months)) k
+          on k.period = s.period and k.customer_key = s.customer_key
+    )
+    select f.period, nullif(btrim(c.salesperson_code), '') as code,
            max(nullif(btrim(c.salesperson_name), '')) as name,
-           sum(s.net) as net, sum(s.cost) as cost,
-           count(*) filter (where s.net > 0) as customers
-    from sales_month_customers s
-    left join customers c on c.cliente_key = s.customer_key
-    where s.period = any(:months)
+           sum(f.net) as net, sum(f.cost) as cost,
+           count(*) filter (where f.net > 0) as customers,
+           case when max(l.collection) is not null then sum(f.collection) end as collection
+    from figures f
+    left join customers c on c.cliente_key = f.customer_key
+    left join sales_month_loads l on l.period = f.period
     group by 1, 2
     """
 )
@@ -149,9 +164,14 @@ class SqlAlchemyBudgetRepository:
     # --- sales copied from the warehouse ---
 
     async def replace_month(
-        self, period: str, sales: Sequence[CustomerMonth], now: datetime
+        self,
+        period: str,
+        sales: Sequence[CustomerMonth],
+        now: datetime,
+        collections: Sequence[CustomerCollection] = (),
     ) -> MonthLoad:
-        """Store a month's sales in place of the previous copy, in one transaction."""
+        """Store a month's sales and collection in place of the previous copy, in one
+        transaction."""
 
         rows = [
             {
@@ -163,12 +183,22 @@ class SqlAlchemyBudgetRepository:
             }
             for item in sales
         ]
+        receipts = [
+            {
+                "period": period,
+                "customer_key": item.customer_key,
+                "amount": item.amount,
+                "receipts": item.receipts,
+            }
+            for item in collections
+        ]
         load = {
             "period": period,
             "loaded_at": now,
             "customers": len(rows),
             "lines": sum(item.lines for item in sales),
             "net": sum((item.net for item in sales), ZERO),
+            "collection": sum((item.amount for item in collections), ZERO),
         }
         async with self.database.session_factory() as session, session.begin():
             # Two copies of the same month at once (the job and a person, 2026-11-26) both
@@ -178,6 +208,12 @@ class SqlAlchemyBudgetRepository:
                 delete(SalesMonthCustomerModel).where(SalesMonthCustomerModel.period == period)
             )
             await _insert(session, SalesMonthCustomerModel, rows)
+            await session.execute(
+                delete(CollectionMonthCustomerModel).where(
+                    CollectionMonthCustomerModel.period == period
+                )
+            )
+            await _insert(session, CollectionMonthCustomerModel, receipts)
             statement = pg_insert(SalesMonthLoadModel).values(**load)
             await session.execute(
                 statement.on_conflict_do_update(
@@ -212,6 +248,7 @@ class SqlAlchemyBudgetRepository:
                 net=row.net or ZERO,
                 cost=row.cost or ZERO,
                 customers=int(row.customers or 0),
+                collection=row.collection,
             )
             for row in rows
         ]
@@ -474,16 +511,23 @@ class SqlAlchemyBudgetRepository:
                     team_class=model.team_class,
                     is_active=model.is_active,
                     current=Figures(
-                        model.current_net, model.current_margin, model.current_customers
+                        model.current_net,
+                        model.current_margin,
+                        model.current_customers,
+                        collection=model.current_collection,
                     ),
                     average=Figures(
                         model.average_net,
                         model.average_margin,
                         model.average_customers,
                         model.average_months,
+                        collection=model.average_collection,
                     ),
                     last_year=Figures(
-                        model.last_year_net, model.last_year_margin, model.last_year_customers
+                        model.last_year_net,
+                        model.last_year_margin,
+                        model.last_year_customers,
+                        collection=model.last_year_collection,
                     ),
                     budget=None if budget.is_empty else budget,
                 )
@@ -562,6 +606,9 @@ def _snapshot_row(period: str, row: RepRow) -> dict[str, Any]:
         "last_year_net": row.last_year.net,
         "last_year_margin": row.last_year.margin,
         "last_year_customers": row.last_year.customers,
+        "current_collection": row.current.collection,
+        "average_collection": row.average.collection,
+        "last_year_collection": row.last_year.collection,
         **{name: getattr(budget, name) if budget else None for name in BUDGET_FIELDS},
     }
 

@@ -64,9 +64,19 @@ class CustomerMonth:
 
 
 @dataclass(frozen=True)
+class CustomerCollection:
+    """A customer branch's cash receipts of one month (``consumo.recaudos``, 2026-12-17): the
+    received value of the receipts not voided, by the receipt's date."""
+
+    customer_key: str
+    amount: Decimal
+    receipts: int = 0
+
+
+@dataclass(frozen=True)
 class RepMonth:
-    """A rep's figures in one month: sale, cost and customers with a positive net sale.
-    ``code`` is :data:`NO_REP` for the sales of customers with no rep."""
+    """A rep's figures in one month: sale, cost, customers with a positive net sale and the
+    collection of its customers. ``code`` is :data:`NO_REP` for customers with no rep."""
 
     period: str
     code: str
@@ -74,6 +84,8 @@ class RepMonth:
     net: Decimal
     cost: Decimal
     customers: int
+    # ``None`` when the month's collection was not copied yet.
+    collection: Decimal | None = None
 
 
 @dataclass(frozen=True)
@@ -112,7 +124,8 @@ class Figures:
     """Sales, margin (not recomposed) and customers of a cut.
 
     ``customers`` is a whole number in a month and may be fractional in the average.
-    ``margin`` is ``None`` without sales.
+    ``margin`` is ``None`` without sales. ``collection`` is the cash received from the
+    customers (``None`` in a month closed before collection was copied, 2026-12-17).
     """
 
     net: Decimal = Decimal(0)
@@ -120,6 +133,7 @@ class Figures:
     customers: Decimal = Decimal(0)
     # Months with sales behind an average (``None`` for a single month).
     months: int | None = None
+    collection: Decimal | None = None
 
     @property
     def has_sales(self) -> bool:
@@ -195,6 +209,8 @@ class MonthLoad:
     customers: int
     lines: int
     net: Decimal
+    # ``None``: copied before collection was (2026-12-17); the next copy brings it.
+    collection: Decimal | None = None
 
 
 @dataclass(frozen=True)
@@ -249,6 +265,7 @@ __all__ = [
     "BudgetChange",
     "BudgetFileRow",
     "BudgetPeriod",
+    "CustomerCollection",
     "CustomerMonth",
     "Figures",
     "HiddenRep",

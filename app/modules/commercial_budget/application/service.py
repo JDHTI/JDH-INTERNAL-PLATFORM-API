@@ -632,9 +632,10 @@ class BudgetService:
     # --- sales copy (daily job and by hand) ---
 
     async def refresh(self) -> Mapping[str, Any]:
-        """Copy the rep master and the sales: the current month, the previous one when not
-        closed, and up to ``backfill_months`` missing months of the history (the newest
-        first), from a year before the start."""
+        """Copy the rep master, the sales and the collection: the current month, the previous
+        one when not closed, and up to ``backfill_months`` missing months of the history (the
+        newest first), from a year before the start. A month copied before the collection was
+        (2026-12-17) counts as missing unless it is closed."""
 
         today = self._today()
         now = datetime.now(UTC)
@@ -643,18 +644,29 @@ class BudgetService:
         current = periods.period_of(today)
         previous = periods.shift(current, -1)
         loads = await self.repository.loads()
+        closed = {item.period for item in await self.repository.periods() if item.status == CLOSED}
         targets = [current]
-        if (await self.repository.period(previous)).status != CLOSED:
+        if previous not in closed:
             targets.append(previous)
         history = periods.months_between(periods.shift(self.start_period, -12), current)
-        missing = [month for month in reversed(history) if month not in loads]
+        missing = [
+            month
+            for month in reversed(history)
+            if month not in loads or (loads[month].collection is None and month not in closed)
+        ]
         targets += [month for month in missing if month not in targets][: self.backfill_months]
         done: dict[str, Any] = {}
         for month in targets:
             start, following = periods.bounds(month)
             sales = await self.warehouse.month(start, following)
-            load = await self.repository.replace_month(month, sales, datetime.now(UTC))
-            done[month] = {"clientes": load.customers, "lineas": load.lines, "venta": str(load.net)}
+            collections = await self.warehouse.collection(start, following)
+            load = await self.repository.replace_month(month, sales, datetime.now(UTC), collections)
+            done[month] = {
+                "clientes": load.customers,
+                "lineas": load.lines,
+                "venta": str(load.net),
+                "recaudo": str(load.collection),
+            }
         pending = [month for month in missing if month not in done]
         return {"vendedores": saved_reps, "meses": done, "pendientes": pending}
 

@@ -10,6 +10,7 @@ from app.modules.commercial_budget.domain.entities import (
     Budget,
     BudgetChange,
     BudgetPeriod,
+    CustomerCollection,
     CustomerMonth,
     HiddenRep,
     MonthLoad,
@@ -49,9 +50,12 @@ class ScopeResolver(Protocol):
 
 
 class SalesWarehouse(Protocol):
-    """The warehouse: a month of sales by customer branch, and the rep master."""
+    """The warehouse: a month of sales and of cash receipts by customer branch, and the rep
+    master."""
 
     async def month(self, start: date, following: date) -> list[CustomerMonth]: ...
+
+    async def collection(self, start: date, following: date) -> list[CustomerCollection]: ...
 
     async def reps(self) -> list[SalesRep]: ...
 
@@ -59,9 +63,13 @@ class SalesWarehouse(Protocol):
 class BudgetRepository(Protocol):
     """The platform's tables of the budget."""
 
-    # sales copied from the warehouse
+    # sales and collection copied from the warehouse
     async def replace_month(
-        self, period: str, sales: Sequence[CustomerMonth], now: datetime
+        self,
+        period: str,
+        sales: Sequence[CustomerMonth],
+        now: datetime,
+        collections: Sequence[CustomerCollection] = (),
     ) -> MonthLoad: ...
 
     async def loads(self) -> dict[str, MonthLoad]: ...

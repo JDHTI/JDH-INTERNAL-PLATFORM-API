@@ -45,7 +45,9 @@ _TEAM = PatternFill("solid", fgColor="D9E1F2")
 _REGIONAL = PatternFill("solid", fgColor="B4C6E7")
 _COMPANY = PatternFill("solid", fgColor="8EA9DB")
 _MONEY = "#,##0"
-_PCT = "0.0%"
+# Two decimals since 2026-12-17: with one, a group's margin did not match the weighting of
+# the rounded rows.
+_PCT = "0.00%"
 _COUNT = "#,##0"
 
 
@@ -66,11 +68,17 @@ def _decimal(value: Decimal | int | None) -> float | None:
     return None if value is None else float(value)
 
 
-def _derived(current: Figures, last_year: Figures, budget_sales, budget_margin) -> list[Any]:
+def _derived(
+    current: Figures, last_year: Figures, budget_sales, budget_margin, budget_collection
+) -> list[Any]:
     return [
         _decimal(rules.variation(budget_sales, last_year.net)),
         _decimal(rules.compliance(current.net, budget_sales)),
         _decimal(rules.margin_gap(current.margin, budget_margin)),
+        # The collection of the month and its compliance go last (2026-12-17), so the columns
+        # BI's template already had keep their place.
+        _decimal(current.collection),
+        _decimal(rules.compliance(current.collection, budget_collection)),
     ]
 
 
@@ -87,7 +95,13 @@ def _rep_line(row: RepRow) -> list[Any]:
         *_figures(row.average),
         *_figures(row.current),
         *(_decimal(values[name]) for name in BUDGET_FIELDS),
-        *_derived(row.current, row.last_year, values["budget_sales"], values["budget_margin"]),
+        *_derived(
+            row.current,
+            row.last_year,
+            values["budget_sales"],
+            values["budget_margin"],
+            values["budget_collection"],
+        ),
     ]
 
 
@@ -105,7 +119,13 @@ def _total_line(label: str, totals: Totals) -> list[Any]:
         _decimal(totals.budget_margin),
         _decimal(totals.budget_customers),
         _decimal(totals.budget_collection),
-        *_derived(totals.current, totals.last_year, totals.budget_sales, totals.budget_margin),
+        *_derived(
+            totals.current,
+            totals.last_year,
+            totals.budget_sales,
+            totals.budget_margin,
+            totals.budget_collection,
+        ),
     ]
 
 
@@ -126,7 +146,7 @@ def board_workbook(view: Any) -> bytes:
         (f"Promedio {previous}", 3),
         (_label(period), 3),
         (f"PPTO {_label(period)}", 4),
-        ("", 3),
+        ("", 5),
     ]
     header_one: list[Any] = []
     for title, span in groups:
@@ -147,6 +167,8 @@ def board_workbook(view: Any) -> bytes:
             "% VAR. VENTA LY",
             "% CUMPLIMIENTO",
             "MARGEN VS PPTO",
+            "$ RECAUDO",
+            "% CUMPL. RECAUDO",
         ]
     )
     for row_index in (2, 3):
@@ -187,8 +209,8 @@ def board_workbook(view: Any) -> bytes:
         for cell in sheet[index]:
             cell.fill = fill
             cell.font = Font(bold=True)
-    money = (6, 9, 12, 15, 18)
-    pct = (7, 10, 13, 16, 19, 20, 21)
+    money = (6, 9, 12, 15, 18, 22)
+    pct = (7, 10, 13, 16, 19, 20, 21, 23)
     count = (8, 11, 14, 17)
     for index in range(4, sheet.max_row + 1):
         for position in money:
@@ -197,7 +219,7 @@ def board_workbook(view: Any) -> bytes:
             sheet.cell(index, position).number_format = _PCT
         for position in count:
             sheet.cell(index, position).number_format = _COUNT
-    widths = [14, 18, 24, 10, 36] + [15, 10, 10] * 3 + [15, 10, 10, 15, 11, 11, 11]
+    widths = [14, 18, 24, 10, 36] + [15, 10, 10] * 3 + [15, 10, 10, 15, 11, 11, 11, 15, 11]
     for index, width in enumerate(widths, start=1):
         sheet.column_dimensions[get_column_letter(index)].width = width
     sheet.freeze_panes = "F4"
