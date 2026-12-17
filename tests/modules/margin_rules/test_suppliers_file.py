@@ -135,6 +135,8 @@ async def test_import_previews_then_applies(margin_service, margin_repository):
         [
             ["233 - FAMILIA SANCELA", 0.18, 0.13, 0.15, 0.18, None, None],
             ["999 - NO EXISTE", 0.18, 0.13, 0.15, 0.18, None, None],
+            # The template lists every supplier: a blank one is not loaded.
+            ["70 - BRINSA S.A.", None, None, None, None, None, None],
         ]
     )
     manager = person(MARGIN_MANAGER)
@@ -150,6 +152,7 @@ async def test_import_previews_then_applies(margin_service, margin_repository):
 
     assert applied.applied is True and applied.recompute.changed == 2
     assert margin_repository.stored_suppliers["233"].updated_by == MARGIN_MANAGER
+    assert "70" not in margin_repository.stored_suppliers
     again = await margin_service.import_suppliers(manager, "m.xlsx", content, apply=False)
     assert again.changes == [] and again.unchanged == 1
     with pytest.raises(Exception, match="gestiona"):

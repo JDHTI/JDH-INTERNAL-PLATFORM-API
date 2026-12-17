@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from contextlib import asynccontextmanager
 from dataclasses import replace
 from decimal import Decimal
 
@@ -43,6 +44,24 @@ class FakeMarginRepository:
         self.stored_exceptions: dict = {}
         self.history: list = []
         self.writes: list = []
+        self.live = True
+        self.locks = 0
+
+    @asynccontextmanager
+    async def exclusive(self):
+        self.locks += 1
+        yield
+
+    async def is_live(self):
+        return self.live
+
+    async def set_live(self, change):
+        self.live = True
+        self.history.append(change)
+
+    async def delete_supplier(self, code, change):
+        self.stored_suppliers.pop(code, None)
+        self.history.append(change)
 
     async def suppliers(self):
         return sorted(self.stored_suppliers.values(), key=lambda item: item.supplier_code)

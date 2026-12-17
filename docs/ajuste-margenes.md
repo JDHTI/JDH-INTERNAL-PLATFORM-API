@@ -34,9 +34,20 @@ están en [`docs/reglas/ajuste-margenes.md`](reglas/ajuste-margenes.md).
 | POST | `/exceptions` | manage | crea una excepción (409 si ya hay una igual activa) |
 | PUT | `/exceptions/{id}` | manage | cambia una excepción |
 | DELETE | `/exceptions/{id}` | manage | la desactiva (queda en el historial) |
+| POST | `/activate` | manage | enciende las reglas y recalcula (antes no se escribe ningún producto) |
 | POST | `/recompute` | manage | recalcula ya |
 
-Toda escritura responde `recompute: {products, changed, without_supplier}`.
+Toda escritura responde `recompute: {products, changed, without_supplier, applied}`. Mientras
+`overview.is_live` sea `false`, `applied` es `false` y `changed` dice cuántos cambiarían.
+
+## Puesta en marcha
+
+1. Desplegar (0133 copia los márgenes vigentes a `product_margins_before_0133`; las reglas
+   quedan apagadas en `margin_rule_state`).
+2. `POST /suppliers/import` con el libro Maestro Margen: simular, revisar, aplicar.
+3. Crear las excepciones.
+4. `POST /activate`. El antes y el después salen de cruzar `products` con
+   `product_margins_before_0133`. El downgrade de 0133 restaura los márgenes desde esa copia.
 
 ## Maestro de productos
 

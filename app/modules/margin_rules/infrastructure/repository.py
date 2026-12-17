@@ -2,12 +2,13 @@
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import AsyncIterator, Sequence
+from contextlib import asynccontextmanager
 from datetime import datetime
 from decimal import Decimal
 from uuid import UUID
 
-from sqlalchemy import bindparam, select, update
+from sqlalchemy import bindparam, delete, select, text, update
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.exc import IntegrityError
 
@@ -30,6 +31,7 @@ from app.modules.margin_rules.domain.entities import (
 from app.modules.margin_rules.infrastructure.models import (
     MarginExceptionModel,
     MarginRuleChangeModel,
+    MarginRuleStateModel,
     SupplierMarginModel,
 )
 
@@ -37,6 +39,8 @@ _DUPLICATE = "Ya hay una excepción activa con el mismo proveedor, tipo, valor y
 _CHUNK = 1000
 # ``margin_source`` of the margins the rules wrote.
 RULE_SOURCE = "regla"
+_LOCK = text("SELECT pg_advisory_lock(hashtext('margin_rules:recompute'))")
+_UNLOCK = text("SELECT pg_advisory_unlock(hashtext('margin_rules:recompute'))")
 
 
 def _supplier(model: SupplierMarginModel) -> SupplierMargin:
@@ -245,6 +249,47 @@ class SqlAlchemyMarginRulesRepository:
 
     async def log(self, change: RuleChange) -> None:
         async with self.database.session_factory() as session, session.begin():
+            session.add(_change_model(change))
+
+    @asynccontextmanager
+    async def exclusive(self) -> AsyncIterator[None]:
+        """A session-level advisory lock on its own connection: it serializes the recomputes
+        of the API and of the jobs worker while the reads and writes use other sessions."""
+
+        async with self.database.engine.connect() as connection:
+            await connection.execute(_LOCK)
+            await connection.commit()
+            try:
+                yield
+            finally:
+                await connection.execute(_UNLOCK)
+                await connection.commit()
+
+    async def is_live(self) -> bool:
+        async with self.database.session_factory() as session:
+            state = await session.get(MarginRuleStateModel, 1)
+        return bool(state and state.is_live)
+
+    async def set_live(self, change: RuleChange) -> None:
+        async with self.database.session_factory() as session, session.begin():
+            statement = insert(MarginRuleStateModel).values(
+                id=1, is_live=True, updated_by=change.actor, updated_at=change.at
+            )
+            await session.execute(
+                statement.on_conflict_do_update(
+                    index_elements=[MarginRuleStateModel.id],
+                    set_={"is_live": True, "updated_by": change.actor, "updated_at": change.at},
+                )
+            )
+            session.add(_change_model(change))
+
+    async def delete_supplier(self, supplier_code: str, change: RuleChange) -> None:
+        async with self.database.session_factory() as session, session.begin():
+            await session.execute(
+                delete(SupplierMarginModel).where(
+                    SupplierMarginModel.supplier_code == supplier_code
+                )
+            )
             session.add(_change_model(change))
 
     async def changes(self, limit: int = 50) -> list[RuleChange]:

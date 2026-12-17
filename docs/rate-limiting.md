@@ -348,6 +348,7 @@ Agregar una `Rule` en `app/core/rate_policy.py` y regenerar la tabla de abajo co
 | `GET` | `/v1/jobs/runs` | `read` |  |
 | `POST` | `/v1/jobs/{key}/run` | `strict` | Lanza una sincronización de maestros contra el datawarehouse |
 | `GET` | `/v1/margin-rules` | `read` |  |
+| `POST` | `/v1/margin-rules/activate` | `relaxed` |  |
 | `POST` | `/v1/margin-rules/exceptions` | `relaxed` |  |
 | `DELETE` | `/v1/margin-rules/exceptions/{exception_id}` | `relaxed` |  |
 | `PUT` | `/v1/margin-rules/exceptions/{exception_id}` | `relaxed` |  |

@@ -131,7 +131,7 @@ class MarginRulesService:
         exceptions = [item for item in await self.repository.exceptions() if item.is_active]
         rows = await self.repository.product_rows()
         names = await self.repository.supplier_names()
-        configured = {item.supplier_code for item in suppliers}
+        configured = {item.supplier_code for item in suppliers if item.is_configured}
         counts = Counter(
             item.key.supplier_code
             for item in rows
@@ -150,6 +150,7 @@ class MarginRulesService:
             unconfigured=unconfigured,
             changes=await self.repository.changes(),
             can_manage=await self.can_manage(principal),
+            is_live=await self.repository.is_live(),
         )
 
     async def scope_values(
@@ -178,7 +179,11 @@ class MarginRulesService:
         values: Mapping[str, object],
         note: str | None,
     ) -> tuple[SupplierMargin, RecomputeReport]:
-        """Set a supplier's four margins (blank or 0 clears one) and recompute."""
+        """Set a supplier's four margins (blank or 0 clears one) and recompute.
+
+        Every margin blank removes the supplier: its products are left without margin and
+        show in «Sin configurar».
+        """
 
         await self._require(principal, manage=True)
         code = _text(supplier_code)
@@ -207,12 +212,29 @@ class MarginRulesService:
             "proveedor",
             code,
             _supplier_dict(before) if before else None,
-            _supplier_dict(supplier),
+            _supplier_dict(supplier) if supplier.is_configured else None,
             principal.email,
             now,
         )
-        await self.repository.save_suppliers([supplier], [change])
+        if supplier.is_configured:
+            await self.repository.save_suppliers([supplier], [change])
+        else:
+            await self.repository.delete_supplier(code, change)
         return supplier, await self.recompute(principal.email)
+
+    async def activate(self, principal: Principal) -> RecomputeReport:
+        """Turn the rules on: from now on every recompute writes the products' margins.
+
+        Until then a recompute only reports what would change, so a deploy with no supplier
+        margins loaded never wipes the products' margins.
+        """
+
+        await self._require(principal, manage=True)
+        now = datetime.now(UTC)
+        await self.repository.set_live(
+            self._change("activacion", "reglas", None, {"is_live": True}, principal.email, now)
+        )
+        return await self.recompute(principal.email)
 
     async def import_suppliers(
         self, principal: Principal, filename: str | None, content: bytes, apply: bool
@@ -242,6 +264,9 @@ class MarginRulesService:
         for row in result.rows:
             if row.supplier_code not in names:
                 unknown.append(row.supplier_code)
+                continue
+            if not row.is_configured:
+                # The template lists every supplier: a blank row loads nothing.
                 continue
             after = replace(
                 row,
@@ -412,28 +437,40 @@ class MarginRulesService:
         return await self.recompute(principal.email)
 
     async def recompute(self, actor: str) -> RecomputeReport:
-        """Resolve every product's margins and write those that changed."""
+        """Resolve every product's margins and write those that changed.
 
-        suppliers = {item.supplier_code: item for item in await self.repository.suppliers()}
-        index = ExceptionIndex(await self.repository.exceptions())
-        rows = await self.repository.product_rows()
-        changed = []
-        without_supplier = 0
-        for item in rows:
-            supplier = suppliers.get(item.key.supplier_code or "")
-            if supplier is None and item.is_active:
-                without_supplier += 1
-            resolved = resolve(item.key, supplier, index.matches(item.key))
-            current_rules = item.rules or dict.fromkeys(PRODUCT_FIELDS)
-            if resolved.values != item.values or resolved.rules != current_rules:
-                changed.append((item.key.sku, resolved))
-        now = datetime.now(UTC)
-        if changed:
-            await self.repository.write_margins(changed, actor, now)
-        report = RecomputeReport(len(rows), len(changed), without_supplier)
-        await self.repository.log(
-            self._change("recalculo", "productos", None, asdict(report), actor, now)
-        )
+        One recompute at a time across processes (the API and the jobs worker): each reads the
+        rules after the previous one wrote, so an older result never overwrites a newer one.
+        Until the rules are live (:meth:`activate`) nothing is written; the report says what
+        would change. Only a recompute that changed something is logged.
+        """
+
+        async with self.repository.exclusive():
+            live = await self.repository.is_live()
+            suppliers = {
+                item.supplier_code: item
+                for item in await self.repository.suppliers()
+                if item.is_configured
+            }
+            index = ExceptionIndex(await self.repository.exceptions())
+            rows = await self.repository.product_rows()
+            changed = []
+            without_supplier = 0
+            for item in rows:
+                supplier = suppliers.get(item.key.supplier_code or "")
+                if supplier is None and item.is_active:
+                    without_supplier += 1
+                resolved = resolve(item.key, supplier, index.matches(item.key))
+                current_rules = item.rules or dict.fromkeys(PRODUCT_FIELDS)
+                if resolved.values != item.values or resolved.rules != current_rules:
+                    changed.append((item.key.sku, resolved))
+            now = datetime.now(UTC)
+            report = RecomputeReport(len(rows), len(changed), without_supplier, applied=live)
+            if live and changed:
+                await self.repository.write_margins(changed, actor, now)
+                await self.repository.log(
+                    self._change("recalculo", "productos", None, asdict(report), actor, now)
+                )
         return report
 
     @staticmethod

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
 from decimal import Decimal
 
 import pytest
@@ -175,6 +176,57 @@ async def test_update_exception_changes_margin(margin_service, margin_repository
     product = margins_of(margin_repository, "1")
     assert product.values["margin_wholesale"] == D("0.11")
     assert product.values["margin_list"] == D("0.18")
+
+
+async def test_nothing_is_written_until_the_rules_are_live(margin_service, margin_repository):
+    """Right after the deploy no supplier has margins: a recompute must not wipe them."""
+
+    margin_repository.live = False
+    first = margin_repository.products[0]
+    margins_row = replace(first, values={**first.values, "margin_list": D("0.30")})
+    margin_repository.products[0] = margins_row
+    manager = person(MARGIN_MANAGER)
+
+    _, report = await margin_service.set_supplier(manager, "233", FAMILIA, None)
+
+    # What would change is reported; nothing is written.
+    assert report.applied is False and report.changed == 2
+    assert margin_repository.writes == []
+    assert margins_of(margin_repository, "1") == margins_row
+    assert (await margin_service.recompute("sync")).applied is False
+    with pytest.raises(ForbiddenError):
+        await margin_service.activate(person(MARGIN_READER))
+
+    activated = await margin_service.activate(manager)
+
+    assert activated.applied is True and margin_repository.live is True
+    assert margins_of(margin_repository, "1").values["margin_list"] == D("0.18")
+    overview = await margin_service.overview(manager)
+    assert overview.is_live is True
+
+
+async def test_a_supplier_with_every_margin_blank_is_removed(margin_service, margin_repository):
+    manager = person(MARGIN_MANAGER)
+    await margin_service.set_supplier(manager, "233", FAMILIA, None)
+
+    _, report = await margin_service.set_supplier(manager, "233", {}, None)
+
+    assert "233" not in margin_repository.stored_suppliers
+    assert margins_of(margin_repository, "1").values["margin_list"] is None
+    overview = await margin_service.overview(manager)
+    assert "233" in {item.supplier_code for item in overview.unconfigured}
+    assert report.without_supplier == 4
+
+
+async def test_recompute_takes_the_lock_and_logs_only_changes(margin_service, margin_repository):
+    manager = person(MARGIN_MANAGER)
+    await margin_service.set_supplier(manager, "233", FAMILIA, None)
+    logged = len(margin_repository.history)
+
+    await margin_service.recompute("sync")
+
+    assert len(margin_repository.history) == logged
+    assert margin_repository.locks == 2
 
 
 async def test_overview_lists_unconfigured_suppliers(margin_service):

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Sequence
+from contextlib import AbstractAsyncContextManager
 from datetime import datetime
 from typing import Protocol
 from uuid import UUID
@@ -58,6 +59,18 @@ class MarginRulesRepository(Protocol):
         ...
 
     async def log(self, change: RuleChange) -> None: ...
+
+    def exclusive(self) -> AbstractAsyncContextManager[None]:
+        """Hold the recompute lock (one recompute at a time across processes)."""
+        ...
+
+    async def is_live(self) -> bool:
+        """Whether BI turned the rules on (until then no product is written)."""
+        ...
+
+    async def set_live(self, change: RuleChange) -> None: ...
+
+    async def delete_supplier(self, supplier_code: str, change: RuleChange) -> None: ...
 
     async def changes(self, limit: int = 50) -> list[RuleChange]: ...
 

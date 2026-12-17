@@ -69,9 +69,23 @@ def test_supplier_margin_only():
 
 
 def test_supplier_without_a_channel_value_leaves_it_empty():
-    result = run(product(), supplier(market=None), [])
-    assert result.values["margin_market"] is None
-    assert result.rules["margin_market"] is None
+    result = run(product(), supplier(may=None), [])
+    assert result.values["margin_wholesale"] is None
+    assert result.rules["margin_wholesale"] is None
+
+
+def test_market_without_value_takes_the_suppliers_food_not_an_exception():
+    rule = exception("categoria", "ASEO", "0.20")
+    result = run(product(), supplier(market=None), [rule])
+    assert result.values["margin_list"] == D("0.20")
+    assert result.values["margin_market"] == D("0.18")
+    assert result.rules["margin_market"] == "proveedor"
+
+
+def test_a_supplier_with_every_margin_blank_is_not_configured():
+    blank = supplier(food=None, may=None, mas=None, market=None)
+    result = run(product(), blank, [exception("categoria", "ASEO", "0.20")])
+    assert result.values == dict.fromkeys(FIELDS)
 
 
 def test_no_supplier_row_means_no_margin():

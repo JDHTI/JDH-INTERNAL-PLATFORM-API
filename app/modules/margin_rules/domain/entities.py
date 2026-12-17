@@ -59,14 +59,24 @@ class SupplierMargin:
     updated_by: str | None = None
     updated_at: datetime | None = None
 
+    @property
+    def is_configured(self) -> bool:
+        """A supplier with every margin blank counts as not configured."""
+
+        return any(
+            value is not None
+            for value in (self.food, self.mayoristas, self.masivo_food, self.market)
+        )
+
     def by_field(self) -> dict[str, Decimal | None]:
-        """The margins keyed by product column."""
+        """The margins keyed by product column. Market without its own takes Food Service:
+        the supplier's, never an exception's."""
 
         return {
             "margin_list": self.food,
             "margin_wholesale": self.mayoristas,
             "margin_mass_food": self.masivo_food,
-            MARKET_FIELD: self.market,
+            MARKET_FIELD: self.market if self.market is not None else self.food,
         }
 
 
@@ -151,12 +161,16 @@ class RuleChange:
 
 @dataclass(frozen=True)
 class RecomputeReport:
-    """What a recompute did: products read, products whose margins changed, and active
-    products whose supplier has no margins."""
+    """What a recompute did: products read, products whose margins changed (or would change,
+    while the rules are not live), and active products whose supplier has no margins.
+
+    ``applied`` is false until BI turns the rules on: nothing is written before that.
+    """
 
     products: int
     changed: int
     without_supplier: int
+    applied: bool = True
 
 
 @dataclass(frozen=True)
@@ -202,6 +216,8 @@ class MarginOverview:
     unconfigured: list[UnconfiguredSupplier]
     changes: list[RuleChange]
     can_manage: bool
+    # False until BI turns the rules on (after loading the suppliers): no product is written.
+    is_live: bool = False
 
 
 def supplier_code_from_label(text: object) -> str | None:

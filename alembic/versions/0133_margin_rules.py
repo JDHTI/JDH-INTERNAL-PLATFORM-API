@@ -4,6 +4,10 @@
 ``margin_exceptions`` the rules that replace it by SKU, group, subcategory or category. The
 engine writes each product's margins into its own columns, with the rule behind each one in
 ``products.margin_rules``. ``margin_rule_changes`` is their history.
+
+Nothing is written until BI turns the rules on (``margin_rule_state``), and the margins in force
+are copied to ``product_margins_before_0133``: the before/after for BI, and the downgrade puts
+them back.
 """
 
 from collections.abc import Sequence
@@ -88,12 +92,36 @@ def upgrade() -> None:
         sa.Column("at", _WHEN, nullable=False),
     )
     op.create_index("ix_margin_rule_changes_at", "margin_rule_changes", ["at"])
+    # Off until BI loads the suppliers and turns it on: no product margin is written before.
+    op.create_table(
+        "margin_rule_state",
+        sa.Column("id", sa.SmallInteger(), primary_key=True),
+        sa.Column("is_live", sa.Boolean(), nullable=False, server_default=sa.false()),
+        sa.Column("updated_by", sa.String(320), nullable=False),
+        sa.Column("updated_at", _WHEN, nullable=False),
+    )
     op.add_column("products", sa.Column("margin_rules", postgresql.JSONB(), nullable=True))
+    # The margins in force before the rules, to compare (before/after for BI) and to restore.
+    op.execute(
+        "CREATE TABLE product_margins_before_0133 AS "
+        "SELECT sku, margin_list, margin_wholesale, margin_mass_food, margin_market, "
+        "margin_source, margin_updated_by, margin_updated_at, now() AS copied_at FROM products"
+    )
+    op.execute("ALTER TABLE product_margins_before_0133 ADD PRIMARY KEY (sku)")
 
 
 def downgrade() -> None:
-    """Drop the margin rules; the products keep the margins last written."""
+    """Drop the margin rules and put back the margins in force before them."""
 
+    op.execute(
+        "UPDATE products p SET margin_list = b.margin_list, "
+        "margin_wholesale = b.margin_wholesale, margin_mass_food = b.margin_mass_food, "
+        "margin_market = b.margin_market, margin_source = b.margin_source, "
+        "margin_updated_by = b.margin_updated_by, margin_updated_at = b.margin_updated_at "
+        "FROM product_margins_before_0133 b WHERE b.sku = p.sku"
+    )
+    op.execute("DROP TABLE product_margins_before_0133")
+    op.drop_table("margin_rule_state")
     op.drop_column("products", "margin_rules")
     op.drop_index("ix_margin_rule_changes_at", table_name="margin_rule_changes")
     op.drop_table("margin_rule_changes")

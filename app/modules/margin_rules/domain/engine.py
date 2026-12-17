@@ -103,7 +103,7 @@ def resolve(
         ResolvedMargins: Values and rules keyed by product margin column.
     """
 
-    if supplier is None:
+    if supplier is None or not supplier.is_configured:
         return ResolvedMargins(dict.fromkeys(PRODUCT_FIELDS), dict.fromkeys(PRODUCT_FIELDS))
     base = supplier.by_field()
     values = dict(base)

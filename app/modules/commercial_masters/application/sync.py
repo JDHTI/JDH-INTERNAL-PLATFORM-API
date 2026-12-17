@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 from collections.abc import AsyncIterator, Callable, Mapping, Sequence
 from datetime import UTC, datetime
 from typing import Any, Protocol
@@ -10,6 +11,8 @@ from app.core.errors import InvalidInputError
 from app.modules.commercial_masters.application import mapping
 from app.modules.commercial_masters.domain.entities import SyncReport, clean_nit
 from app.modules.commercial_masters.domain.ports import MasterSyncRepository, WarehouseSource
+
+logger = logging.getLogger(__name__)
 
 MASTERS = (
     "commercial_suppliers",
@@ -140,9 +143,15 @@ class MasterSyncService:
                 await self.repository.touch_master_definition(slug, started)
             if name == "products" and self.margins is not None:
                 # A new product, or one whose supplier or group changed, takes its margins
-                # from the rules right away.
-                report = await self.margins.recompute("sync")
-                extra["margenes_actualizados"] = report.changed
+                # from the rules right away. A failure here does not fail the products copy,
+                # already written: the next change or copy recomputes.
+                try:
+                    report = await self.margins.recompute("sync")
+                except Exception:
+                    logger.exception("No se pudieron recalcular los márgenes tras la copia")
+                    extra["margenes_error"] = 1
+                else:
+                    extra["margenes_actualizados"] = report.changed
         return SyncReport(
             master=name,
             read=read,

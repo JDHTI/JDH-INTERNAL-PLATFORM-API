@@ -52,6 +52,8 @@ class RecomputeResponse(BaseModel):
     products: int
     changed: int
     without_supplier: int
+    # False until the rules are live: ``changed`` is what would change; nothing was written.
+    applied: bool
 
 
 class SupplierMarginResponse(BaseModel):
@@ -92,7 +94,7 @@ class UnconfiguredResponse(BaseModel):
 
 class ChangeResponse(BaseModel):
     id: UUID
-    entity: Literal["proveedor", "excepcion", "recalculo"]
+    entity: Literal["proveedor", "excepcion", "recalculo", "activacion"]
     ref: str
     before: dict[str, Any] | None
     after: dict[str, Any] | None
@@ -106,6 +108,8 @@ class OverviewResponse(BaseModel):
     unconfigured: list[UnconfiguredResponse]
     changes: list[ChangeResponse]
     can_manage: bool
+    # False until BI turns the rules on (POST /activate): no product margin is written before.
+    is_live: bool
 
 
 class SupplierRequest(BaseModel):
@@ -164,7 +168,10 @@ class ImportResponse(BaseModel):
 
 def _recompute(report: RecomputeReport) -> RecomputeResponse:
     return RecomputeResponse(
-        products=report.products, changed=report.changed, without_supplier=report.without_supplier
+        products=report.products,
+        changed=report.changed,
+        without_supplier=report.without_supplier,
+        applied=report.applied,
     )
 
 
@@ -267,6 +274,7 @@ async def overview(
         ],
         changes=[_change(item) for item in result.changes],
         can_manage=result.can_manage,
+        is_live=result.is_live,
     )
 
 
@@ -403,6 +411,22 @@ async def delete_exception(
     """The exception stays in the history; its products go back to the next rule."""
 
     return _recompute(await service.delete_exception(principal, exception_id))
+
+
+@router.post(
+    "/activate",
+    dependencies=[_GATE],
+    response_model=RecomputeResponse,
+    summary="Turn the rules on and write every product's margins",
+)
+@inject
+async def activate(
+    principal: Principal = _principal, service: MarginRulesService = _service
+) -> RecomputeResponse:
+    """``manage`` only. Until this call no product margin is written: load the suppliers
+    first (``/suppliers/import``), check the simulation, then turn the rules on."""
+
+    return _recompute(await service.activate(principal))
 
 
 @router.post(

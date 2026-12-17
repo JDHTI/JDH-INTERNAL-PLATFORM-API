@@ -74,6 +74,8 @@ async def test_write_margins_and_unconfigured(database) -> None:
     service = MarginRulesService(repository, ReadersAndManagers([MARGIN_MANAGER], []))
     manager = person(MARGIN_MANAGER)
     try:
+        await service.activate(manager)
+        assert await repository.is_live() is True
         await service.set_supplier(
             manager,
             code,
@@ -98,7 +100,10 @@ async def test_write_margins_and_unconfigured(database) -> None:
         assert products[skus[0]].margin_rules["margin_list"] == f"excepcion:{created.id}"
         assert products[skus[0]].margin_source == "regla"
         assert products[skus[1]].margin_list == Decimal("0.180000")
-        assert products[skus[1]].margin_market is None
+        # Market without its own value takes the supplier's Food Service.
+        assert products[skus[1]].margin_market == Decimal("0.180000")
+        # Read back from the database, nothing changes on a second recompute.
+        assert (await service.recompute("sync")).changed == 0
         # The supplier without margins loses the margin it had.
         assert products[skus[2]].margin_list is None
         overview = await service.overview(manager)

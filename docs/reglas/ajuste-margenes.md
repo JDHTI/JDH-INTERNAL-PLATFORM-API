@@ -19,10 +19,12 @@ principales, el Validador de pedidos, el Maestro de apoyos y la Liquidación de 
 - **Dónde aplica:** Ajuste de márgenes › Proveedores (tabla editable, plantilla y carga).
 - **Excepciones:**
   - El proveedor es el del maestro de productos (código del proveedor comercial).
-  - Un canal vacío deja ese margen vacío en sus productos. Masivo Food y Market Apartadó toman
-    después el de Food Service, como antes (ver
-    [Márgenes del producto](maestros.md#maestros-margenes-producto)).
-  - Market Apartadó solo sale del proveedor: ninguna excepción lo cambia.
+  - Un canal vacío deja ese margen vacío en sus productos; Masivo Food toma después el de Food
+    Service, como antes (ver [Márgenes del producto](maestros.md#maestros-margenes-producto)).
+  - Market Apartadó solo sale del proveedor: ninguna excepción lo cambia. Sin valor propio toma el
+    Food Service del proveedor, no el de una excepción.
+  - Un proveedor con los cuatro márgenes vacíos no cuenta como configurado: se quita y sus
+    productos pasan a «Sin configurar». En la plantilla, una fila vacía no se carga.
   - La plantilla tiene la forma de la hoja «Margen Proveedor» del libro Maestro Margen, así que el
     libro del área se sube tal cual. Se simula primero y solo al aplicar se escribe. La columna
     Margen Salsamentarias se ignora.
@@ -79,6 +81,19 @@ principales, el Validador de pedidos, el Maestro de apoyos y la Liquidación de 
   - Un producto sin proveedor en el maestro también sale aquí, sin código.
 - **Desde:** 2026-12-17.
 
+## Puesta en marcha de las reglas {#ajuste-activacion}
+
+- **Qué hace:** mientras BI no active las reglas, ningún margen de producto se escribe: cada
+  recálculo solo informa cuántos productos cambiarían. Así, al desplegar (sin proveedores cargados)
+  los márgenes vigentes no se pierden.
+- **Dónde aplica:** Ajuste de márgenes › Activar reglas.
+- **Excepciones:**
+  - El orden es: cargar la hoja «Margen Proveedor», revisar la simulación, activar. Al activar se
+    recalculan todos los productos.
+  - Los márgenes que había antes quedaron copiados al instalar el módulo, para comparar el antes y
+    el después y para volver atrás si hiciera falta.
+- **Desde:** 2026-12-17.
+
 ## Cuándo se recalcula {#ajuste-recalculo}
 
 - **Qué hace:** recalcula el margen de todos los productos, activos e inactivos, y escribe solo
@@ -88,8 +103,10 @@ principales, el Validador de pedidos, el Maestro de apoyos y la Liquidación de 
 - **Excepciones:**
   - Un producto nuevo, o uno al que el DWH le cambia el proveedor, el grupo o la categoría, toma
     su margen en la copia siguiente, sin que nadie lo cargue.
-  - Una copia vacía del DWH no recalcula.
-  - Cada cambio y cada recálculo quedan en el historial con quién y cuándo.
+  - Una copia vacía del DWH no recalcula. Si el recálculo falla, la copia de productos no se da
+    por fallida: el siguiente cambio o la siguiente copia recalculan.
+  - Se hace un recálculo a la vez, aunque lo pidan la copia y una persona al mismo tiempo.
+  - Cada cambio queda en el historial con quién y cuándo; un recálculo solo si cambió algo.
 - **Desde:** 2026-12-17.
 
 ## Quién ve y quién cambia {#ajuste-permisos}

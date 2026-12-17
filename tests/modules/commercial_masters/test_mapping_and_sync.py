@@ -288,6 +288,22 @@ async def test_recompute_after_products_sync() -> None:
     assert report.extra["margenes_actualizados"] == 1
 
 
+class FailingMargins:
+    async def recompute(self, actor):
+        raise RuntimeError("db caída")
+
+
+async def test_a_failed_recompute_does_not_fail_the_products_sync() -> None:
+    source = FakeSource(products=[products_page()])
+
+    (report,) = await MasterSyncService(source, FakeSyncRepository(), margins=FailingMargins()).run(
+        ["products"], apply=True
+    )
+
+    assert report.upserted == 1
+    assert report.extra["margenes_error"] == 1
+
+
 async def test_no_recompute_on_dry_run_or_empty_read() -> None:
     margins = FakeMargins()
 
