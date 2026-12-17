@@ -1,0 +1,124 @@
+"""What the margin rules are made of (Ajuste de márgenes, 2026-12-17).
+
+BI sets one margin per channel and commercial supplier, and exceptions by SKU, group,
+subcategory or category. The engine (:mod:`.engine`) turns them into each product's margins,
+which are written into the product's own margin columns: the quoter, the order validator, the
+lists, the supports and the settlements keep reading those columns.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from datetime import datetime
+from decimal import Decimal
+from uuid import UUID
+
+# Channels an exception may name; ``None`` on an exception means all three. Market Apartadó
+# only takes its supplier's margin: BI left it out of the exceptions.
+CHANNELS = ("food", "mayoristas", "masivo_food")
+CHANNEL_FIELDS = {
+    "food": "margin_list",
+    "mayoristas": "margin_wholesale",
+    "masivo_food": "margin_mass_food",
+}
+CHANNEL_LABELS = {
+    "food": "Food Service",
+    "mayoristas": "Mayoristas",
+    "masivo_food": "Masivo Food",
+}
+MARKET_FIELD = "margin_market"
+# Product margin columns the engine writes, in the master's order.
+PRODUCT_FIELDS = ("margin_list", "margin_wholesale", "margin_mass_food", MARKET_FIELD)
+
+# What an exception covers, from the most specific: a SKU, then group, subcategory, category.
+SCOPES = ("sku", "grupo", "subcategoria", "categoria")
+SCOPE_LABELS = {
+    "sku": "Referencia",
+    "grupo": "Grupo",
+    "subcategoria": "Subcategoría",
+    "categoria": "Categoría",
+}
+
+# ``rules`` values of :class:`ResolvedMargins`.
+SUPPLIER_RULE = "proveedor"
+EXCEPTION_RULE_PREFIX = "excepcion:"
+
+
+@dataclass(frozen=True)
+class SupplierMargin:
+    """The margins of a commercial supplier by channel (fractions, ``0.18`` = 18 %)."""
+
+    supplier_code: str
+    supplier_name: str | None
+    food: Decimal | None
+    mayoristas: Decimal | None
+    masivo_food: Decimal | None
+    market: Decimal | None
+    note: str | None = None
+    updated_by: str | None = None
+    updated_at: datetime | None = None
+
+    def by_field(self) -> dict[str, Decimal | None]:
+        """The margins keyed by product column."""
+
+        return {
+            "margin_list": self.food,
+            "margin_wholesale": self.mayoristas,
+            "margin_mass_food": self.masivo_food,
+            MARKET_FIELD: self.market,
+        }
+
+
+@dataclass(frozen=True)
+class MarginException:
+    """A margin that replaces the supplier's for some products.
+
+    ``supplier_code`` empty makes it general (any supplier); a ``sku`` exception always has
+    one. ``channel`` empty covers Food Service, Mayoristas and Masivo Food.
+    """
+
+    id: UUID
+    supplier_code: str | None
+    scope: str
+    value: str
+    channel: str | None
+    margin: Decimal
+    note: str | None
+    is_active: bool
+    created_by: str
+    created_at: datetime
+    updated_by: str
+    updated_at: datetime
+
+
+@dataclass(frozen=True)
+class ProductKey:
+    """What the rules read of a product."""
+
+    sku: str
+    supplier_code: str | None
+    category: str | None
+    subcategory: str | None
+    group: str | None
+
+
+@dataclass(frozen=True)
+class ResolvedMargins:
+    """A product's margins by column and the rule that gave each one.
+
+    ``rules`` holds ``"proveedor"``, ``"excepcion:<id>"`` or ``None`` (no margin).
+    """
+
+    values: dict[str, Decimal | None]
+    rules: dict[str, str | None]
+
+
+def supplier_code_from_label(text: object) -> str | None:
+    """``"1 - 3M COLOMBIA S.A."`` -> ``"1"``; ``" 443 "`` -> ``"443"``; blank -> ``None``."""
+
+    if text is None:
+        return None
+    if isinstance(text, float) and text.is_integer():
+        text = int(text)
+    code = str(text).split(" - ", 1)[0].strip()
+    return code or None
