@@ -569,18 +569,19 @@ PERCENT_METHODS = ("pct_costo", "pct_precio_lista")
 PRICE_TOLERANCE = Decimal("0.0001")
 
 
-def negotiated_price(
-    share: Decimal, authorized: Decimal | None, listed: Decimal | None
-) -> Decimal | None:
+def negotiated_price(share: Decimal, listed: Decimal | None) -> Decimal | None:
     """The supported (negotiated) price as a share of the cost, or ``None`` when unknown.
 
-    The price the support was negotiated for, as the settlement takes it: ``(cost − support) /
-    (1 − authorized minimum)`` when the support has JDH's authorized minimum margin, else the
-    list price minus the support. ``listed`` is the list price over the cost.
+    The list price minus the support (the suggested supported price), as the settlement takes
+    it. ``listed`` is the list price over the cost.
+
+    Until 2026-12-17 a support with JDH's authorized minimum used the minimum supported price,
+    ``(cost − support) / (1 − minimum)``: any price over it lost the support and any price under
+    it fell short of the minimum, so a line passed only at exactly that price (15118, Diversey,
+    PV-02635475). The minimum is JDH's margin floor (:func:`required_margin`), not the price the
+    supplier negotiated.
     """
 
-    if authorized is not None and authorized < ONE:
-        return (ONE - share) / (ONE - authorized)
     if listed is not None:
         return listed - share
     return None
@@ -623,7 +624,7 @@ def transferred_support(
     if full <= ZERO or margin >= ONE or method == GUARANTEED_METHOD:
         return full, None
     listed = ONE / (ONE - optimal) if optimal is not None and optimal < ONE else None
-    negotiated = negotiated_price(share, agreement.supported_margin_pct, listed)
+    negotiated = negotiated_price(share, listed)
     if negotiated is None or negotiated <= ZERO:
         return full, None
     sold = ONE / (ONE - margin)

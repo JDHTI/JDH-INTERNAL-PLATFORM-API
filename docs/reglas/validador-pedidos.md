@@ -178,8 +178,7 @@ liberación automática) o **informa** (solo muestra un dato).
   ```formula
   precio del pedido  = precio × (1 − descuento)   (venga el descuento en su campo o en el precio)
   precio lista       = costo / (1 − margen óptimo del producto para el cliente)
-  precio negociado   = (costo − $ apoyo) / (1 − mínimo autorizado JDH del apoyo)
-                       sin mínimo autorizado: precio lista − $ apoyo
+  precio negociado   = precio lista − $ apoyo   (el precio apoyado sugerido)
   apoyos en % (sobre el costo o el precio lista):
     no trasladado    = máx(0, precio del pedido − precio negociado) / precio lista
     % reconocido     = máx(0, % del apoyo − no trasladado)
@@ -194,8 +193,11 @@ liberación automática) o **informa** (solo muestra un dato).
     [Liquidación de apoyos](liquidacion-apoyos.md), así que lo que el validador reconoce es lo
     que después se le cobra al proveedor.
   - Un % Margen Garantizado cuenta completo: el proveedor garantiza su margen a cualquier precio.
-  - Sin precio negociado (el apoyo no trae mínimo autorizado y el producto no tiene margen
-    óptimo), el apoyo cuenta completo.
+  - El mínimo autorizado JDH del apoyo no cambia el precio negociado: es el piso de margen que la
+    línea debe alcanzar con el apoyo. Entre el precio apoyado mínimo y el sugerido el apoyo cuenta
+    completo.
+  - Sin precio negociado (el producto no tiene margen óptimo para el cliente), el apoyo cuenta
+    completo.
   - Un apoyo que se pierde sale como «Apoyo sin efecto» y la línea se decide por su margen.
   - Las actividades temporales tienen su propia regla:
     [Actividades temporales](validador-pedidos.md#validador-actividades-temporales).
@@ -206,10 +208,16 @@ liberación automática) o **informa** (solo muestra un dato).
   - Apoyo en valor con precio negociado de $14.800, vendido a $15.000: el apoyo de ese ítem se
     pierde.
   - PV-02633539, referencia 13953 (McCain): 24 % sobre el costo de $30.031 con mínimo autorizado
-    de 16,91 %. El precio negociado es $27.467,22; vendido a $27.467 sin descuento, cuenta
+    de 16,91 %. Vendido a $27.467 sin descuento, por debajo del precio negociado, cuenta
     completo y la línea queda en 16,91 %.
+  - PV-02635475, referencia 15118 (Diversey): $9.654,61 por unidad sobre el precio lista, costo
+    $47.812,49, Food Service 18 % y mínimo JDH 17 %. Precio lista $58.307,91, precio negociado
+    $48.653,30 y precio apoyado mínimo $45.973,35. Vendido a $48.421, el apoyo cuenta completo y
+    la línea queda en ≈21,6 %.
 - **Desde:** 2026-12-14 para los proveedores que liquidan completo. Desde 2026-12-15, decisión de
-  BI: los demás proveedores se validan por precio y no por el campo de descuento.
+  BI: los demás proveedores se validan por precio y no por el campo de descuento. Desde
+  2026-12-17, decisión de BI: el precio negociado es el sugerido también con mínimo JDH (antes
+  era el precio apoyado mínimo y la línea solo pasaba vendida exactamente a ese precio).
 
 ## Actividades temporales {#validador-actividades-temporales}
 

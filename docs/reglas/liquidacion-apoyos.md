@@ -162,8 +162,11 @@ proveedor y el costo de inventario facturado. Los tipos de apoyo y su alcance es
   % liquidado = máximo(0, % − máximo(0, descuento negociado − descuento otorgado))
   ```
 - **Excepciones:**
-  - Si el apoyo trae una Excepción margen mínimo autorizado JDH, el precio negociado es
-    (costo − apoyo negociado) / (1 − margen autorizado).
+  - Desde 2026-12-17 el precio negociado es el precio lista menos el apoyo también cuando el
+    apoyo trae una Excepción margen mínimo autorizado JDH: ese mínimo es el piso de margen de JDH,
+    no el precio que se negoció con el proveedor. Antes se tomaba (costo − apoyo negociado) /
+    (1 − margen autorizado), y el % se recortaba aunque el cliente hubiera recibido todo el
+    descuento.
   - El precio facturado es la venta neta de la línea dividida por su cantidad.
   - Una diferencia menor de 0,01 puntos es redondeo: se liquida el % completo.
   - Sin precio lista o sin precio facturado se liquida el % completo.

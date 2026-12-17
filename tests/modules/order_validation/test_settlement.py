@@ -60,7 +60,9 @@ def test_a_percent_support_counts_the_points_the_customer_got() -> None:
 
 
 def test_a_money_support_is_lost_above_the_negotiated_price() -> None:
-    # Net cost 90 on a cost of 100 with JDH's 10 % minimum: negotiated price = cost exactly.
+    # Net cost 90 on a cost of 100 with JDH's 10 % minimum. The negotiated price is the
+    # suggested supported price (2026-12-17): list 125 (20 % optimal) − 10 = 115. JDH's minimum
+    # is only the margin floor: at the cost (100) the line reaches 10 % with the support.
     net = agreement(
         calc_method="costo_neto",
         supplier_value=D("90"),
@@ -68,16 +70,57 @@ def test_a_money_support_is_lost_above_the_negotiated_price() -> None:
         supported_margin_pct=D("0.10"),
     )
 
-    at_price = decide(False, support=net, margin_pct=D("0"))
-    above = decide(False, support=net, margin_pct=D("0.10"))
+    at_minimum = decide(False, support=net, margin_pct=D("0"))
+    between = decide(False, support=net, margin_pct=D("0.10"))
+    above = decide(False, support=net, margin_pct=D("0.15"))
 
-    assert at_price.reason == "cumple_con_apoyo"
-    assert at_price.effective_margin_pct == D("0.100000")
+    assert at_minimum.reason == "cumple_con_apoyo"
+    assert at_minimum.effective_margin_pct == D("0.100000")
+    # Sold at 111,11, between the minimum and 115: the customer got the support.
+    assert between.reason == "cumple_con_apoyo"
+    assert between.effective_margin_pct == D("0.190000")
+    # Sold at 117,65, over 115: the support of the item is lost.
     assert above.checks[0].no_effect is True
     assert "se pierde el apoyo" in above.checks[0].detail
-    assert above.effective_margin_pct == D("0.100000")
+    assert above.effective_margin_pct == D("0.150000")
     # The full-value suppliers keep it.
-    assert decide(True, support=net, margin_pct=D("0.10")).effective_margin_pct == D("0.190000")
+    assert decide(True, support=net, margin_pct=D("0.15")).effective_margin_pct == D("0.235000")
+
+
+def test_15118_diversey_between_the_minimum_and_the_suggested_supported_price() -> None:
+    """PV-02635475 (2026-12-17): $9.654,61 per unit on the list price with JDH's 17 %; cost
+    $47.812,49, Food Service 18 %: list $58.307,91, suggested supported price $48.653,30,
+    minimum $45.973,35. Sold at $48.421 (1,65 % margin): the customer got the support."""
+
+    diversey = agreement(
+        calc_method="valor_precio_lista",
+        supplier_value=D("9654.61"),
+        dwh_unit_cost=D("47812.49"),
+        supported_margin_pct=D("0.17"),
+    )
+    food = ProductInfo("15118", {"margin_list": D("0.18")})
+
+    result = rules.decide(
+        line(sku="15118", unit_price=D("48421"), quantity=D("2"), margin_pct=D("0.016511")),
+        [diversey],
+        None,
+        food,
+        TODAY,
+        full_support=False,
+    )
+
+    assert result.reason == "cumple_con_apoyo"
+    assert result.effective_margin_pct > D("0.21")
+    # Over the suggested supported price ($48.653,30) the support is lost.
+    over = rules.decide(
+        line(sku="15118", unit_price=D("49500"), quantity=D("2"), margin_pct=D("0.0379")),
+        [diversey],
+        None,
+        food,
+        TODAY,
+        full_support=False,
+    )
+    assert over.reason == "no_cumple_acuerdo" and over.checks[0].no_effect is True
 
 
 def test_a_line_sold_less_than_a_peso_below_the_supported_price_meets_it() -> None:

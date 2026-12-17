@@ -173,6 +173,24 @@ def test_percent_on_cost_drops_by_the_discount_not_given() -> None:
     assert cut.amount == (D("183524") * cut.items[0].settled_pct * 2).quantize(D("0.01"))
 
 
+def test_the_negotiated_price_is_the_suggested_one_even_with_jdhs_minimum() -> None:
+    """2026-12-17: with JDH's authorized minimum the negotiated price is still the list price
+    minus the support; the minimum is only JDH's margin floor. 30 % on a list of 125 (cost
+    100): negotiated 87,50. Billed at 87,50 the customer got the 30 %."""
+
+    thirty = support(
+        calc_method="pct_precio_lista",
+        supplier_value=D("0.30"),
+        supported_margin_pct=D("0.17"),
+        value_unit=None,
+    )
+
+    assert rules.settled_percent(thirty, D("100"), D("125"), D("87.50")) == (D("0.30"), D("0"))
+    # Billed at 90 the customer got 28 %: the supplier pays 28 %.
+    settled, gap = rules.settled_percent(thirty, D("100"), D("125"), D("90"))
+    assert settled == D("0.2800") and gap == D("0.02")
+
+
 def test_copies_of_one_support_count_once_and_different_ones_add_up() -> None:
     group_copy = support(customer_nit="811000000", customer_group="SANCELA", group_wide=True)
     customer_copy = support(customer_nit="900973779", customer_group="SANCELA", group_wide=True)
