@@ -20,6 +20,7 @@ from app.modules.commercial_budget.domain import rules
 from app.modules.commercial_budget.domain.entities import CLOSED, FILE, MANUAL, NO_REP, OPEN
 from app.modules.commercial_budget.domain.entities import Snapshot as Picture
 from app.modules.commercial_budget.infrastructure.models import (
+    CollectionMonthCustomerModel,
     SalesBudgetChangeModel,
     SalesBudgetModel,
     SalesBudgetPeriodModel,
@@ -30,7 +31,7 @@ from app.modules.commercial_budget.infrastructure.models import (
 )
 from app.modules.commercial_budget.infrastructure.repository import SqlAlchemyBudgetRepository
 from app.modules.commercial_masters.infrastructure.models import CustomerModel
-from tests.modules.commercial_budget.fakes import rep, sold
+from tests.modules.commercial_budget.fakes import paid, rep, sold
 
 pytestmark = pytest.mark.skipif(
     not os.getenv("COMMERCIAL_BUDGET_TEST_DATABASE_URL"),
@@ -76,6 +77,7 @@ async def repository():
                 delete(CustomerModel).where(CustomerModel.cliente_key.like("bit-%"))
             )
             for model in (
+                CollectionMonthCustomerModel,
                 SalesMonthCustomerModel,
                 SalesMonthLoadModel,
                 SalesBudgetModel,
@@ -86,6 +88,25 @@ async def repository():
             ):
                 await session.execute(delete(model).where(model.period.in_([PERIOD, BEFORE])))
         await database.dispose()
+
+
+async def test_the_collection_is_grouped_with_the_sales_by_current_rep(repository) -> None:
+    load = await repository.replace_month(
+        PERIOD,
+        [sold(C1, "10", "8")],
+        NOW,
+        # C2 pays with no sale in the month; NOBODY has no rep.
+        [paid(C1, "6"), paid(C2, "9", 2), paid(NOBODY, "1")],
+    )
+    assert load.collection == D(16)
+    assert (await repository.loads())[PERIOD].collection == D(16)
+
+    months = {(item.period, item.code): item for item in await repository.rep_months([PERIOD])}
+
+    assert months[(PERIOD, "101")].collection == D(6)
+    assert months[(PERIOD, "102")].net == 0 and months[(PERIOD, "102")].collection == D(9)
+    assert months[(PERIOD, "102")].customers == 0
+    assert months[(PERIOD, NO_REP)].collection == D(1)
 
 
 async def test_months_budgets_close_and_reopen(repository) -> None:

@@ -109,31 +109,75 @@ Las cifras se comprobaron contra la plantilla de septiembre de 2026: los totales
   presupuesto (columna de referencia VENTA MISMO MES AÑO ANTERIOR).
 - **Desde:** 2026-11-26.
 
+## Recaudo del mes {#presupuesto-recaudo}
+
+- **Qué hace:** suma lo que entró en caja de los clientes de cada vendedor en el mes, hasta el
+  día anterior, y lo compara con el presupuesto de recaudo.
+- **Dónde aplica:** Presupuesto comercial › tablero (KPI de recaudo y columna de recaudo) y
+  descarga en Excel ($ RECAUDO y % CUMPL. RECAUDO, al final).
+- **Cálculo:**
+  ```formula
+  recaudo del mes = Σ valor recibido de los recibos de caja con fecha de recaudo dentro del mes
+  cumplimiento de recaudo = recaudo del mes / presupuesto de recaudo
+  ```
+- **Excepciones:**
+  - Cuenta el valor recibido del recibo, no lo aplicado a facturas: una consignación por
+    identificar cuenta desde que entra.
+  - No cuentan los recibos anulados. Un recibo pagado con dos medios cuenta una vez.
+  - El recibo va al **vendedor actual** de la sucursal, igual que la venta. Los recibos de
+    clientes sin vendedor (cajas de Administración, consignaciones por identificar) van a «Sin
+    vendedor asignado»: en diciembre de 2026 fueron el 13 %.
+  - Un vendedor puede tener recaudo sin venta en el mes.
+  - Se copia con la venta, en la misma tarea diaria. Los meses copiados antes del 2026-12-17 se
+    vuelven a copiar para traer su recaudo, salvo los cerrados, que quedan sin recaudo.
+  - Un mes cerrado guarda el recaudo de cada corte en su foto.
+- **Ejemplo:** recaudo de 640 millones contra un presupuesto de 800 millones: cumplimiento 80 %.
+- **Desde:** 2026-12-17.
+
 ## Cumplimiento, variación y margen contra presupuesto {#presupuesto-indicadores}
 
 - **Qué hace:** compara cada vendedor con su presupuesto y con el año anterior.
-- **Dónde aplica:** Presupuesto comercial › tablero (cumplimiento, % var. venta LY y margen
-  contra presupuesto).
+- **Dónde aplica:** Presupuesto comercial › tablero (cumplimiento, % var. venta LY, margen
+  contra presupuesto y KPI de margen, clientes y recaudo).
 - **Cálculo:**
   ```formula
   cumplimiento = venta del mes / presupuesto de venta
   % var. venta LY = presupuesto de venta / venta del mismo mes del año anterior − 1
   margen contra presupuesto = margen real − presupuesto de margen   (0,01 = un punto)
+  cumplimiento de margen = margen real / presupuesto de margen
+  cumplimiento de clientes = clientes con compra / presupuesto de clientes
+  desfase de clientes = clientes con compra − presupuesto de clientes
   ```
 - **Excepciones:**
   - Sin presupuesto de venta (vacío o 0) no hay cumplimiento ni variación.
   - Sin venta del año anterior no hay variación.
   - Sin margen real o sin presupuesto de margen no hay diferencia de margen.
+  - Cada cumplimiento necesita su presupuesto: sin él (vacío o 0) no hay cumplimiento.
   - El cumplimiento compara la venta acumulada del mes con el presupuesto del mes completo: el
     tablero no prorratea por días hábiles ni proyecta el cierre del mes.
 - **Ejemplo:** presupuesto de 120 millones, venta del mismo mes del año anterior de 100 millones
-  y venta a la fecha de 90 millones: variación 20 % y cumplimiento 75 %.
-- **Desde:** 2026-11-26.
+  y venta a la fecha de 90 millones: variación 20 % y cumplimiento 75 %. Margen de 16,20 % con
+  presupuesto de 17,00 %: −0,80 puntos y cumplimiento de margen 95,29 %.
+- **Desde:** 2026-11-26. Cumplimiento de margen, clientes y recaudo desde 2026-12-17.
+
+## Precisión de las cifras {#presupuesto-precision}
+
+- **Qué hace:** los márgenes, cumplimientos y variaciones se calculan con seis decimales de la
+  fracción y se muestran con **dos decimales** (16,46 %, −0,80 pts).
+- **Dónde aplica:** Presupuesto comercial › tablero, KPI, descarga en Excel y plantilla.
+- **Excepciones:**
+  - Hasta el 2026-12-16 se mostraba un decimal. Con un decimal, el margen de una regional no
+    cuadraba al ponderar los márgenes ya redondeados de sus equipos: en diciembre de 2026,
+    Centro mostraba 16,5 % y el ponderado de sus equipos redondeados daba 16,49 %. El cálculo
+    del servidor era el mismo (16,4601 % en los dos casos); la diferencia era solo de
+    presentación.
+  - Los pesos se muestran sin decimales.
+- **Desde:** 2026-12-17.
 
 ## Totales por equipo, regional, unidad y compañía {#presupuesto-totales}
 
-- **Qué hace:** suma las filas de cada grupo como lo hace la plantilla de BI: venta, clientes y
-  presupuestos se suman; los márgenes se ponderan.
+- **Qué hace:** suma las filas de cada grupo como lo hace la plantilla de BI: venta, clientes,
+  recaudo y presupuestos se suman; los márgenes se ponderan.
 - **Dónde aplica:** Presupuesto comercial › tablero (KPI, subtotales regional › equipo ›
   vendedor y grupos) y descarga en Excel.
 - **Cálculo:**

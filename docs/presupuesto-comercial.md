@@ -39,9 +39,11 @@ Comprobadas contra la plantilla de BI de septiembre de 2026 (piloto en el DWH, 2
 | Promedio 3 meses | los tres meses anteriores (septiembre: junio, julio y agosto). Es el promedio simple de venta, margen y clientes de los meses en que el vendedor vendió, como el `PROMEDIO` de Excel, que salta las celdas vacías |
 | Mismo mes año anterior | la venta, el margen y los clientes de ese mes |
 | % var. venta LY | presupuesto de venta / venta del mismo mes del año anterior − 1 |
-| Cumplimiento | venta / presupuesto de venta |
+| Cumplimiento | venta / presupuesto de venta. Desde 2026-12-17 también margen / ppto de margen (`margin_compliance`), clientes / ppto de clientes (`customers_compliance`) y recaudo / ppto de recaudo (`collection_compliance`, con `collection_gap` = recaudo − ppto) |
 | Margen contra ppto | margen − presupuesto de margen (fracción: 0,01 = un punto) |
-| Totales (equipo, regional, unidad, compañía) | venta, clientes y presupuestos se suman. El margen real se pondera por venta y el presupuestado por presupuesto (`SUMAPRODUCTO`), como la plantilla |
+| Recaudo (2026-12-17) | `sum(valor_recibo)` de `consumo.recaudos` por `fecha_recaudo`, sin anulados y una fila por recibo (`es_primer_medio`). Va al vendedor actual de la sucursal, como la venta. Se copia con la venta a `collection_month_customers` (migración 0132); `sales_month_loads.collection` nulo = mes copiado antes, que la tarea vuelve a copiar salvo que esté cerrado |
+| Totales (equipo, regional, unidad, compañía) | venta, clientes, recaudo y presupuestos se suman. El margen real se pondera por venta y el presupuestado por presupuesto (`SUMAPRODUCTO`), como la plantilla |
+| Precisión | las fracciones se guardan con 6 decimales; la pantalla y el Excel muestran 2 (`0.00%`) desde 2026-12-17 |
 
 - **De quién es una venta:** del **vendedor actual** de la sucursal del cliente (`consumo.clientes.cod_vendedor`, copiado a diario a `customers.salesperson_code`). El equipo, la regional y la unidad de negocio salen del maestro de vendedores (`consumo.vendedores`).
   - La venta de un cliente sin vendedor, o que no está en el maestro de clientes, va a «Sin vendedor asignado». Se muestra aparte, nunca se esconde.

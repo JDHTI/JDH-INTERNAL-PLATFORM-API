@@ -3,6 +3,8 @@
 - ``sales_month_customers``: a month of sales by customer branch, copied from
   ``consumo.ventas`` (net sale, cost and lines); ``sales_month_loads`` says which months were
   copied and when.
+- ``collection_month_customers``: a month of cash receipts by customer branch, copied from
+  ``consumo.recaudos`` with the sales (migration 0132).
 - ``sales_reps``: the rep master (``consumo.vendedores``), copied daily.
 - ``sales_budget_periods``: a month of the budget, open or closed.
 - ``sales_budgets``: a rep's budget in a month, every field optional; ``sales_budget_changes``
@@ -55,8 +57,20 @@ class SalesMonthCustomerModel(Base):
     lines: Mapped[int] = mapped_column(Integer, nullable=False)
 
 
+class CollectionMonthCustomerModel(Base):
+    """A customer branch's cash receipts of one month (migration 0132)."""
+
+    __tablename__ = "collection_month_customers"
+
+    period: Mapped[str] = mapped_column(String(7), primary_key=True)
+    customer_key: Mapped[str] = mapped_column(Text, primary_key=True)
+    amount: Mapped[Decimal] = mapped_column(_MONEY, nullable=False)
+    receipts: Mapped[int] = mapped_column(Integer, nullable=False)
+
+
 class SalesMonthLoadModel(Base):
-    """A month copied from the warehouse."""
+    """A month copied from the warehouse. ``collection`` is ``NULL`` for a month copied before
+    the collection was (0132): the next copy brings it."""
 
     __tablename__ = "sales_month_loads"
 
@@ -65,6 +79,7 @@ class SalesMonthLoadModel(Base):
     customers: Mapped[int] = mapped_column(Integer, nullable=False)
     lines: Mapped[int] = mapped_column(Integer, nullable=False)
     net: Mapped[Decimal] = mapped_column(_MONEY, nullable=False)
+    collection: Mapped[Decimal | None] = mapped_column(_MONEY)
 
 
 class SalesRepModel(Base):
@@ -168,6 +183,10 @@ class SalesBudgetSnapshotRepModel(Base):
     budget_margin: Mapped[Decimal | None] = mapped_column(_RATIO)
     budget_customers: Mapped[int | None] = mapped_column(Integer)
     budget_collection: Mapped[Decimal | None] = mapped_column(_MONEY)
+    # The collection of each cut (0132); ``NULL`` in a month closed before.
+    current_collection: Mapped[Decimal | None] = mapped_column(_MONEY)
+    average_collection: Mapped[Decimal | None] = mapped_column(_MONEY)
+    last_year_collection: Mapped[Decimal | None] = mapped_column(_MONEY)
 
 
 class SalesBudgetSnapshotCustomerModel(Base):
@@ -236,6 +255,7 @@ class VendorMasterTeamModel(Base):
 
 
 __all__ = [
+    "CollectionMonthCustomerModel",
     "VendorMasterTeamModel",
     "SalesBudgetChangeModel",
     "SalesBudgetModel",
