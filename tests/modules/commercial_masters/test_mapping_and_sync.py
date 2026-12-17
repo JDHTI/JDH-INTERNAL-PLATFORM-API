@@ -13,6 +13,7 @@ from app.modules.commercial_masters.domain.entities import clean_nit
 from app.modules.commercial_masters.domain.margins import LIQUOR_TAX_FIELDS, MARGIN_FIELDS
 from app.modules.commercial_masters.infrastructure.models import ProductModel
 from app.modules.commercial_masters.infrastructure.repository import _SYNC_TABLES
+from app.modules.margin_rules.domain.entities import RecomputeReport
 
 
 @pytest.mark.parametrize(
@@ -258,6 +259,49 @@ async def test_an_empty_warehouse_answer_never_deactivates_the_local_master() ->
 
     assert report.read == 0
     assert repository.deactivated == []
+
+
+class FakeMargins:
+    """Ajuste de márgenes: counts the recomputes after a products sync."""
+
+    def __init__(self) -> None:
+        self.calls: list[str] = []
+
+    async def recompute(self, actor):
+        self.calls.append(actor)
+        return RecomputeReport(products=2, changed=1, without_supplier=0)
+
+
+def products_page() -> list[dict]:
+    return [{"producto_key": "p1", "sku": "1", "estado": "A", "cod_proveedor": "233"}]
+
+
+async def test_recompute_after_products_sync() -> None:
+    margins = FakeMargins()
+    source = FakeSource(products=[products_page()])
+
+    (report,) = await MasterSyncService(source, FakeSyncRepository(), margins=margins).run(
+        ["products"], apply=True
+    )
+
+    assert margins.calls == ["sync"]
+    assert report.extra["margenes_actualizados"] == 1
+
+
+async def test_no_recompute_on_dry_run_or_empty_read() -> None:
+    margins = FakeMargins()
+
+    await MasterSyncService(
+        FakeSource(products=[products_page()]), FakeSyncRepository(), margins=margins
+    ).run(["products"], apply=False)
+    await MasterSyncService(FakeSource(), FakeSyncRepository(), margins=margins).run(
+        ["products"], apply=True
+    )
+    await MasterSyncService(
+        FakeSource(customers=[customers_page(2)]), FakeSyncRepository(), margins=margins
+    ).run(["customers"], apply=True)
+
+    assert margins.calls == []
 
 
 async def test_masters_run_in_dependency_order_and_commercial_suppliers_load_nits() -> None:
