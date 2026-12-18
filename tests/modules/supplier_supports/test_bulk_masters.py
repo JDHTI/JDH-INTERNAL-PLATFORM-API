@@ -39,6 +39,8 @@ def xlsx(header: list[str], *rows: list[object]) -> bytes:
 
 
 async def load(bulk, manager, content: bytes, **kwargs):
+    # Rows without NIT are global supports, confirmed here (see test_bulk_global).
+    kwargs.setdefault("confirm_global", True)
     return await bulk.load(manager, "apoyos.xlsx", content, supplier_code="233", **kwargs)
 
 

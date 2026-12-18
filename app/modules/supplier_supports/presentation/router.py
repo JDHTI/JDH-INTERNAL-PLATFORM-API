@@ -31,6 +31,7 @@ from app.modules.supplier_supports.application.service import (
     MAX_PAGE_SIZE,
     SupplierSupportService,
 )
+from app.modules.supplier_supports.domain import scope
 from app.modules.supplier_supports.domain.entities import (
     Conflict,
     Issue,
@@ -83,6 +84,32 @@ State = Literal["vigente", "vencido", "programado", "inactivo", "anulado"]
 ValidityFilter = Literal["vigente", "vencido", "programado", "por_vencer"]
 StateFilter = Literal["vigente", "vencido", "programado", "por_vencer", "inactivo", "anulado"]
 OnOverlap = Literal["vencer_anterior", "anular_anterior"]
+CustomerScope = Literal[
+    "sucursal", "cliente", "grupo", "regional", "unidad_negocio", "canal", "global"
+]
+ProductScope = Literal["referencia", "categoria", "portafolio"]
+_CONFIRM_GLOBAL = Field(
+    default=False,
+    description="The person confirmed a global support (no NIT or group, or no SKU or "
+    "category). Without it such a support is a 409 with `code` = `confirmar_apoyo_global` "
+    "and `global_supports` (2026-12-18)",
+)
+
+
+class _ScopeFilters(BaseModel):
+    """To whom and to what the supports are assigned (2026-12-18)."""
+
+    customer_scopes: list[CustomerScope] = Field(
+        default_factory=list,
+        description="Any of these (OR). Without a customer, a support matches each dimension "
+        "it has (regional, unidad_negocio, canal) or `global` with none: the four together are "
+        "the supports that belong to no customer",
+    )
+    product_scopes: list[ProductScope] = Field(default_factory=list)
+    is_global: bool | None = Field(
+        default=None,
+        description="Only the global supports (no customer or no reference), or only the others",
+    )
 
 
 class TierBody(BaseModel):
@@ -177,6 +204,7 @@ class SupportCreate(_SupportFields):
         "lists the supports crossed in `overlaps`",
     )
     overlap_reason: str | None = Field(default=None, max_length=500)
+    confirm_global: bool = _CONFIRM_GLOBAL
 
 
 class SupportBatch(BaseModel):
@@ -185,6 +213,7 @@ class SupportBatch(BaseModel):
     items: list[SupportCreate] = Field(min_length=1, max_length=MAX_BATCH)
     on_overlap: OnOverlap | None = None
     overlap_reason: str | None = Field(default=None, max_length=500)
+    confirm_global: bool = _CONFIRM_GLOBAL
 
 
 class CustomerBranchFilter(BaseModel):
@@ -201,7 +230,7 @@ class RetireItem(BaseModel):
     version: int | None = Field(default=None, ge=1)
 
 
-class RetireFilter(BaseModel):
+class RetireFilter(_ScopeFilters):
     """Every support a search matches (the body of ``/search`` without paging)."""
 
     match: Literal["all", "any"] = "all"
@@ -268,6 +297,8 @@ class SupportPatch(_SupportFields):
     tiers: list[TierBody] | None = Field(default=None, max_length=20)
     on_overlap: OnOverlap | None = None
     overlap_reason: str | None = Field(default=None, max_length=500)
+    # Only when the edit clears the NIT or the SKU of a support that was not global.
+    confirm_global: bool = _CONFIRM_GLOBAL
 
 
 class SupportVoid(BaseModel):
@@ -384,11 +415,23 @@ class SupportResponse(_SupportFields):
     source_key: str | None
     void_reason: str | None
     voided_at: datetime | None
+    # Audit (2026-12-18): who created and last changed it (email and, when the email is a
+    # platform user, the name) and when. ``last_origin`` says how (manual, carga...).
     created_by: str
     updated_by: str
+    created_by_name: str | None = None
+    updated_by_name: str | None = None
     version: int
     created_at: datetime
     updated_at: datetime
+    # To whom and to what it is assigned, for the chips (2026-12-18); `is_global` = no
+    # customer or no reference, `global_warning` says what it covers.
+    customer_scope: CustomerScope
+    customer_scope_label: str
+    product_scope: ProductScope
+    product_scope_label: str
+    is_global: bool
+    global_warning: str | None = None
 
 
 class SupportPageResponse(BaseModel):
@@ -400,7 +443,7 @@ class SupportPageResponse(BaseModel):
     size: int
 
 
-class SearchRequest(BaseModel):
+class SearchRequest(_ScopeFilters):
     """Dynamic filtering; ``GET /search/fields`` lists fields and operators."""
 
     match: Literal["all", "any"] = "all"
@@ -525,8 +568,17 @@ def _response(view: SupportView) -> SupportResponse:
     }
     for name in ("regionals", "business_units", "channels"):
         values[name] = list(values[name])
+    whom, what = scope.customer_scope(data), scope.product_scope(data)
     return SupportResponse(
         **values,
+        customer_scope=whom.kind,  # type: ignore[arg-type]
+        customer_scope_label=whom.label,
+        product_scope=what.kind,  # type: ignore[arg-type]
+        product_scope_label=what.label,
+        is_global=scope.is_global(data),
+        global_warning=scope.global_warning(data),
+        created_by_name=view.created_by_name,
+        updated_by_name=view.updated_by_name,
         id=support.id,
         commercial_supplier_id=data.commercial_supplier_id,
         supplier_code=view.supplier_code,
@@ -808,6 +860,7 @@ async def create_by_group(
         supplier_code=body.supplier_code,
         on_overlap=body.on_overlap,
         overlap_reason=body.overlap_reason,
+        confirm_global=body.confirm_global,
     )
     background.add_task(costs.refresh, [view.support.id for view in views])
     return [_response(view) for view in views]
@@ -828,7 +881,12 @@ async def create_support(
     service: SupplierSupportService = _service,
     costs: SupportCostService = _costs,
 ) -> SupportResponse:
-    """Create a support bound to a real supplier, product and client. Managers only."""
+    """Create a support bound to a real supplier, product and client. Managers only.
+
+    A global support (no NIT or group, or no SKU or category) needs ``confirm_global``: without
+    it, a 409 with ``code`` ``confirmar_apoyo_global`` and ``global_supports`` (what it covers),
+    for the confirmation modal. ``/preview`` already says ``is_global`` and ``global_warning``.
+    """
 
     view = await service.create(
         principal,
@@ -836,6 +894,7 @@ async def create_support(
         supplier_code=body.supplier_code,
         on_overlap=body.on_overlap,
         overlap_reason=body.overlap_reason,
+        confirm_global=body.confirm_global,
     )
     background.add_task(costs.refresh, [view.support.id])
     return _response(view)
@@ -886,6 +945,7 @@ async def create_supports(
         [(_data(item), item.supplier_code) for item in body.items],
         on_overlap=body.on_overlap,
         overlap_reason=body.overlap_reason,
+        confirm_global=body.confirm_global,
     )
     background.add_task(costs.refresh, [view.support.id for view in views])
     return [_response(view) for view in views]
@@ -1070,7 +1130,13 @@ async def update_support(
 ) -> SupportResponse:
     """Change only the fields sent. A stale ``version`` is a 409. Managers only."""
 
-    sent = body.model_fields_set - {"version", "supplier_code", "on_overlap", "overlap_reason"}
+    sent = body.model_fields_set - {
+        "version",
+        "supplier_code",
+        "on_overlap",
+        "overlap_reason",
+        "confirm_global",
+    }
     changes: dict[str, Any] = {name: getattr(body, name) for name in sent}
     if "tiers" in changes:
         changes["tiers"] = _tiers(body.tiers or [])
@@ -1082,6 +1148,7 @@ async def update_support(
         supplier_code=body.supplier_code,
         on_overlap=body.on_overlap,
         overlap_reason=body.overlap_reason,
+        confirm_global=body.confirm_global,
     )
     if sent & {"product_sku", "supplier_sku", "customer_nit"}:
         background.add_task(costs.refresh, [view.support.id])

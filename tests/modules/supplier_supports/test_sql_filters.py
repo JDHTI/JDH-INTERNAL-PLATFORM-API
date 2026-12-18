@@ -129,3 +129,31 @@ def test_conflicts_compare_supplier_sku_and_warehouse_and_skip_undated_or_unscop
 
     assert text.count("supplier_sku") >= 2 and text.count("warehouse") >= 2  # compared in the key
     assert "valid_from IS NOT NULL" in text and "customer_nit IS NOT NULL" in text
+
+
+def test_scope_filters_compile_to_the_scope_of_each_kind() -> None:
+    whom = repo.SqlAlchemySupportRepository._conditions(
+        filters.SearchSpec(
+            group=filters.parse_group(None),
+            q=None,
+            active_on=date(2026, 12, 18),
+            validity=None,
+            state=None,
+            needs_review=None,
+            has_issues=None,
+            has_conflicts=None,
+            effective_only=False,
+            include_voided=False,
+            sort=(),
+            page=1,
+            size=50,
+            customer_scopes=("regional", "global"),
+            product_scopes=("portafolio",),
+            is_global=True,
+        )
+    )
+    text = " ".join(str(condition.compile(dialect=postgresql.dialect())) for condition in whom)
+
+    assert "cardinality(supplier_supports.regionals)" in text
+    assert "supplier_supports.customer_nit IS NULL" in text
+    assert "supplier_supports.product_category" in text

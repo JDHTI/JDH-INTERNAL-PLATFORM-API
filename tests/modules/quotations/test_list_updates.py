@@ -289,3 +289,23 @@ async def test_refresh_keeps_the_new_prices_and_the_added_skus(service, lister, 
     assert by_sku["31000"].origin == "agregado"
     with pytest.raises(InvalidInputError, match="deja vacío su precio nuevo"):
         await service.remove_line(lister, quotation.id, refreshed.quotation.version, "2537")
+
+
+async def test_a_list_support_that_brings_no_money_is_listed_without_effect(
+    service, lister, supports
+) -> None:
+    supports.clients = {
+        NIT: CustomerScope(NIT, channels=WHOLESALE),
+        "800111222": CustomerScope("800111222", channels=WHOLESALE),
+    }
+    above_cost = agreement(
+        calc_method="costo_neto", supplier_value=Decimal("3100"), product_sku="2537"
+    )
+    supports.items += [above_cost]
+
+    detail = await service.create_list_update(lister, price_list_id="10U")
+
+    line = detail.lines[0]
+    [option] = line.support_options
+    assert option.reason == "Apoyo sin efecto" and not option.applied
+    assert line.support is None and "apoyo_sin_efecto" in line.problems

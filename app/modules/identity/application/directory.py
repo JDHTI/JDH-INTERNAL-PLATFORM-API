@@ -87,6 +87,19 @@ class UserDirectory:
         users = await self.repository.get_users_by_ids(user_ids)
         return {user.id: _directory_user(user) for user in users}
 
+    async def names_by_email(self, emails: Iterable[str]) -> dict[str, str]:
+        """The names of the users with these emails (lowercase email -> name), for audit
+        columns that keep who did something by email.
+
+        Args:
+            emails (Iterable[str]): Email addresses, any case.
+
+        Returns:
+            dict[str, str]: The names found, keyed by lowercase email.
+        """
+
+        return await self.repository.names_by_email(emails)
+
     async def active_emails(self) -> dict[str, UUID]:
         """Lowercase email -> id of every active user that has one.
 

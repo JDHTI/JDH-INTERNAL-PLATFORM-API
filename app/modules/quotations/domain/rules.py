@@ -470,6 +470,17 @@ def _target_floor(
     return base - agreement.supplier_value
 
 
+NO_EFFECT = "Apoyo sin efecto"
+
+
+def _without_effect(agreement: Agreement, share: Decimal) -> bool:
+    """A support with money that brings none today: a $ Costo Apoyado over today's cost, or a
+    value of 0 (2026-12-18, as the order validator's «Apoyo sin efecto»). A % Margen Garantizado
+    without the supplier's minimum is left out: at 0 it still guarantees its margin."""
+
+    return share <= ZERO and agreement.calc_method != GUARANTEED_METHOD
+
+
 def _no_floor(agreement: Agreement) -> str:
     """Why an exception sets no minimum on the line."""
 
@@ -561,6 +572,11 @@ def pick_support(
             share, how = share_of_cost(agreement, cost, product_target)
             if share is None:
                 candidates.append(_candidate(agreement, f"No se puede calcular: {how}"))
+            elif _without_effect(agreement, share):
+                # It brings no money today (BI, 2026-12-18): listed, never applied, so it
+                # does not keep a JDH exception out of the line.
+                candidates.append(_candidate(agreement, f"{NO_EFFECT}: {how}"))
+                problems.append(vocabulary.NO_EFFECT_SUPPORT)
             else:
                 money_supports.append((share, agreement, how))
         elif method in _TARGET_METHODS:
@@ -761,6 +777,17 @@ def pick_list_support(
                         None,
                     )
                 )
+                continue
+            if _without_effect(agreement, share):
+                # It brings no money today (2026-12-18): listed, never applied.
+                options.append(
+                    (
+                        replace(base, detail=f"Apoyo de {how}", amount=ZERO, reason=NO_EFFECT),
+                        agreement,
+                        None,
+                    )
+                )
+                problems.append(vocabulary.NO_EFFECT_SUPPORT)
                 continue
             amount = money(share * cost) if cost is not None else None
             required = target = _list_target(agreement, product_target)

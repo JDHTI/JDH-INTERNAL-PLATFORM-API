@@ -135,8 +135,9 @@ cambia cuando hay un apoyo.
   ```
 - **Excepciones:**
   - Si el costo apoyado queda por encima del costo de hoy, el apoyo vale 0: no sube el precio y
-    deja de contar hasta que el costo vuelva a subir. El maestro lo avisa y en el validador sale
-    como «Apoyo sin efecto», que nunca libera una línea.
+    deja de contar hasta que el costo vuelva a subir. El maestro lo avisa; en el validador sale
+    como «Apoyo sin efecto», que nunca libera una línea, y en el Cotizador y Actualización de
+    listas se lista como «Apoyo sin efecto» sin aplicarse.
   - Con una Excepción margen mínimo autorizado JDH, el precio mínimo es el costo apoyado llevado
     a ese margen.
 - **Ejemplo:** referencia 22506: costo apoyado 118.400 y precio apoyado sugerido 147.757, margen
@@ -361,9 +362,12 @@ cambia cuando hay un apoyo.
 - **Excepciones:**
   - El margen objetivo es el que trae el propio apoyo, si trae uno; si no, el margen óptimo del
     producto para el cliente o la lista. En un % Margen Garantizado siempre es el del producto.
-  - La Excepción margen mínimo autorizado JDH nunca es el margen objetivo: solo es piso.
-  - Sin dinero (Excepción margen JDH) el precio óptimo es el precio al margen objetivo, sin
-    restar nada.
+  - La Excepción margen mínimo autorizado JDH escrita dentro de un apoyo con dinero nunca es el
+    margen objetivo: solo es piso.
+  - Sin dinero (clase Excepción margen JDH) no se resta nada. Con el tipo Margen mínimo
+    autorizado el margen objetivo es la propia excepción, así que el precio óptimo es el mínimo;
+    con el tipo Precio mínimo autorizado el óptimo es el precio lista (ver
+    [Precio mínimo y óptimo según el apoyo](apoyos-proveedores.md#apoyo-precio-minimo-y-optimo-por-caso)).
   - Se redondea hacia arriba al peso entero. Un resultado de cero o menos no da precio.
 - **Ejemplo:** el de la regla [% Margen Garantizado](apoyos-proveedores.md#apoyo-margen-garantizado):
   59.440,47 − 6.749,41 = 52.691,06, precio óptimo 52.692.
@@ -392,6 +396,106 @@ cambia cuando hay un apoyo.
   11.728,40, precio mínimo 11.729.
 - **Desde:** 2026-11-17. Decisión de BI: reglas de apoyos v2. El % Margen Garantizado usa su
   margen como piso desde el 2026-11-23.
+
+## Precio mínimo y óptimo según el apoyo {#apoyo-precio-minimo-y-optimo-por-caso}
+
+- **Qué hace:** reúne en un solo lugar cómo salen el margen objetivo, el margen mínimo, el precio
+  mínimo y el precio óptimo de una línea. Depende de si la línea tiene apoyo del proveedor (con
+  dinero) y de si tiene una excepción de JDH (margen o precio autorizado). Es la misma cuenta del
+  Cotizador y de Actualización de listas.
+- **Dónde aplica:** Cotizador › margen objetivo, margen mínimo, precio mínimo y precio óptimo de
+  la línea; Actualización de listas › precios de cada apoyo y de la línea.
+- **Cálculo:**
+  ```formula
+  Reglas de todos los casos
+    costo = costo efectivo de la línea (con el incremento de la familia)
+    precio lista = costo / (1 − margen objetivo)
+    umbral = umbral de negociación
+    todos los precios se redondean hacia arriba al peso entero
+    precio óptimo = máximo(precio óptimo, precio mínimo)
+
+  1. Sin apoyo del proveedor y sin excepción JDH
+    margen objetivo = margen del producto para el cliente o la lista
+    margen mínimo = margen objetivo − umbral
+    precio mínimo = costo / (1 − margen mínimo)
+    precio óptimo = precio lista
+
+  2. Con apoyo del proveedor (dinero A por unidad), sin excepción JDH
+    margen objetivo = el que trae el apoyo; si no trae, el del producto
+    margen mínimo = margen objetivo − umbral
+    precio mínimo = (costo − A) / (1 − margen mínimo)
+    precio óptimo = precio lista − A
+
+  3. Con apoyo del proveedor y Excepción margen mínimo autorizado JDH (m) en el mismo apoyo
+    margen objetivo = el del producto
+    margen mínimo = m
+    precio mínimo = (costo − A) / (1 − m)
+    precio óptimo = precio lista − A
+
+  4. % Margen Garantizado g, con mínimo del proveedor s (el propio o el general)
+    A = costo × (g − s) / (1 − s)
+    margen objetivo = el del producto
+    margen mínimo = g; con Excepción margen mínimo autorizado JDH, esa
+    precio mínimo = (costo − A) / (1 − margen mínimo) = costo / (1 − s) sin excepción JDH
+    precio óptimo = precio lista − A
+
+  5. Sin apoyo del proveedor, con Excepción margen mínimo autorizado JDH (m)
+    margen objetivo = m
+    margen mínimo = m
+    precio mínimo = costo / (1 − m)
+    precio óptimo = precio mínimo
+
+  6. Sin apoyo del proveedor, con Precio mínimo autorizado JDH (P)
+    margen objetivo = el del producto
+    margen mínimo = 1 − costo / P
+    precio mínimo = P
+    precio óptimo = precio lista
+
+  7. Excepción margen JDH por categoría (c), con o sin apoyo
+    margen mínimo = c, en lugar del que daría el caso de la línea
+    precio mínimo = (costo − A) / (1 − c), con A = 0 sin apoyo
+    margen objetivo y precio óptimo = los del caso de la línea
+  ```
+- **Excepciones:**
+  - Las excepciones JDH sin dinero (casos 5 y 6) solo aplican si ningún apoyo con dinero cubre la
+    línea. Si hay uno, la línea toma el caso 2, 3 o 4 y la excepción queda como candidata («Hay un
+    apoyo con dinero»).
+  - En el caso 5 el margen objetivo es la propia excepción, así que el precio óptimo y el mínimo
+    son el mismo. En el caso 6 el óptimo se queda en el precio lista.
+  - En Actualización de listas se calculan los precios de cada apoyo de los clientes de la lista y
+    se aplica el que deja el precio mínimo más bajo. La excepción por categoría no aplica en las
+    listas.
+  - Mientras se vende un lote viejo más caro, el precio óptimo no baja del precio actual (ver
+    [Costos y márgenes](costos-y-margenes.md#lote-viejo-mas-caro)).
+  - Un apoyo con dinero que hoy no aporta nada ($ Costo Apoyado por encima del costo, o valor
+    0) es un «Apoyo sin efecto»: se lista en la línea con ese motivo y no se aplica. La línea se
+    calcula como si no estuviera, así que una excepción JDH de la misma línea sí aplica.
+  - Caso 6: el precio mínimo se calcula pasando el precio autorizado a margen, y puede quedar un
+    peso por encima del precio autorizado (1.151 en vez de 1.150) por el redondeo. Vender al
+    precio autorizado cumple.
+  - Caso 4 en Actualización de listas: la línea toma el margen garantizado como margen objetivo,
+    así que su precio óptimo puede salir más alto que el de la opción aplicada y el del
+    Cotizador (1.196 en vez de 1.150 en el ejemplo).
+  - Caso 5 en Actualización de listas: la opción de la excepción muestra el mínimo con el umbral
+    de negociación descontado, el punto menos que permite el umbral global (1.163 en el
+    ejemplo); la línea muestra el mínimo de la excepción (1.177).
+- **Parámetro:** {{parametro:umbral_negociacion}} y {{parametro:minimo_apoyado_proveedor}}
+  (Ajuste de criterios).
+- **Ejemplo:** costo 1.000, margen del producto 20 % y umbral de 1 punto (precio lista 1.250):
+  - caso 1: mínimo 1.000 / 0,81 = 1.235; óptimo 1.250;
+  - caso 2, 10 % sobre el costo (A = 100): mínimo 900 / 0,81 = 1.112; óptimo 1.250 − 100 = 1.150;
+  - caso 2, 10 % sobre el precio lista (A = 125): mínimo 875 / 0,81 = 1.081; óptimo 1.125;
+  - caso 3, 10 % sobre el costo con excepción JDH de 12 %: mínimo 900 / 0,88 = 1.023; óptimo
+    1.150;
+  - caso 4, margen garantizado 25 % y mínimo general 13 % (A = 137,93): mínimo 1.000 / 0,87 =
+    1.150; óptimo 1.250 − 137,93 = 1.113, que sube al mínimo: 1.150;
+  - caso 4 con excepción JDH de 10 %: mínimo 862,07 / 0,90 = 958; óptimo 1.113;
+  - caso 5, excepción de margen de 15 %: mínimo y óptimo 1.000 / 0,85 = 1.177;
+  - caso 6, precio mínimo autorizado 1.150: mínimo 1.150; óptimo 1.250;
+  - caso 7, categoría de 14 % sin apoyo: mínimo 1.000 / 0,86 = 1.163; óptimo 1.250.
+- **Desde:** 2026-12-18. Resumen validado contra el Cotizador y Actualización de listas; cada
+  caso rige desde la fecha de su propia regla. El apoyo sin efecto deja de excluir excepciones
+  JDH desde el 2026-12-18 (decisión de BI).
 
 ## Margen con apoyo y sin apoyo {#apoyo-margen-con-y-sin-apoyo}
 
@@ -486,6 +590,55 @@ cambia cuando hay un apoyo.
   de grupo valen para todo el grupo desde el 2026-11-20. La regional, el canal, la unidad de
   negocio y la bodega son parte de la llave de la carga masiva desde el 2026-12-16.
 
+## Apoyo global y su confirmación {#apoyo-global}
+
+- **Qué hace:** un apoyo sin cliente (sin NIT ni grupo empresarial) o sin referencia (sin SKU ni
+  categoría) es **global**: cubre a todos los clientes de su regional, canal o unidad de negocio
+  (o a todos), o todo el portafolio del proveedor. Para no crear uno por error, el maestro pide
+  confirmarlo antes de guardarlo, en el formulario y en la carga masiva.
+- **Dónde aplica:** Maestro de apoyos › nuevo apoyo, edición, apoyo por grupo empresarial y carga
+  masiva; Maestro de apoyos › chip de alcance y filtro de alcance.
+- **Cálculo:**
+  ```formula
+  global = sin NIT y sin grupo empresarial, o sin SKU y sin categoría
+  alcance de cliente = sucursal, cliente, grupo empresarial, regional, unidad de negocio, canal o global (todos)
+  alcance de producto = referencia, categoría o todo el portafolio
+  ```
+- **Excepciones:**
+  - Formulario: un apoyo global se guarda solo si la persona confirma en la ventana que muestra
+    a quién y a qué aplica. Sin confirmar, no se guarda nada.
+  - Edición: solo pide confirmación si el cambio vuelve global un apoyo que no lo era (se borró el
+    NIT o el SKU). Un apoyo que ya era global se edita sin preguntar.
+  - Carga masiva: la simulación cuenta y lista las filas que crean un apoyo global. Para cargar
+    el archivo hay que confirmarlas; sin confirmar, el archivo no se carga aunque no tenga errores.
+    Una fila que actualiza un apoyo existente no pregunta: su llave ya traía el cliente y la
+    referencia.
+  - Cada apoyo lleva una etiqueta con su alcance: «Global: todos los clientes», «Regional
+    ANTIOQUIA», «Canal RESTAURANTES», «Cliente 901555778», «Todo el portafolio del proveedor»,
+    etc. Un apoyo sin cliente con regional y canal muestra los dos.
+  - El filtro de alcance trae los apoyos que no pertenecen a un cliente (regional, unidad de
+    negocio, canal o global) o solo los globales, para auditarlos. Un apoyo sin cliente aparece en
+    cada dimensión que tiene.
+  - La Excepción margen JDH por categoría siempre lleva NIT y categoría: no es global.
+- **Ejemplo:** el 2026-12-16 se creó un Apoyo táctico de 32,82 % sobre el costo para la referencia
+  10360 con la regional ANTIOQUIA y sin NIT, por un error de digitación. Como apoyo global le dio
+  el 32,82 % a cualquier cliente de Antioquia, entre ellos BELISARIO MEDELLIN SAS, que no lo tenía.
+  Con esta regla el formulario habría avisado «Apoyo global, sin cliente: aplica a todos los
+  clientes de Regional ANTIOQUIA» antes de guardarlo.
+- **Desde:** 2026-12-18. Decisión de BI, después del apoyo de la referencia 10360.
+
+## Auditoría de un apoyo {#apoyo-auditoria}
+
+- **Qué hace:** cada apoyo muestra quién lo creó y cuándo, y quién lo cambió por última vez y
+  cuándo, con el nombre del usuario de la plataforma y su correo.
+- **Dónde aplica:** Maestro de apoyos › detalle del apoyo y tabla.
+- **Excepciones:**
+  - La hora es la del momento en que se guardó. El origen (manual, carga masiva, aprobación de una
+    solicitud) y el archivo de la carga salen con el registro.
+  - Si el correo no es de un usuario de la plataforma (una importación o una tarea programada),
+    se muestra solo el correo.
+- **Desde:** 2026-12-18. Decisión de BI.
+
 ## Jerarquía por cliente {#apoyo-jerarquia-cliente}
 
 - **Qué hace:** entre los apoyos que cubren una línea, el nivel de cliente más específico deja
@@ -515,7 +668,8 @@ cambia cuando hay un apoyo.
   - **Cotizador:** gana el que trae más dinero por unidad de costo; en empate, el que dura más (sin
     fecha fin cuenta como el que más). Una Excepción margen JDH solo aplica si ningún apoyo con
     dinero cubre la línea. Los demás se listan con el motivo («Otro apoyo trae más dinero», «Hay
-    un apoyo con dinero»).
+    un apoyo con dinero»). Un apoyo que hoy aporta $0 no cuenta como apoyo con dinero: se lista
+    como «Apoyo sin efecto» (desde el 2026-12-18).
   - **Actualización de listas:** se listan todos los apoyos de los clientes
     de la lista con su precio mínimo y su precio óptimo, y se aplica el que deja el precio mínimo
     más bajo. En empate, el de precio óptimo más bajo, luego el que trae más dinero y luego el

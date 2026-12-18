@@ -42,7 +42,10 @@ def client(service, attachments):
 @pytest.fixture
 def supports(client):
     return [
-        client.post(BASE, json={**NEW, "product_sku": sku, "customer_nit": None}).json()["id"]
+        client.post(
+            BASE,
+            json={**NEW, "product_sku": sku, "customer_nit": None, "confirm_global": True},
+        ).json()["id"]
         for sku in ("1128", "8749")
     ]
 

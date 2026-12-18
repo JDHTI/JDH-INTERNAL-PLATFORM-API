@@ -70,6 +70,7 @@ async def test_each_person_sees_the_supports_of_their_customers(scoped, repo) ->
                 customer_nit=None,
             ),
             supplier_code="233",
+            confirm_global=True,
         )
     ).support
     other = replace(mine, id=uuid4(), data=replace(mine.data, customer_nit="900999999"))

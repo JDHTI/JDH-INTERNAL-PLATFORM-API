@@ -150,7 +150,9 @@ async def base(service, manager):
     """The general guarantee of SKU 1128 (no customer): 18 % from a 13 % minimum."""
 
     return (
-        await service.create(manager, guarantee(customer_nit=None), supplier_code="233")
+        await service.create(
+            manager, guarantee(customer_nit=None), supplier_code="233", confirm_global=True
+        )
     ).support
 
 

@@ -60,6 +60,7 @@ async def test_a_crossing_support_is_refused_with_the_list(service, manager) -> 
         manager,
         tactic(kind="actividad_temporal", customer_nit=None),
         supplier_code="233",
+        confirm_global=True,
     )
     await service.create(manager, tactic(customer_nit="900430148"), supplier_code="233")
     await service.create(

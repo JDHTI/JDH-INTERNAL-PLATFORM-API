@@ -33,14 +33,16 @@ from app.modules.supplier_supports.application.profiles import (
 )
 from app.modules.supplier_supports.application.service import (
     SupplierSupportService,
+    global_item,
     missing_on_create,
 )
-from app.modules.supplier_supports.domain import fields, overlap, vocabulary
+from app.modules.supplier_supports.domain import fields, overlap, scope, vocabulary
 from app.modules.supplier_supports.domain.bulk import (
     CREATE,
     UNCHANGED,
     UPDATE,
     BulkReport,
+    GlobalRow,
     MissingSupport,
     PreviewRow,
     RowIssue,
@@ -393,6 +395,7 @@ class SupportBulkService:
         on_overlap: str | None = None,
         groups: bool = False,
         skip_invalid: bool = False,
+        confirm_global: bool = False,
     ) -> BulkReport:
         """The load's report (see :meth:`load_with_errors`), without the errors workbook: only
         a background load keeps it for download (``has_errors_file`` is false here)."""
@@ -410,6 +413,7 @@ class SupportBulkService:
             on_overlap=on_overlap,
             groups=groups,
             skip_invalid=skip_invalid,
+            confirm_global=confirm_global,
             errors_file=False,
         )
         return replace(report, has_errors_file=False)
@@ -429,6 +433,7 @@ class SupportBulkService:
         on_overlap: str | None = None,
         groups: bool = False,
         skip_invalid: bool = False,
+        confirm_global: bool = False,
         errors_file: bool = True,
     ) -> tuple[BulkReport, bytes | None]:
         """Check every row of the file and, with ``apply``, write them: all of them when none
@@ -460,6 +465,10 @@ class SupportBulkService:
                 row with one failing customer goes out whole). Without it the load is all or
                 nothing. With rows left out, ``expire_missing`` closes nothing: a row that
                 could not be read would look missing.
+            confirm_global (bool): The person confirmed the rows that create a global support
+                (no customer or no reference, 2026-12-18). Without it a file with such rows is
+                not written even with ``apply``: the report lists them (``global_rows``,
+                ``global_preview``) and says ``global_confirmation_required``.
             errors_file (bool): Also build the workbook of the rows with errors.
 
         A «Validación» column (the download with data) decides each row: Sí loads it, No
@@ -687,6 +696,15 @@ class SupportBulkService:
         }
         # All or nothing, unless ``skip_invalid`` and at least one row loads.
         blocked = bool(issues) and not (skip_invalid and bool(loading_rows))
+        # The rows that would create a global support (one entry per file row: a group row
+        # becomes one support per customer). An update keeps its key (customer and reference),
+        # so only a creation can be a new global support.
+        global_rows: dict[int, dict[str, Any]] = {}
+        for index, (action, _, item) in valid.items():
+            number = accepted[index].number
+            if action == CREATE and number not in global_rows and scope.is_global(item):
+                global_rows[number] = global_item(number, item)
+        needs_confirmation = bool(global_rows) and not confirm_global
         created: list[UUID] = []
         updated: list[UUID] = []
         expired: list[UUID] = []
@@ -697,7 +715,7 @@ class SupportBulkService:
         )
         costs: list[SupportCost] = []
         costs_missing = 0
-        if apply and not blocked and (writes or unchanged):
+        if apply and not blocked and not needs_confirmation and (writes or unchanged):
             # The cost of every support the file brings (created, updated or unchanged) is
             # part of the load: read from the DWH now and saved with the supports. Without
             # the DWH the load is not saved.
@@ -802,6 +820,11 @@ class SupportBulkService:
             excluded_rows=len(bad_rows) if skip_invalid and not blocked else 0,
             expire_missing_skipped=expire_missing and excluding,
             has_errors_file=bool(issues),
+            global_rows=len(global_rows),
+            global_preview=[
+                GlobalRow(**item) for item in list(global_rows.values())[:PREVIEW_ROWS]
+            ],
+            global_confirmation_required=needs_confirmation,
         )
         workbook = None
         if errors_file and issues and self.errors_writer is not None:
