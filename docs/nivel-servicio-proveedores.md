@@ -66,6 +66,19 @@ Rutas bajo `/api/v1/supplier-service-level`. Hay tres vistas, cada una con su cl
    - `incumplimiento`: solo para líneas `incumplida`;
    - `faltante`: solo para líneas con cantidad pendiente.
 
+7. **«AGOTADO» automático (2026-12-18).** Una línea con **cantidad de entrada > 0** y
+   **cantidad pendiente > 0** toma sola el motivo de faltante «AGOTADO».
+   - Lo pone el job `supplier-service-level-sync` en cada corrida, sobre toda la copia.
+     `shortage_by` es «Automático: entrada con pendiente».
+   - Se recalcula: si la línea deja de cumplir la regla (llegó el resto), el motivo automático
+     se quita.
+   - Nunca reemplaza un motivo de faltante puesto a mano. Si alguien lo cambia o lo quita a mano,
+     queda como de una persona y el job no lo vuelve a tocar.
+   - Una línea sin ninguna entrada (`sin_entrada`) no lo toma.
+   - Desactivar «AGOTADO» en el catálogo apaga la regla (los ya puestos se quedan).
+   - Nivel de servicio (pedidos de venta) lee estos motivos por producto + C.O. + mes; ver
+     `docs/nivel-servicio.md`.
+
 ### KPIs (`kpis` de `GET /lines` y `GET /orders`)
 
 | Tarjeta | Campos |

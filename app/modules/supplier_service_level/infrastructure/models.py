@@ -21,6 +21,7 @@ from sqlalchemy import (
     Text,
     UniqueConstraint,
     func,
+    text,
 )
 from sqlalchemy.dialects.postgresql import UUID
 from sqlalchemy.orm import Mapped, mapped_column
@@ -146,6 +147,10 @@ class SupplierSlLineMarkModel(Base):
     )
     shortage_by: Mapped[str | None] = mapped_column(String(320))
     shortage_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    # The shortage reason «AGOTADO» the job gives (2026-12-18): worked out again every run.
+    shortage_automatic: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=False, server_default=text("false")
+    )
     note: Mapped[str | None] = mapped_column(Text)
     note_by: Mapped[str | None] = mapped_column(String(320))
     note_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))

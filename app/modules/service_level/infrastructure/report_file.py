@@ -51,6 +51,7 @@ EXPORT_COLUMNS = (
     ("Observación", 30, None),
     ("ABCD producto", 9, None),
     ("ABCD cliente", 9, None),
+    ("MTS/MTO", 8, None),
 )
 _KPI_ROWS = (
     ("Pedidos", "orders", "orders_pending", "ns_orders"),

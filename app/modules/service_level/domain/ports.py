@@ -10,6 +10,12 @@ from typing import Any, Protocol
 from uuid import UUID
 
 from app.modules.identity.domain.principal import Principal
+from app.modules.service_level.domain.automatic import (
+    AutomaticCandidate,
+    SalesFrequency,
+    SupplyRun,
+    SupplyType,
+)
 from app.modules.service_level.domain.entities import (
     Classified,
     ClassRun,
@@ -42,6 +48,15 @@ class OrderLineSource(Protocol):
 
     async def lines(self, since: date, until: date) -> list[OrderLine]:
         """Every line of the orders fulfilled with an order date in the days."""
+        ...
+
+
+class SalesFrequencySource(Protocol):
+    """The sales of the warehouse, for the MTS / MTO types (2026-12-18)."""
+
+    async def frequencies(self, since: date, until: date) -> list[SalesFrequency]:
+        """Each product with sales in a C.O. in the days: its months with net sales and its
+        short description."""
         ...
 
 
@@ -134,12 +149,34 @@ class ServiceLevelRepository(Protocol):
         now: datetime,
     ) -> int: ...
 
-    async def assign_automatic_reason(
-        self, code: str, max_unit_value: Decimal, actor: str, now: datetime
-    ) -> int:
-        """Give the reason ``code`` to the pending lines without reason sold at most at
-        ``max_unit_value`` per unit; the lines that took it."""
+    # --- automatic reasons and MTS / MTO (2026-12-18) ---
+
+    async def automatic_candidates(
+        self, since: date, max_unit_value: Decimal
+    ) -> list[AutomaticCandidate]:
+        """The kept pending lines fulfilled since ``since`` without a reason given by a person:
+        with no reason or with an automatic one."""
         ...
+
+    async def supplier_reason_codes(self, since: date) -> dict[tuple[str, str, date], set[str]]:
+        """The reasons (codes) Nivel de servicio de proveedores has for each C.O., product and
+        month (first day) of the purchase orders fulfilled since ``since``."""
+        ...
+
+    async def apply_automatic(
+        self, changes: Mapping[str, tuple[str, str] | None], now: datetime
+    ) -> None:
+        """Line → (reason code, who) to give it automatically, or ``None`` to take the
+        automatic one away. A reason a person gave meanwhile is kept."""
+        ...
+
+    async def made_to_stock(self) -> set[tuple[str, str]]:
+        """The C.O. and product of every MTS product (the rest are MTO)."""
+        ...
+
+    async def replace_supply_types(self, items: Sequence[SupplyType], run: SupplyRun) -> None: ...
+
+    async def latest_supply_run(self) -> SupplyRun | None: ...
 
     # --- ABCD ---
 
@@ -220,6 +257,7 @@ __all__ = [
     "FilterChoices",
     "ModulePolicy",
     "OrderLineSource",
+    "SalesFrequencySource",
     "ServiceLevelRepository",
     "StoreResult",
 ]

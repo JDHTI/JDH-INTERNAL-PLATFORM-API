@@ -16,6 +16,14 @@ from zoneinfo import ZoneInfo
 from app.core.errors import ConflictError, InvalidInputError, NotFoundError
 from app.modules.identity.domain.principal import Principal
 from app.modules.service_level.application.access import ModuleAccess, ServiceLevelAccess
+from app.modules.service_level.domain.automatic import (
+    SUPPLY_MONTHS,
+    SupplyRun,
+    automatic_reason,
+    supply_counts,
+    supply_types,
+    supply_window,
+)
 from app.modules.service_level.domain.entities import (
     CLASS_KINDS,
     CLASSES,
@@ -25,7 +33,6 @@ from app.modules.service_level.domain.entities import (
     MAX_NOTE,
     MAX_REASON_NAME,
     MAX_RESPONSIBLE,
-    PROMOTIONAL_ACTOR,
     PROMOTIONAL_REASON,
     Bands,
     ClassRun,
@@ -53,6 +60,7 @@ from app.modules.service_level.domain.modules import PENDING_ORDERS
 from app.modules.service_level.domain.ports import (
     FilterChoices,
     OrderLineSource,
+    SalesFrequencySource,
     ServiceLevelRepository,
 )
 
@@ -178,6 +186,8 @@ class ServiceLevelService:
         report_writer: ReportWriter | None = None,
         promotional_reason: str | None = PROMOTIONAL_REASON,
         promotional_max_unit: Decimal = Decimal(1),
+        sales: SalesFrequencySource | None = None,
+        supply_months: int = SUPPLY_MONTHS,
     ) -> None:
         """Create the service.
 
@@ -194,6 +204,9 @@ class ServiceLevelService:
             backfill_months (int): Whole months of history the job copies per run.
             today (Callable[[], date]): Today in Bogotá.
             clock (Callable[[], datetime]): Now, in UTC.
+            sales (SalesFrequencySource | None): The warehouse's sales for the MTS / MTO types;
+                without it the types are never computed and the MTO rule does not apply.
+            supply_months (int): Closed months the sales frequency reads.
         """
 
         self.repository = repository
@@ -211,6 +224,8 @@ class ServiceLevelService:
         # own; ``None`` switches it off.
         self.promotional_reason = promotional_reason
         self.promotional_max_unit = promotional_max_unit
+        self.sales = sales
+        self.supply_months = supply_months
         self.today = today
         self.clock = clock
 
@@ -584,9 +599,13 @@ class ServiceLevelService:
         window = self.class_window()
         # A month of the ranking copied whole now changes what it read.
         refreshed = any(window[0] <= month <= window[1] for month in copied)
-        promotional = await self.mark_promotional()
         if run is None or (run.period_from, run.period_to) != window or refreshed:
             classes = (await self._classify(None)).counts
+        supply = await self.refresh_supply_types()
+        since = month_start(window_since)
+        if copied:
+            since = min(since, *copied)
+        automatic = await self.refresh_automatic_reasons(since)
         return SyncReport(
             min(start for start, _ in chunks),
             today,
@@ -597,26 +616,91 @@ class ServiceLevelService:
             classes=classes,
             months=tuple(month.strftime("%Y-%m") for month in copied),
             months_missing=len(pending_months) - len(copied),
-            promotional=promotional,
+            promotional=automatic.get(PROMOTIONAL_REASON, 0),
+            automatic=automatic,
+            supply_types=supply,
         ).as_dict()
 
-    async def mark_promotional(self) -> int:
-        """Give the reason «PROMOCIONAL» to every pending line sold at a unit value of at most
-        ``promotional_max_unit`` (the gifts and promotions SIESA prices at $0 or $1) that has
-        no reason yet (2026-12-07). A reason someone gave is never replaced.
+    # --- MTS / MTO and the automatic reasons (2026-12-18) ---
+
+    def supply_window(self) -> tuple[date, date]:
+        return supply_window(self.today(), self.supply_months)
+
+    async def refresh_supply_types(self, force: bool = False) -> dict[str, int] | None:
+        """Classify the products MTS / MTO again when the month changed (or ``force``).
+
+        An empty read of the sales keeps the types in force: a warehouse being rebuilt is not
+        every product without sales.
 
         Returns:
-            int: The lines that took it.
+            dict[str, int] | None: How many of each, when they were recomputed.
         """
 
-        if not self.promotional_reason:
-            return 0
-        return await self.repository.assign_automatic_reason(
-            self.promotional_reason,
-            self.promotional_max_unit,
-            PROMOTIONAL_ACTOR,
-            self.clock(),
+        if self.sales is None:
+            return None
+        since, until = self.supply_window()
+        run = await self.repository.latest_supply_run()
+        if not force and run is not None and (run.period_from, run.period_to) == (since, until):
+            return None
+        frequencies = await self.sales.frequencies(since, until)
+        if not frequencies:
+            logger.warning(
+                "service-level-sync: no sales read for %s..%s; MTS/MTO kept", since, until
+            )
+            return None
+        items = supply_types(frequencies, self.supply_months)
+        counts = supply_counts(items)
+        await self.repository.replace_supply_types(
+            items, SupplyRun(uuid4(), since, until, self.clock(), None, counts)
         )
+        return counts
+
+    async def refresh_automatic_reasons(self, since: date | None = None) -> dict[str, int]:
+        """Work out again the automatic reason of every pending line fulfilled since ``since``
+        (by default the start of the month of the job's window) that a person gave no reason.
+
+        The rules and their order are in :mod:`app.modules.service_level.domain.automatic`:
+        «PROMOCIONAL», then what Nivel de servicio de proveedores says of the product, C.O. and
+        month, then «PENDIENTE POR ENCARGO (MTO)». A line whose rule stopped holding loses its
+        automatic reason.
+
+        Returns:
+            dict[str, int]: Lines that took each reason (by code) and ``removed``.
+        """
+
+        if since is None:
+            since = month_start(self.today() - timedelta(days=self.sync_days - 1))
+        candidates = await self.repository.automatic_candidates(since, self.promotional_max_unit)
+        if not candidates:
+            return {}
+        active = {reason.code for reason in await self.repository.reasons()}
+        if not self.promotional_reason:
+            active.discard(PROMOTIONAL_REASON)
+        supplier = await self.repository.supplier_reason_codes(since)
+        # Until the types are computed once, no product counts as MTO.
+        classified = (
+            self.sales is not None and await self.repository.latest_supply_run() is not None
+        )
+        stock = await self.repository.made_to_stock() if classified else set()
+        changes: dict[str, tuple[str, str] | None] = {}
+        counts: dict[str, int] = {}
+        for item in candidates:
+            co = item.co or ""
+            chosen = automatic_reason(
+                item,
+                supplier.get((co, item.sku, item.month), set()),
+                classified and (co, item.sku) not in stock,
+                active,
+            )
+            code = chosen[0] if chosen else None
+            if code == item.current:
+                continue
+            changes[item.line_key] = chosen
+            key = code or "removed"
+            counts[key] = counts.get(key, 0) + 1
+        if changes:
+            await self.repository.apply_automatic(changes, self.clock())
+        return counts
 
 
 __all__ = [

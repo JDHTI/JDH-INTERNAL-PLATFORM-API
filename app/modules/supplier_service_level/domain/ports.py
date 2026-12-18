@@ -170,6 +170,13 @@ class SupplierServiceLevelRepository(Protocol):
         self, kind: str, keys: Sequence[str], reason_id: UUID | None, actor: str, now: datetime
     ) -> int: ...
 
+    async def refresh_automatic_shortage(
+        self, code: str, actor: str, now: datetime
+    ) -> tuple[int, int]:
+        """The shortage reason ``code`` on the lines with something entered and something
+        pending, worked out again (a person's is kept): lines that took it, that lost it."""
+        ...
+
     async def set_note(self, key: str, note: str | None, actor: str, now: datetime) -> None: ...
 
     async def set_correction(
