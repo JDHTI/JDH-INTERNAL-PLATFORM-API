@@ -872,6 +872,8 @@ class V1Container(containers.DeclarativeContainer):
         # The general «Mínimo apoyado por proveedor» of the Ajuste de criterios (2026-12-10).
         minimum=cost_settings_service,
         scope_options=providers.Factory(SqlAlchemyScopeOptions, database=database),
+        # Who created and changed each support, by name (audit, 2026-12-18).
+        people=user_directory,
     )
     supplier_support_request_repository = providers.Factory(
         SqlAlchemySupportRequestRepository, database=database

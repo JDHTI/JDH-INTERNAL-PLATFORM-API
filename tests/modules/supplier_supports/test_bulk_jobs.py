@@ -58,6 +58,8 @@ def options(**values) -> BulkOptions:
         expire_missing=False,
         on_overlap=None,
         groups=False,
+        # Their rows carry no NIT: confirmed global supports (2026-12-18).
+        confirm_global=True,
     )
     return BulkOptions(**{**base, **values})
 

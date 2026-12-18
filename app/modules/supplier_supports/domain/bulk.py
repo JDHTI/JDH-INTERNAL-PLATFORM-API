@@ -139,6 +139,19 @@ class MissingSupport:
 
 
 @dataclass(frozen=True)
+class GlobalRow:
+    """A row of the file that creates a global support (no customer or no reference,
+    2026-12-18): ``position`` is the file row; the scopes say what it covers."""
+
+    position: int
+    customer_scope: str
+    customer_scope_label: str
+    product_scope: str
+    product_scope_label: str
+    warning: str | None
+
+
+@dataclass(frozen=True)
 class BulkReport:
     """What a file would do (simulation) or did (``applied``).
 
@@ -197,3 +210,8 @@ class BulkReport:
     expire_missing_skipped: bool = False
     # Whether the rows with errors can be downloaded as a workbook (there are errors).
     has_errors_file: bool = False
+    # Rows that create a global support, the first ones listed; while not confirmed
+    # (``confirm_global``) the load is not written even with ``apply`` (2026-12-18).
+    global_rows: int = 0
+    global_preview: list[GlobalRow] = field(default_factory=list)
+    global_confirmation_required: bool = False

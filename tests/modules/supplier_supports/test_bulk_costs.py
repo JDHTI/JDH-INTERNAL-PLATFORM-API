@@ -73,6 +73,8 @@ def costed_bulk(service, profiles, warehouse) -> SupportBulkService:
 
 
 async def load(bulk, manager, content: str, **kwargs):
+    # Rows without NIT are global supports, confirmed here (see test_bulk_global).
+    kwargs.setdefault("confirm_global", True)
     return await bulk.load(
         manager, "apoyos.csv", content.encode("utf-8"), supplier_code="233", **kwargs
     )

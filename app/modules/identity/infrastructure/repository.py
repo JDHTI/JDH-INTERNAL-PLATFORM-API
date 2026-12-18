@@ -399,6 +399,27 @@ class IdentityRepository:
                 .limit(1)
             )
 
+    async def names_by_email(self, emails: Iterable[str]) -> dict[str, str]:
+        """Lowercase email -> name of the users with these emails, active or not.
+
+        Args:
+            emails (Iterable[str]): Email addresses, any case.
+
+        Returns:
+            dict[str, str]: The names found, keyed by lowercase email.
+        """
+
+        wanted = {email.strip().lower() for email in emails if email and email.strip()}
+        if not wanted:
+            return {}
+        async with self._session() as session:
+            rows = await session.execute(
+                select(func.lower(UserModel.email), UserModel.name).where(
+                    func.lower(UserModel.email).in_(wanted)
+                )
+            )
+            return {email: name for email, name in rows if name}
+
     async def active_user_emails(self) -> dict[str, UUID]:
         """Lowercase email -> id of every active user that has an email.
 

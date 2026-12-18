@@ -373,3 +373,10 @@ class SearchSpec:
     # The base search by business group (2026-11-23): the supports loaded for the whole group
     # (``group_wide``), by its name as people write it (case and spaces do not matter).
     business_groups: tuple[str, ...] = ()
+    # To whom and to what a support is assigned (2026-12-18, :mod:`..domain.scope`): any of
+    # these kinds (OR). A support without a customer matches each of its dimensions
+    # (regional, unidad_negocio, canal) or ``global`` with none.
+    customer_scopes: tuple[str, ...] = ()
+    product_scopes: tuple[str, ...] = ()
+    # Only global supports (no customer or no reference), or only the others.
+    is_global: bool | None = None

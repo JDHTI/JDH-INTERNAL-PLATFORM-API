@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 from collections.abc import Awaitable, Callable, Mapping, Sequence
 from dataclasses import replace
 from datetime import UTC, date, datetime, timedelta
@@ -23,7 +24,7 @@ from app.modules.commercial_masters.domain.entities import (
     nit_check_digit,
 )
 from app.modules.identity.domain.principal import Principal
-from app.modules.supplier_supports.domain import fields, filters, overlap, vocabulary
+from app.modules.supplier_supports.domain import fields, filters, overlap, scope, vocabulary
 from app.modules.supplier_supports.domain.entities import (
     Checked,
     Conflict,
@@ -45,6 +46,7 @@ from app.modules.supplier_supports.domain.ports import (
     CustomerScopeResolver,
     ManagerPolicy,
     MasterLookup,
+    PeopleNames,
     ScopeOptionsSource,
     SupplierMinimumSource,
     SupportRepository,
@@ -59,6 +61,8 @@ from app.modules.supplier_supports.domain.validity import (
     is_expiring,
     validity_on,
 )
+
+logger = logging.getLogger(__name__)
 
 MAX_PAGE_SIZE = 200
 MAX_BATCH = 500
@@ -263,6 +267,18 @@ def _with_base_filters(
     return filters.Group("all", (*base, group)) if base else group
 
 
+def _scope_kinds(
+    values: Sequence[str] | None, allowed: Sequence[str], name: str
+) -> tuple[str, ...]:
+    """The scope kinds of a filter, de-duplicated; an unknown one is a 422."""
+
+    kinds = tuple(dict.fromkeys(item for value in values or () if (item := _clean(value))))
+    unknown = [kind for kind in kinds if kind not in allowed]
+    if unknown:
+        raise InvalidInputError(f"{name}: valores no válidos {', '.join(unknown)}")
+    return kinds
+
+
 def _label(name: str) -> str:
     """How the form and the template name a field (its code when the catalog has none)."""
 
@@ -304,6 +320,52 @@ def _require_on_create(data: SupportData) -> None:
     problem = missing_on_create(data)
     if problem is not None:
         raise problem
+
+
+GLOBAL_CONFIRMATION = "confirmar_apoyo_global"
+
+
+def global_item(position: int, data: SupportData) -> dict[str, Any]:
+    """A global support as the 409 and the bulk report list it (``position``: 1-based item
+    of the request, or the file row)."""
+
+    whom, what = scope.customer_scope(data), scope.product_scope(data)
+    return {
+        "position": position,
+        "customer_scope": whom.kind,
+        "customer_scope_label": whom.label,
+        "product_scope": what.kind,
+        "product_scope_label": what.label,
+        "warning": scope.global_warning(data),
+    }
+
+
+def require_global_confirmation(items: Sequence[SupportData], confirmed: bool) -> None:
+    """Stop the creation of a global support nobody confirmed (BI, 2026-12-18).
+
+    A support with no customer or no reference covers every customer of its regional, channel
+    or business unit, or the whole portfolio (:func:`scope.is_global`). The person must say
+    so (``confirm_global``); otherwise a 409 lists them, and nothing is saved.
+
+    Raises:
+        ConflictError: With ``code`` :data:`GLOBAL_CONFIRMATION` and ``global_supports``.
+    """
+
+    if confirmed:
+        return
+    found = [
+        global_item(index, data) for index, data in enumerate(items, 1) if scope.is_global(data)
+    ]
+    if not found:
+        return
+    first = found[0]["warning"]
+    detail = (
+        f"{first}. Confirma que quieres crearlo así (confirm_global)."
+        if len(found) == 1
+        else f"{len(found)} apoyos son globales (sin cliente o sin referencia). Confirma que "
+        "quieres crearlos así (confirm_global)."
+    )
+    raise ConflictError(detail, extra={"code": GLOBAL_CONFIRMATION, "global_supports": found})
 
 
 def _branch_in(branch: str, branches: Sequence[str]) -> str | None:
@@ -389,6 +451,7 @@ class SupplierSupportService:
         sales: CustomerScopeResolver | None = None,
         minimum: SupplierMinimumSource | None = None,
         scope_options: ScopeOptionsSource | None = None,
+        people: PeopleNames | None = None,
     ) -> None:
         """Create the service.
 
@@ -404,9 +467,12 @@ class SupplierSupportService:
                 its own minimum has none (an open guarantee).
             scope_options (ScopeOptionsSource | None): Regionals, business units, channels
                 and warehouses of the masters, for the creation form.
+            people (PeopleNames | None): The users' names, for the audit of who created and
+                changed each support (``None``: only their emails).
         """
 
         self.repository = repository
+        self.people = people
         self.masters = masters
         self.managers = managers
         self.calendar = calendar
@@ -946,7 +1012,35 @@ class SupplierSupportService:
     async def _views(self, rows: Sequence[SupportRow]) -> list[SupportView]:
         today = self.calendar.today()
         general = await self.general_supplier_minimum() if rows else None
-        return [self._view(row, today, general) for row in rows]
+        views = [self._view(row, today, general) for row in rows]
+        return await self._with_names(views)
+
+    async def _with_names(self, views: list[SupportView]) -> list[SupportView]:
+        """The audit names of who created and last changed each support. A directory that
+        does not answer leaves only the emails: the master still loads."""
+
+        if self.people is None or not views:
+            return views
+        emails = sorted(
+            {
+                email
+                for view in views
+                for email in (view.support.created_by, view.support.updated_by)
+            }
+        )
+        try:
+            names = await self.people.names_by_email(emails)
+        except Exception as exc:  # noqa: BLE001 - names are a convenience, never a failure
+            logger.warning("supplier supports: user names not read: %s", exc)
+            return views
+        return [
+            replace(
+                view,
+                created_by_name=names.get(view.support.created_by.strip().lower()),
+                updated_by_name=names.get(view.support.updated_by.strip().lower()),
+            )
+            for view in views
+        ]
 
     @staticmethod
     def _view(row: SupportRow, today: date, general: Decimal | None = None) -> SupportView:
@@ -1017,6 +1111,9 @@ class SupplierSupportService:
         size: int = 50,
         business_groups: Sequence[str] | None = None,
         customer_branches: Sequence[tuple[str, str]] | None = None,
+        customer_scopes: Sequence[str] | None = None,
+        product_scopes: Sequence[str] | None = None,
+        is_global: bool | None = None,
     ) -> SupportPage:
         """Filter supports with the dynamic filter language.
 
@@ -1033,6 +1130,13 @@ class SupplierSupportService:
                 supports loaded for the whole group (2026-11-23).
             customer_branches (Sequence[tuple[str, str]] | None): Base search by NIT-sucursal:
                 the supports of those ``(nit, branch_id)`` pairs (2026-11-24).
+            customer_scopes (Sequence[str] | None): To whom (2026-12-18): any of
+                :data:`scope.CUSTOMER_SCOPES` (``regional``, ``canal``, ``unidad_negocio`` and
+                ``global`` are the supports without a customer).
+            product_scopes (Sequence[str] | None): To what: any of
+                :data:`scope.PRODUCT_SCOPES`.
+            is_global (bool | None): Only global supports (no customer or no reference), or
+                only the others.
             supplier_codes (Sequence[str] | None): Base search by commercial supplier code(s).
             product_skus (Sequence[str] | None): Base search by JDH reference(s). The three base
                 filters are independent and optional (any one, two or all); the ones sent are
@@ -1082,6 +1186,9 @@ class SupplierSupportService:
             size=size,
             business_groups=business_groups,
             customer_branches=customer_branches,
+            customer_scopes=customer_scopes,
+            product_scopes=product_scopes,
+            is_global=is_global,
         )
         if principal is not None:
             spec = replace(spec, salesperson_codes=(await self._scope(principal))[1])
@@ -1156,6 +1263,9 @@ class SupplierSupportService:
         size: int = 50,
         business_groups: Sequence[str] | None = None,
         customer_branches: Sequence[tuple[str, str]] | None = None,
+        customer_scopes: Sequence[str] | None = None,
+        product_scopes: Sequence[str] | None = None,
+        is_global: bool | None = None,
     ) -> filters.SearchSpec:
         if page < 1:
             raise InvalidInputError("La página debe ser mayor o igual a 1")
@@ -1174,7 +1284,12 @@ class SupplierSupportService:
         )
         if len(groups) > filters.MAX_LIST_VALUES:
             raise InvalidInputError(f"Máximo {filters.MAX_LIST_VALUES} valores por filtro base")
+        whom = _scope_kinds(customer_scopes, scope.CUSTOMER_SCOPES, "customer_scopes")
+        what = _scope_kinds(product_scopes, scope.PRODUCT_SCOPES, "product_scopes")
         return filters.SearchSpec(
+            customer_scopes=whom,
+            product_scopes=what,
+            is_global=is_global,
             group=_with_base_filters(
                 filters.parse_group({"match": match, "conditions": list(conditions or [])}),
                 supplier_codes,
@@ -1262,6 +1377,7 @@ class SupplierSupportService:
         supplier_code: str | None = None,
         on_overlap: str | None = None,
         overlap_reason: str | None = None,
+        confirm_global: bool = False,
     ) -> SupportView:
         """Create a support bound to real masters.
 
@@ -1272,6 +1388,9 @@ class SupplierSupportService:
             on_overlap (str | None): ``vencer_anterior`` or ``anular_anterior`` when it
                 crosses supports of the same class and scope; without it a crossing is a 409.
             overlap_reason (str | None): The observation left on the supports it replaces.
+            confirm_global (bool): The person confirmed a global support (no customer or no
+                reference); without it such a support is a 409 (:func:`require_global_
+                confirmation`).
 
         Returns:
             SupportView: The created support.
@@ -1279,13 +1398,15 @@ class SupplierSupportService:
         Raises:
             ForbiddenError: If the caller is not a manager.
             InvalidInputError: If a rule fails or a master reference does not exist.
-            ConflictError: If ``source_key`` is already used.
+            ConflictError: If ``source_key`` is already used, or a global support is not
+                confirmed.
         """
 
         await self._require_manager(principal)
         prepared = await self._prepare(
             data, supplier_code=supplier_code, strict=True, creating=True
         )
+        require_global_confirmation([prepared], confirm_global)
         plan = await self._overlaps([prepared], on_overlap, overlap_reason)
         saved = await self.repository.create(
             uuid4(), prepared, principal.email, datetime.now(UTC), supersede=plan
@@ -1347,6 +1468,7 @@ class SupplierSupportService:
         *,
         on_overlap: str | None = None,
         overlap_reason: str | None = None,
+        confirm_global: bool = False,
     ) -> list[SupportView]:
         """Create several supports; all are validated before any is written.
 
@@ -1355,6 +1477,7 @@ class SupplierSupportService:
             items (Sequence[tuple[SupportData, str | None]]): Inputs with supplier code.
             on_overlap (str | None): What happens to the supports they cross.
             overlap_reason (str | None): The observation left on those supports.
+            confirm_global (bool): The person confirmed the global supports among them.
 
         Returns:
             list[SupportView]: The created supports, in order.
@@ -1367,6 +1490,7 @@ class SupplierSupportService:
             await self._prepare(data, supplier_code=code, strict=True, creating=True)
             for data, code in items
         ]
+        require_global_confirmation(prepared, confirm_global)
         plan = await self._overlaps(prepared, on_overlap, overlap_reason)
         return await self._save_all(principal, prepared, plan)
 
@@ -1429,6 +1553,7 @@ class SupplierSupportService:
         supplier_code: str | None = None,
         on_overlap: str | None = None,
         overlap_reason: str | None = None,
+        confirm_global: bool = False,
     ) -> list[SupportView]:
         """One support per active customer of ``data.customer_group``, all or none, marked
         ``group_wide``: each copy covers the whole group, also a customer that joins later.
@@ -1465,8 +1590,14 @@ class SupplierSupportService:
             )
             for nit, name in members
         ]
+        # One 409 for the group's support, not one per customer of the group.
+        require_global_confirmation([replace(data, customer_group=group)], confirm_global)
         return await self.create_many(
-            principal, items, on_overlap=on_overlap, overlap_reason=overlap_reason
+            principal,
+            items,
+            on_overlap=on_overlap,
+            overlap_reason=overlap_reason,
+            confirm_global=True,
         )
 
     async def business_groups(self, query: str) -> list[tuple[str, int]]:
@@ -1522,7 +1653,8 @@ class SupplierSupportService:
             customer_margin_field=field,
             customer_business_group=group,
         )
-        return self._view(row, self.calendar.today(), await self.general_supplier_minimum())
+        view = self._view(row, self.calendar.today(), await self.general_supplier_minimum())
+        return (await self._with_names([view]))[0]
 
     async def group_members(self, groups: Sequence[str]) -> dict[str, list[tuple]]:
         """Active customers ``(nit, name)`` of each business group (by its name)."""
@@ -1570,11 +1702,14 @@ class SupplierSupportService:
         supplier_code: str | None = None,
         on_overlap: str | None = None,
         overlap_reason: str | None = None,
+        confirm_global: bool = False,
     ) -> SupportView:
         """Apply the fields the client sent; the rest stays as it is.
 
         A change of scope, dates or switch that makes it cross another support of the same
-        class is refused like a creation, unless ``on_overlap`` says what to do with it.
+        class is refused like a creation, unless ``on_overlap`` says what to do with it. An
+        edit that leaves a support global when it was not (its NIT or SKU cleared) needs
+        ``confirm_global``, like a creation; an already global one is edited freely.
 
         Args:
             principal (Principal): The caller; must be a manager.
@@ -1624,6 +1759,8 @@ class SupplierSupportService:
         prepared = await self._prepare(
             merged, supplier_code=supplier_code, strict=True, previous=current.data
         )
+        if not scope.is_global(current.data):
+            require_global_confirmation([prepared], confirm_global)
         plan: list[Supersede] = []
         if any(getattr(prepared, name) != getattr(current.data, name) for name in _OVERLAP_FIELDS):
             plan = await self._overlaps([prepared], on_overlap, overlap_reason, (support_id,))

@@ -81,6 +81,18 @@ class MissingSupportResponse(BaseModel):
     expires: bool
 
 
+class GlobalRowResponse(BaseModel):
+    """A file row that creates a global support (no customer or no reference): ``position``
+    is the row of the file."""
+
+    position: int
+    customer_scope: str
+    customer_scope_label: str
+    product_scope: str
+    product_scope_label: str
+    warning: str | None
+
+
 class BulkReportResponse(BaseModel):
     """Result of a bulk load, simulated or applied."""
 
@@ -131,6 +143,12 @@ class BulkReportResponse(BaseModel):
     # A background load (`/bulk/jobs`) with errors: `GET /bulk/jobs/{id}/errors` downloads the
     # rows with errors (always false in the direct `/bulk`).
     has_errors_file: bool = False
+    # 2026-12-18: rows that create a global support (no NIT or group, or no SKU), the first
+    # 50 listed. `global_confirmation_required`: there are some and `confirm_global` was not
+    # sent; then nothing is written even with `apply=true` (`applied` stays false).
+    global_rows: int = 0
+    global_preview: list[GlobalRowResponse] = []
+    global_confirmation_required: bool = False
 
 
 _SkipInvalidQuery = Annotated[
@@ -138,6 +156,13 @@ _SkipInvalidQuery = Annotated[
     Query(
         description="Load the rows without errors and leave out the others (with their "
         "reasons); without it one error blocks the whole load"
+    ),
+]
+_ConfirmGlobalQuery = Annotated[
+    bool,
+    Query(
+        description="The person confirmed the rows that create a global support (no NIT or "
+        "group, or no SKU); without it a file with such rows is never written"
     ),
 ]
 
@@ -265,6 +290,7 @@ async def bulk_load(
     expire_missing: bool = Query(default=False),
     on_overlap: _OverlapQuery = None,
     skip_invalid: _SkipInvalidQuery = False,
+    confirm_global: _ConfirmGlobalQuery = False,
     defaults: str | None = Form(default=None),
     column_map: str | None = Form(default=None),
     principal: Principal = _principal,
@@ -272,7 +298,7 @@ async def bulk_load(
 ) -> BulkReportResponse:
     """Simulate the load of a file and, with ``apply`` and no errors (or ``skip_invalid``),
     write the rows with the DWH cost of each support (same transaction; without the DWH
-    nothing is saved, 503)."""
+    nothing is saved, 503). Rows that create a global support need ``confirm_global``."""
 
     return await _load(
         file,
@@ -287,6 +313,7 @@ async def bulk_load(
         column_map,
         groups=False,
         skip_invalid=skip_invalid,
+        confirm_global=confirm_global,
     )
 
 
@@ -307,6 +334,7 @@ async def bulk_load_groups(
     sheet: str | None = Query(default=None, max_length=100),
     on_overlap: _OverlapQuery = None,
     skip_invalid: _SkipInvalidQuery = False,
+    confirm_global: _ConfirmGlobalQuery = False,
     defaults: str | None = Form(default=None),
     column_map: str | None = Form(default=None),
     principal: Principal = _principal,
@@ -327,6 +355,7 @@ async def bulk_load_groups(
         column_map,
         groups=True,
         skip_invalid=skip_invalid,
+        confirm_global=confirm_global,
     )
 
 
@@ -388,6 +417,7 @@ async def bulk_job(
     expire_missing: bool = Query(default=False),
     on_overlap: _OverlapQuery = None,
     skip_invalid: _SkipInvalidQuery = False,
+    confirm_global: _ConfirmGlobalQuery = False,
     defaults: str | None = Form(default=None),
     column_map: str | None = Form(default=None),
     principal: Principal = _principal,
@@ -411,6 +441,7 @@ async def bulk_job(
             on_overlap=on_overlap,
             groups=groups,
             skip_invalid=skip_invalid,
+            confirm_global=confirm_global,
         ),
     )
     return _job(job)
@@ -474,6 +505,7 @@ async def _load(
     *,
     groups: bool,
     skip_invalid: bool = False,
+    confirm_global: bool = False,
 ) -> BulkReportResponse:
     # One byte over the limit is enough for the service to reject the file.
     content = await file.read(service.max_upload_bytes + 1)
@@ -490,6 +522,7 @@ async def _load(
         on_overlap=on_overlap,
         groups=groups,
         skip_invalid=skip_invalid,
+        confirm_global=confirm_global,
     )
     return _report(report)
 

@@ -23,6 +23,7 @@ from app.modules.supplier_supports.application.attachments import SupportAttachm
 from app.modules.supplier_supports.application.bulk import SupportBulkService
 from app.modules.supplier_supports.application.profiles import SupportProfileService
 from app.modules.supplier_supports.application.service import SupplierSupportService
+from app.modules.supplier_supports.domain import scope
 from app.modules.supplier_supports.domain.attachments import (
     Attachment,
     FileUpload,
@@ -176,6 +177,31 @@ def _matches(node, data: SupportData) -> bool:
     value = "233" if node.field == "supplier.code" else getattr(data, node.field)
     wanted = node.value if isinstance(node.value, list) else [node.value]
     return str(value).lower() in [str(item).lower() for item in wanted]
+
+
+def _in_assignment(data: SupportData, spec: SearchSpec) -> bool:
+    """The scope filters (2026-12-18) as the SQL applies them: without a customer, a support
+    matches each dimension it has (regional, unidad_negocio, canal) or ``global``."""
+
+    if spec.is_global is not None and scope.is_global(data) != spec.is_global:
+        return False
+    if spec.product_scopes and scope.product_scope(data).kind not in spec.product_scopes:
+        return False
+    if not spec.customer_scopes:
+        return True
+    primary = scope.customer_scope(data).kind
+    if primary not in scope.WITHOUT_CUSTOMER:
+        return primary in spec.customer_scopes
+    dimensions = {
+        name
+        for name, values in (
+            (scope.REGIONAL, data.regionals),
+            (scope.BUSINESS_UNIT, data.business_units),
+            (scope.CHANNEL, data.channels),
+        )
+        if values
+    } or {scope.EVERYONE}
+    return bool(dimensions & set(spec.customer_scopes))
 
 
 class FakeSupportRepository:
@@ -365,6 +391,7 @@ class FakeSupportRepository:
             for item in self.items.values()
             if (spec.include_voided or item.data.status != "anulado")
             and self._in_scope(item.data, spec.salesperson_codes)
+            and _in_assignment(item.data, spec)
         ]
         return rows, len(rows)
 
