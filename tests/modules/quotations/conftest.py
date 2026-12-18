@@ -41,6 +41,7 @@ from app.modules.quotations.domain.entities import (
     ValueTaxKey,
 )
 from app.modules.quotations.infrastructure.lines_workbook import QuotationLinesWorkbook
+from app.modules.quotations.infrastructure.list_notice_workbook import ListNoticeWorkbook
 from app.modules.quotations.infrastructure.list_template_file import ListTemplateFile
 from app.modules.quotations.infrastructure.offer_workbook import CustomerOfferWorkbook
 from app.modules.quotations.infrastructure.siesa_file import SiesaPriceFileWriter
@@ -450,6 +451,18 @@ class FakeMasters:
     async def customer_branches(self, nit):
         return list(self.branches.get(nit, []))
 
+    async def catalog_skus(self, supplier_code=None, category=None):
+        # The products a quotation may start with: sku -> (supplier, category); the real
+        # source leaves the inactive ones and the services out.
+        listing = getattr(self, "listing", {})
+        return sorted(
+            sku
+            for sku, (supplier, kind) in listing.items()
+            if kind != "SERVICIOS"
+            and (supplier_code is None or supplier == supplier_code)
+            and (category is None or kind == category)
+        )
+
 
 class FakeRepository:
     def __init__(self) -> None:
@@ -722,7 +735,7 @@ def repository() -> FakeRepository:
 
 
 @pytest.fixture
-def service(repository, warehouse, masters, supports) -> QuotationService:
+def service(repository, warehouse, masters, supports, notifier) -> QuotationService:
     return QuotationService(
         repository=repository,
         warehouse=warehouse,
@@ -743,7 +756,27 @@ def service(repository, warehouse, masters, supports) -> QuotationService:
         main_lists=("1", "001", "002", "003", "004", "005", "009"),
         main_managers=FakeManagers([MAIN_MANAGER]),
         main_approvers=FakeManagers([MAIN_APPROVER]),
+        notifier=notifier,
+        notice_writer=ListNoticeWorkbook(),
     )
+
+
+class FakeNotifier:
+    """The notices the quoter raises, in memory."""
+
+    def __init__(self) -> None:
+        self.sent: list[dict] = []
+        self.down = False
+
+    async def notify(self, type_key, **values):
+        if self.down:
+            raise RuntimeError("notifications down")
+        self.sent.append({"type": type_key, **values})
+
+
+@pytest.fixture
+def notifier() -> FakeNotifier:
+    return FakeNotifier()
 
 
 @pytest.fixture

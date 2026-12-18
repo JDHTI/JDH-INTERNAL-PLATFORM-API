@@ -14,6 +14,7 @@ from app.modules.areas.domain.catalog import (
     READ,
     WILDCARD,
     ModuleOverrides,
+    get_module,
     implies,
     is_enabled,
     module_config,
@@ -112,7 +113,13 @@ class AreaGrants:
         held = {self.grants.get(WILDCARD), self.grants.get(module)}
         if MANAGE in held:
             return MANAGE
-        return READ if READ in held else None
+        if READ in held:
+            return READ
+        # A module every member reads (``member_read``): a role in the area is enough.
+        found = get_module(module)
+        if found is not None and found.member_read and self.role_id is not None:
+            return READ
+        return None
 
 
 @dataclass(frozen=True)

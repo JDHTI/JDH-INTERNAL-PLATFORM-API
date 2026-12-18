@@ -143,8 +143,31 @@ por [Listas principales](listas-principales.md).
     BI y los administradores. Quien solo tiene lectura ve sus propias actualizaciones.
   - Los ítems validados uno por uno antes del 2026-11-19 siguen en «Por cargar» hasta que se
     carguen; no entran ítems nuevos.
+  - Al enviarla a validación, BI recibe una notificación en la campana de la plataforma
+    («Actualización de lista por validar») que abre la actualización. Las Listas principales no
+    avisan: son de BI.
 - **Desde:** 2026-11-19. Decisión de BI: la actualización se valida completa; la revisión por
-  ítem queda solo en Listas principales.
+  ítem queda solo en Listas principales. La notificación a BI rige desde el 2026-12-18.
+
+## Actualización de lista de precios para los clientes {#actualizacion-aviso-clientes}
+
+- **Qué hace:** genera el documento «Actualización de lista de precios» (Excel y PDF) para
+  avisar a los clientes de la lista qué referencias cambian de precio y cuáles lo mantienen. No
+  lleva costos ni márgenes.
+- **Dónde aplica:** Actualización de listas › descargas de la actualización.
+- **Cálculo:**
+  ```formula
+  precio anterior = el de la lista cuando se armó la actualización
+  precio nuevo = el de la actualización; si no tiene, el anterior
+  Cambia = el precio nuevo es distinto del anterior; Nueva = la lista no tenía precio; si no, Se mantiene
+  variación = precio nuevo / precio anterior − 1
+  ```
+- **Excepciones:**
+  - Primero van las que cambian, luego las nuevas y luego las que se mantienen.
+  - Una referencia inactiva, un producto solo para cotización o una sin ningún precio (un precio
+    marcador de $1 sin precio nuevo) no salen.
+  - Se descarga en cualquier estado y sigue disponible después de marcarla cargada.
+- **Desde:** 2026-12-18.
 
 ## Siempre actualiza la misma lista {#actualizacion-sin-creacion}
 

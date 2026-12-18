@@ -515,7 +515,8 @@ async def test_create_a_list_for_a_customer_on_list_one(
     lines = (await service.export(advisor, quotation.id, "txt")).content.split(b"\r\n")
     assert [len(item) for item in lines] == [18, 101, 254, 18, 0]
     assert lines[1][7:11] == b"0112" and lines[1][19:22] == b"C02"
-    assert lines[1][22:62].rstrip() == b"COTIZADOR HOTEL EL BOSQUE SAS"
+    # The customer's name alone: «COTIZADOR» first broke the load in SIESA (2026-12-18).
+    assert lines[1][22:62].rstrip() == b"HOTEL EL BOSQUE SAS"
     assert lines[2][19:22] == b"C02"
 
 

@@ -50,6 +50,7 @@ from app.modules.commercial_masters.domain.price_increases import (
     PriceIncrease,
     PriceIncreaseFilters,
 )
+from app.modules.commercial_masters.domain.products import pack_units
 from app.modules.commercial_masters.domain.siesa_loads import (
     LOAD_STATUS_LABELS,
     MAX_LOAD_ROWS,
@@ -376,7 +377,8 @@ def _product(product: Product, sees_margins: bool = True) -> ProductResponse:
         product_line=product.product_line,
         product_subline=product.product_subline,
         product_group=product.product_group,
-        pack_factor=product.pack_factor,
+        # Empty in SIESA for a product sold by the unit: 1 (a service has none, 2026-12-18).
+        pack_factor=pack_units(product.pack_factor, product.category),
         inventory_unit=product.inventory_unit,
         main_barcode=product.main_barcode,
         vat_pct=product.sales_vat_pct,

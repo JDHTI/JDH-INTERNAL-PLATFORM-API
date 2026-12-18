@@ -416,8 +416,16 @@ def test_the_same_director_cannot_read_the_increase_costs(client, world, path) -
     assert client.get(f"{BASE}{path}").status_code == 403
 
 
-def test_an_advisor_without_the_key_cannot_read_the_price_changes(client, world) -> None:
+def test_every_member_of_comercial_reads_the_price_changes(client, world) -> None:
+    """2026-12-18: the advisors too, without the key granted to their role."""
+
     world.caller, _ = world.member("asesor@jdh.com.co", [("cotizador", "manage")])
 
+    assert client.get(f"{BASE}/price-changes").status_code == 200
+    assert client.get(f"{BASE}/price-changes/options").status_code == 200
+
+
+def test_someone_outside_comercial_cannot_read_the_price_changes(client, world) -> None:
+    world.caller = world.directory.sign_in("externo@jdh.com.co")
+
     assert client.get(f"{BASE}/price-changes").status_code == 403
-    assert client.get(f"{BASE}/price-changes/options").status_code == 403

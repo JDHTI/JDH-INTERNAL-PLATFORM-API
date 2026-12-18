@@ -63,13 +63,16 @@ from app.modules.quotations.domain.export import (
     PriceListExport,
     loadable_date,
 )
+from app.modules.quotations.domain.list_notice import list_notice
 from app.modules.quotations.domain.ports import (
     Calendar,
     CostRules,
     ExportWriter,
     LinesWriter,
+    ListNoticeWriter,
     ManagerPolicy,
     MasterSource,
+    Notifier,
     OfferWriter,
     QuotationRepository,
     SalesScope,
@@ -106,6 +109,7 @@ _SEPARATORS = re.compile(r"[\s,;|]+")
 _EXCEL_INTEGER = re.compile(r"^(\d+)\.0+$")
 _LIST_ID = re.compile(r"^[A-Z0-9]{1,3}$")
 _LIST_NAME_LENGTH = 40
+_QUOTER_PREFIX = "COTIZADOR"
 # Longest description and supplier name of a local product.
 LOCAL_TEXT_LENGTH = 120
 _LOCAL_NO_MARGIN = "Producto solo para cotización: sin costo para calcular el precio"
@@ -137,12 +141,19 @@ def parse_skus(values: Sequence[str]) -> tuple[list[str], int]:
 
 
 def list_name(value: str) -> str:
-    """A SIESA list description: plain ASCII upper case, at most 40 characters."""
+    """A SIESA list description: plain ASCII upper case, at most 40 characters.
+
+    The quoter's own name never goes first (2026-12-18): «COTIZADOR HOTEL X», the old
+    default, broke the clean load of the list in SIESA; it becomes «HOTEL X».
+    """
 
     text = unicodedata.normalize("NFKD", value)
     text = "".join(char for char in text if not unicodedata.combining(char))
     text = "".join(char if char.isascii() and char.isprintable() else " " for char in text)
-    return " ".join(text.upper().split())[:_LIST_NAME_LENGTH].rstrip()
+    words = text.upper().split()
+    while words and words[0] == _QUOTER_PREFIX:
+        words = words[1:]
+    return " ".join(words)[:_LIST_NAME_LENGTH].rstrip()
 
 
 @dataclass(frozen=True)
@@ -470,6 +481,8 @@ class QuotationService:
         template_reader: TemplateReader | None = None,
         template_max_bytes: int = TEMPLATE_MAX_BYTES,
         cost_rules: CostRules | None = None,
+        notifier: Notifier | None = None,
+        notice_writer: ListNoticeWriter | None = None,
     ) -> None:
         """Create the service.
 
@@ -515,8 +528,14 @@ class QuotationService:
             cost_rules (CostRules | None): Module ``ajuste-costos`` (2026-11-25): the
                 negotiation threshold and the cost factor of each list family in force.
                 Without it, ``policy`` and the code's factors.
+            notifier (Notifier | None): Tells BI that a quotation or a list update went to
+                validation (2026-12-18). Without it nobody is told.
+            notice_writer (ListNoticeWriter | None): Writes the «Actualización de lista de
+                precios» workbook of a list update (2026-12-18).
         """
 
+        self.notifier = notifier
+        self.notice_writer = notice_writer
         self.cost_rules = cost_rules
         self.template_reader = template_reader
         self.template_max_bytes = template_max_bytes
@@ -1355,6 +1374,8 @@ class QuotationService:
             )
         elif history:
             sales = await self.warehouse.last_sales(context.nit, months, seller_scope=mine)
+        # Only products: a service sold in the window is not quoted (2026-12-18).
+        sales = [sale for sale in sales if not rules.is_service(sale.category)]
         sold = {sale.sku for sale in sales}
         extra = [sku for sku in added if sku not in sold]
         total = len(sales) + len(extra) + reserved
@@ -1505,11 +1526,18 @@ class QuotationService:
         with_history: bool = True,
         business_group: str | None = None,
         customer_branch_id: str | None = None,
+        initial_supplier_code: str | None = None,
+        initial_category: str | None = None,
     ) -> QuotationDetail:
         """Build a quotation of a customer from its last sales in the window, or an empty one
         for a temporary customer. With ``business_group`` (instead of the NIT) it quotes the
         whole group (2026-11-19, :meth:`_group_context`); the offer goes to the group. With
         ``customer_branch_id`` (and the NIT) it quotes that branch alone (2026-11-24).
+
+        ``initial_supplier_code`` or ``initial_category`` (one of them, 2026-12-18) start it
+        with every active product of that commercial supplier or category that has stock in
+        the customer's warehouses (never a service), added to the history if there is one.
+        It does not restrict: the advisor adds or takes out references afterwards.
 
         A temporary customer (not in SIESA) needs ``billing_center_code``: it has no sales and
         no list, and its lines are priced from that center. For a SIESA customer the center
@@ -1550,6 +1578,10 @@ class QuotationService:
         branch = (customer_branch_id or "").strip() or None
         if branch is not None and not has_nit:
             raise InvalidInputError("La cotización por sucursal necesita el NIT del cliente")
+        supplier_seed = (initial_supplier_code or "").strip() or None
+        category_seed = (initial_category or "").strip() or None
+        if supplier_seed and category_seed:
+            raise InvalidInputError("Elige un proveedor o una categoría para empezar, uno solo")
         temporary = _temporary(temporary_customer) if temporary_customer else None
         center = await self._center(billing_center_code)
         if temporary is not None:
@@ -1568,6 +1600,9 @@ class QuotationService:
                 cost_centers=(center.code,),  # type: ignore[union-attr]
             )
             lines, snapshot, seller = [], None, None
+            if supplier_seed or category_seed:
+                seeds = await self._seed_skus(context, supplier_seed, category_seed)
+                lines, snapshot = await self._build(context, window_months, seeds, history=False)
         else:
             mine = self._seller_scope(await self._scope(principal))
             if group is not None:
@@ -1580,7 +1615,10 @@ class QuotationService:
                 context = replace(
                     context, billing_center_code=center.code, cost_centers=(center.code,)
                 )
-            lines, snapshot = await self._build(context, window_months, history=with_history)
+            seeds: list[str] = []
+            if supplier_seed or category_seed:
+                seeds = await self._seed_skus(context, supplier_seed, category_seed)
+            lines, snapshot = await self._build(context, window_months, seeds, history=with_history)
             seller = await self._seller_contact(context)
             if not lines and with_history:
                 # A customer without sales in the window is quoted with the SKUs the advisor
@@ -1686,6 +1724,66 @@ class QuotationService:
         asked = tuple(sku for sku in wanted if sku in known)
         rows = await self.warehouse.stock(list(asked), scope.warehouses, scope.centers)
         return StockBreakdown(scope=scope, skus=asked, rows=tuple(rows), totals=stock_totals(rows))
+
+    async def _seed_skus(
+        self, context: CustomerContext, supplier_code: str | None, category: str | None
+    ) -> list[str]:
+        """The products a new quotation starts with: the active ones of the supplier or the
+        category (no services) with stock in the warehouses the customer is priced from.
+
+        Raises:
+            InvalidInputError: None of them is active, or none has stock there.
+        """
+
+        what = f"el proveedor {supplier_code}" if supplier_code else f"la categoría {category}"
+        skus = await self.masters.catalog_skus(supplier_code, category)
+        if not skus:
+            raise InvalidInputError(f"No hay productos activos de {what}")
+        scope = pricing.stock_scope(
+            context.price_list_id,
+            context.cost_centers,
+            context.cost_warehouses,
+            context.promo_warehouses,
+        )
+        totals = stock_totals(await self.warehouse.stock(skus, scope.warehouses, scope.centers))
+        stocked = [sku for sku in skus if sku in totals and totals[sku].on_hand > 0]
+        if not stocked:
+            raise InvalidInputError(
+                f"Ningún producto de {what} tiene existencia en las bodegas del cliente"
+            )
+        if len(stocked) > self.max_lines:
+            raise InvalidInputError(
+                f"{what[0].upper()}{what[1:]} tiene {len(stocked)} productos con existencia; la "
+                f"cotización admite máximo {self.max_lines}"
+            )
+        return stocked
+
+    async def stock_check(
+        self, principal: Principal, quotation_id: UUID, skus: Sequence[str]
+    ) -> dict[str, StockTotal | None]:
+        """The stock of references about to be added (2026-12-18), in the warehouses the
+        quotation is priced from: the add dialog sets apart the ones without stock. ``None``
+        for a reference with no stock there.
+
+        Raises:
+            InvalidInputError: No references, or more than :data:`MAX_STOCK_SKUS`.
+        """
+
+        detail = await self.get(principal, quotation_id)
+        wanted = list(dict.fromkeys(sku.strip() for sku in skus if sku and sku.strip()))
+        if not wanted:
+            raise InvalidInputError("Envía las referencias a revisar")
+        if len(wanted) > MAX_STOCK_SKUS:
+            raise InvalidInputError(f"Revisa la existencia de hasta {MAX_STOCK_SKUS} referencias")
+        quotation = detail.quotation
+        scope = pricing.stock_scope(
+            quotation.price_list_id,
+            quotation.cost_centers,
+            quotation.cost_warehouses,
+            quotation.promo_warehouses,
+        )
+        totals = stock_totals(await self.warehouse.stock(wanted, scope.warehouses, scope.centers))
+        return {sku: totals.get(sku) for sku in wanted}
 
     async def available_list_codes(
         self, principal: Principal, after: str | None, size: int
@@ -3291,6 +3389,51 @@ class QuotationService:
         changed = replace(self._bumped(quotation, principal.email), **values)  # type: ignore[arg-type]
         return await self.repository.save(changed, [], version)
 
+    async def unpriced_lines(self, principal: Principal, quotation_id: UUID) -> list[QuotationLine]:
+        """The references the offer would leave out for having no price at all (2026-12-18):
+        before the Excel or the PDF, the advisor gives them the optimal price or corrects
+        them (:meth:`apply_optimal`)."""
+
+        detail = await self.get(principal, quotation_id)
+        self._no_offer(detail.quotation)
+        return offer.unpriced(detail.lines)
+
+    async def apply_optimal(
+        self, principal: Principal, quotation_id: UUID, version: int
+    ) -> tuple[QuotationDetail, tuple[Skipped, ...]]:
+        """Give every unpriced reference (:func:`offer.unpriced`) its optimal price, else
+        its minimum, so it stays in the offer. One with neither (no cost) is reported and
+        left as it is; the advisor prices it by hand.
+
+        Raises:
+            InvalidInputError: A list update, no unpriced reference, or none that could be
+                priced.
+            ConflictError: ``version`` is not the current one, or the quotation is locked.
+        """
+
+        detail = await self._editable(principal, quotation_id)
+        self._no_offer(detail.quotation)
+        self._check_version(detail.quotation, version)
+        pending = offer.unpriced(detail.lines)
+        if not pending:
+            raise InvalidInputError("Todas las referencias tienen precio")
+        changes = [
+            LineChange(line.sku, new_price=price)
+            for line in pending
+            if (price := offer.fallback_price(line)) is not None
+        ]
+        missing = tuple(
+            Skipped(line.sku, "Sin precio óptimo ni mínimo (no tiene costo): ponle el precio")
+            for line in pending
+            if offer.fallback_price(line) is None
+        )
+        if not changes:
+            raise InvalidInputError(
+                "Ninguna referencia sin precio tiene precio óptimo: ponles el precio a mano"
+            )
+        saved, skipped = await self.update_lines(principal, quotation_id, version, changes)
+        return saved, (*skipped, *missing)
+
     async def offer_file(self, principal: Principal, quotation_id: UUID) -> ExportFile:
         """The offer for the customer as a workbook, in any status, for whoever reads it."""
 
@@ -3368,6 +3511,29 @@ class QuotationService:
         return ExportFile(
             await asyncio.to_thread(self.lines_writer.write, detail, names, True),
             f"Plantilla {name} {self.calendar.today().isoformat()}.xlsx",
+            _XLSX,
+        )
+
+    async def list_notice_file(self, principal: Principal, quotation_id: UUID) -> ExportFile:
+        """«Actualización de lista de precios» (2026-12-18): the references whose price
+        changes and the ones that keep it, to tell the list's customers. Whoever reads the
+        update downloads it, in any status (also once it is loaded in SIESA).
+
+        Raises:
+            InvalidInputError: Not a list update of ``actualizacion-listas``.
+        """
+
+        if self.notice_writer is None:
+            raise InvalidInputError("La actualización de lista en Excel no está disponible")
+        detail = await self.get(principal, quotation_id)
+        self._template_kind(detail.quotation)
+        today = self.calendar.today()
+        notice = list_notice(detail, today)
+        quotation = detail.quotation
+        name = _file_name(quotation.price_list_name or quotation.price_list_id or "lista")
+        return ExportFile(
+            await asyncio.to_thread(self.notice_writer.write, notice),
+            f"Actualizacion lista de precios {name} {today.isoformat()}.xlsx",
             _XLSX,
         )
 
@@ -3735,7 +3901,58 @@ class QuotationService:
             updated_by=principal.email,
             updated_at=now,
         )
-        return await self.repository.save(confirmed, [], version)
+        saved = await self.repository.save(confirmed, [], version)
+        await self._notify_request(saved.quotation, principal)
+        return saved
+
+    async def _notify_request(self, quotation: Quotation, principal: Principal) -> None:
+        """Tell BI that a quotation or a list update waits for validation (2026-12-18).
+
+        The notice never undoes the confirmation: a failure is only logged.
+        """
+
+        # A main list's update is BI's own: nobody else asks for it.
+        if self.notifier is None or (
+            quotation.is_list_update and self.is_main_list(quotation.price_list_id)
+        ):
+            return
+        if quotation.is_list_update:
+            type_key = "listas.solicitud-actualizacion"
+            list_label = quotation.price_list_name or quotation.price_list_id or ""
+            title = f"Actualización de lista por validar: {list_label}".rstrip(": ")
+        else:
+            type_key = "cotizaciones.solicitud-lista"
+            customer = quotation.customer_name or quotation.customer_nit
+            action = "crear" if quotation.list_action == vocabulary.CREATE_LIST else "actualizar"
+            title = f"Cotización por validar: {customer}"
+            list_label = action
+        lines = (
+            "1 referencia"
+            if quotation.changed_count == 1
+            else (f"{quotation.changed_count} referencias")
+        )
+        summary = (
+            f"{lines} para {list_label} la lista"
+            if not quotation.is_list_update
+            else f"{lines} con precio nuevo"
+        )
+        try:
+            await self.notifier.notify(
+                type_key,
+                key=f"{type_key}:{quotation.id}:{quotation.version}",
+                title=title,
+                summary=summary,
+                params={"quotation_id": str(quotation.id)},
+                data={
+                    "cotizacion_id": str(quotation.id),
+                    "accion": quotation.list_action,
+                    "lista": quotation.price_list_id,
+                    "referencias": quotation.changed_count,
+                },
+                actor=principal,
+            )
+        except Exception as exc:  # noqa: BLE001 - the notice never blocks the request
+            logger.warning("quotations: notice of %s not sent: %s", quotation.id, exc)
 
     async def return_to_draft(
         self, principal: Principal, quotation_id: UUID, version: int, note: str | None
@@ -3789,7 +4006,7 @@ class QuotationService:
 
         For ``creacion`` the approver gives the code of the new list (1 to 3 letters or
         digits, free in SIESA) and may change its description (default the one the advisor
-        wrote, else ``COTIZADOR <customer>``). For ``actualizacion`` the files write to the
+        wrote, else the customer's name). For ``actualizacion`` the files write to the
         customer's list.
 
         ``activation_date`` (BI, 2026-12-16) lets the approver set when SIESA activates the
@@ -3831,7 +4048,7 @@ class QuotationService:
                 )
             if (new_list_name or "").strip():
                 name = list_name(new_list_name or "")
-            name = name or list_name(f"COTIZADOR {quotation.customer_name or ''}")
+            name = name or list_name(quotation.customer_name or "")
             if not name:
                 raise InvalidInputError("Escribe la descripción de la lista nueva")
         else:

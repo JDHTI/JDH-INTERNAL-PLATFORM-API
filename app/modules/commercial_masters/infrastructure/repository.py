@@ -36,6 +36,7 @@ from app.modules.commercial_masters.domain.margins import (
     branches_margin_field,
     margin_for,
 )
+from app.modules.commercial_masters.domain.products import SERVICE_CATEGORIES
 from app.modules.commercial_masters.infrastructure.groups import group_key, group_label
 from app.modules.commercial_masters.infrastructure.models import (
     CommercialSupplierModel,
@@ -194,6 +195,11 @@ _PAYS_CONSUMPTION_TAX = or_(
     func.coalesce(ProductModel.liquor_tax_coast, 0) > 0,
 )
 _SUPPLIER_OF_PRODUCT = CommercialSupplierModel.code == ProductModel.commercial_supplier_code
+# Not one of the service categories (a product without category is a product).
+_NOT_A_SERVICE = or_(
+    ProductModel.category.is_(None),
+    func.upper(func.trim(ProductModel.category)).not_in(sorted(SERVICE_CATEGORIES)),
+)
 
 
 def _with_supplier_name() -> Select[Any]:
@@ -614,7 +620,8 @@ class SqlAlchemyCommercialMasterRepository:
         """Page products by text/SKU, brand, categories (any of them), commercial supplier,
         margin and liquor consumption tax, each with the name of its commercial supplier."""
 
-        conditions = []
+        # A service is not a product: the master never lists it (2026-12-18).
+        conditions = [_NOT_A_SERVICE]
         if query:
             conditions.append(
                 or_(
@@ -674,6 +681,7 @@ class SqlAlchemyCommercialMasterRepository:
                         .where(
                             ProductModel.category.is_not(None),
                             func.trim(ProductModel.category) != "",
+                            _NOT_A_SERVICE,
                         )
                         .order_by(ProductModel.category)
                     )
