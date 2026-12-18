@@ -194,6 +194,8 @@ COAST = "costa"
 REGIONAL_LABELS = {NATIONAL: "Nacional", COAST: "Costa"}
 
 INACTIVE_ITEM = "referencia_inactiva"
+# A support with money that brings none today (2026-12-18): listed, never applied.
+NO_EFFECT_SUPPORT = "apoyo_sin_efecto"
 LOCAL_PRODUCT = "producto_local"
 PROBLEM_LABELS = {
     LOCAL_PRODUCT: "Producto solo para cotización: no existe en SIESA y no sale en los archivos",
@@ -203,6 +205,8 @@ PROBLEM_LABELS = {
     "apoyo_condicionado": "El apoyo exige una cantidad mínima",
     "apoyo_en_revision": "Hay un apoyo en revisión que no se aplica",
     "apoyo_fuera_bodega": "Hay un apoyo de una bodega puntual que no se aplica",
+    NO_EFFECT_SUPPORT: "Hay un apoyo que hoy no aporta dinero (su costo apoyado está por "
+    "encima del costo): no se aplica",
     INACTIVE_ITEM: "Referencia inactiva en SIESA: reemplázala; no sale en los archivos",
     "precio_marcador": "La lista tiene un precio marcador ($1 o menos): no hay precio actual "
     "que comparar",

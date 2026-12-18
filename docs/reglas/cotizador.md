@@ -204,6 +204,9 @@ Cotizador.
   - Las condiciones especiales del libro de apoyos no se aplican.
   - Un apoyo en revisión o de una sola bodega se lista como candidato con el motivo y no se
     aplica.
+  - Un apoyo con dinero que hoy no aporta nada (un $ Costo Apoyado por encima del costo) se lista
+    como «Apoyo sin efecto», la línea avisa «Hay un apoyo que hoy no aporta dinero» y se precia
+    como si no estuviera (desde el 2026-12-18).
   - Un rebate sobre ventas nunca se aplica: se liquida por periodo.
   - Por cliente aplica la jerarquía NIT-sucursal, NIT y grupo empresarial (ver
     [Apoyos de proveedores](apoyos-proveedores.md#apoyo-jerarquia-cliente)). En una cotización

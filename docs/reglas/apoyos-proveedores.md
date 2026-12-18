@@ -135,8 +135,9 @@ cambia cuando hay un apoyo.
   ```
 - **Excepciones:**
   - Si el costo apoyado queda por encima del costo de hoy, el apoyo vale 0: no sube el precio y
-    deja de contar hasta que el costo vuelva a subir. El maestro lo avisa y en el validador sale
-    como «Apoyo sin efecto», que nunca libera una línea.
+    deja de contar hasta que el costo vuelva a subir. El maestro lo avisa; en el validador sale
+    como «Apoyo sin efecto», que nunca libera una línea, y en el Cotizador y Actualización de
+    listas se lista como «Apoyo sin efecto» sin aplicarse.
   - Con una Excepción margen mínimo autorizado JDH, el precio mínimo es el costo apoyado llevado
     a ese margen.
 - **Ejemplo:** referencia 22506: costo apoyado 118.400 y precio apoyado sugerido 147.757, margen
@@ -466,6 +467,18 @@ cambia cuando hay un apoyo.
     listas.
   - Mientras se vende un lote viejo más caro, el precio óptimo no baja del precio actual (ver
     [Costos y márgenes](costos-y-margenes.md#lote-viejo-mas-caro)).
+  - Un apoyo con dinero que hoy no aporta nada ($ Costo Apoyado por encima del costo, o valor
+    0) es un «Apoyo sin efecto»: se lista en la línea con ese motivo y no se aplica. La línea se
+    calcula como si no estuviera, así que una excepción JDH de la misma línea sí aplica.
+  - Caso 6: el precio mínimo se calcula pasando el precio autorizado a margen, y puede quedar un
+    peso por encima del precio autorizado (1.151 en vez de 1.150) por el redondeo. Vender al
+    precio autorizado cumple.
+  - Caso 4 en Actualización de listas: la línea toma el margen garantizado como margen objetivo,
+    así que su precio óptimo puede salir más alto que el de la opción aplicada y el del
+    Cotizador (1.196 en vez de 1.150 en el ejemplo).
+  - Caso 5 en Actualización de listas: la opción de la excepción muestra el mínimo con el umbral
+    de negociación descontado, el punto menos que permite el umbral global (1.163 en el
+    ejemplo); la línea muestra el mínimo de la excepción (1.177).
 - **Parámetro:** {{parametro:umbral_negociacion}} y {{parametro:minimo_apoyado_proveedor}}
   (Ajuste de criterios).
 - **Ejemplo:** costo 1.000, margen del producto 20 % y umbral de 1 punto (precio lista 1.250):
@@ -480,20 +493,9 @@ cambia cuando hay un apoyo.
   - caso 5, excepción de margen de 15 %: mínimo y óptimo 1.000 / 0,85 = 1.177;
   - caso 6, precio mínimo autorizado 1.150: mínimo 1.150; óptimo 1.250;
   - caso 7, categoría de 14 % sin apoyo: mínimo 1.000 / 0,86 = 1.163; óptimo 1.250.
-- **Pendiente:**
-  - Precio mínimo autorizado: el mínimo de la línea puede mostrarse un peso por encima del precio
-    autorizado (1.151 en vez de 1.150) por el redondeo del margen. Vender al precio autorizado sí
-    cumple.
-  - Actualización de listas, % Margen Garantizado con mínimo del proveedor: la línea toma el
-    margen garantizado como margen objetivo y su precio óptimo sale más alto que el de la opción
-    aplicada y el del Cotizador (1.196 en vez de 1.150 en el ejemplo).
-  - Actualización de listas, excepción de margen: la opción muestra el mínimo con el umbral
-    descontado (1.163) y la línea, sin descontarlo (1.177). La opción se elige por el primero.
-  - Cotizador: un apoyo con dinero que hoy no aporta nada ($ Costo Apoyado por encima del costo)
-    deja fuera una excepción JDH de la misma línea. En Actualización de listas sí se aplica la
-    excepción.
 - **Desde:** 2026-12-18. Resumen validado contra el Cotizador y Actualización de listas; cada
-  caso rige desde la fecha de su propia regla.
+  caso rige desde la fecha de su propia regla. El apoyo sin efecto deja de excluir excepciones
+  JDH desde el 2026-12-18 (decisión de BI).
 
 ## Margen con apoyo y sin apoyo {#apoyo-margen-con-y-sin-apoyo}
 
@@ -666,7 +668,8 @@ cambia cuando hay un apoyo.
   - **Cotizador:** gana el que trae más dinero por unidad de costo; en empate, el que dura más (sin
     fecha fin cuenta como el que más). Una Excepción margen JDH solo aplica si ningún apoyo con
     dinero cubre la línea. Los demás se listan con el motivo («Otro apoyo trae más dinero», «Hay
-    un apoyo con dinero»).
+    un apoyo con dinero»). Un apoyo que hoy aporta $0 no cuenta como apoyo con dinero: se lista
+    como «Apoyo sin efecto» (desde el 2026-12-18).
   - **Actualización de listas:** se listan todos los apoyos de los clientes
     de la lista con su precio mínimo y su precio óptimo, y se aplica el que deja el precio mínimo
     más bajo. En empate, el de precio óptimo más bajo, luego el que trae más dinero y luego el
