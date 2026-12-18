@@ -84,6 +84,11 @@ class UpdateUserRequest(BaseModel):
     is_active: bool | None = None
 
 
+# Set while a person is in the commercial view (2026-12-18): only a hint to look the view up,
+# the view itself lives on the server, by user. Signing out clears it.
+VIEW_COOKIE_NAME = "internal_platform_view"
+
+
 def _cookie_kwargs(settings: Settings, max_age: int) -> dict[str, object]:
     return {
         "max_age": max_age,
@@ -121,6 +126,7 @@ def _clear_auth_cookies(response: Response, settings: Settings) -> None:
     response.delete_cookie(
         settings.AUTH_STATE_COOKIE_NAME, path="/", domain=settings.AUTH_COOKIE_DOMAIN or None
     )
+    response.delete_cookie(VIEW_COOKIE_NAME, path="/", domain=settings.AUTH_COOKIE_DOMAIN or None)
 
 
 def _no_store(response: Response) -> Response:

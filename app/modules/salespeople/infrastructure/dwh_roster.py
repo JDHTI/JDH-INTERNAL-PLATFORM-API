@@ -185,6 +185,22 @@ class WarehouseSalesRoster:
             for row in rows
         ]
 
+    async def directors(self) -> list[RosterEntry]:
+        """The directors of the commercial master (``rol`` Director, or Coordinador y
+        Director), by code (``nit``), for the commercial view (2026-12-18)."""
+
+        rows = await self._fetch(
+            f'SELECT btrim(s."nit") AS code, max(s."nombre") AS name,'
+            f' lower(max(btrim(s."correo"))) AS email FROM {self.coordinators} s'
+            " WHERE coalesce(btrim(s.\"nit\"), '') <> ''"
+            " AND lower(btrim(s.\"rol\")) IN ('director', 'coordinador y director')"
+            " GROUP BY 1 ORDER BY 2"
+        )
+        return [
+            RosterEntry(SUPERVISOR, row["code"], _text(row["name"]), email=_text(row["email"]))
+            for row in rows
+        ]
+
     async def supervisors_by_email(self, email: str) -> list[str]:
         """Codes of the coordinators of the commercial master with this e-mail."""
 

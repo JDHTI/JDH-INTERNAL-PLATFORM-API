@@ -310,7 +310,7 @@ class InternalRequestRepository(Protocol):
         *,
         status: str | None,
         q: str | None,
-        owner_id: UUID | None,
+        owner_id: UUID | tuple[UUID, ...] | None,
         page: int,
         size: int,
         approver_email: str | None = None,

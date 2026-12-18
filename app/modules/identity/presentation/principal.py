@@ -2,26 +2,29 @@
 
 from __future__ import annotations
 
-from fastapi import Depends, HTTPException, WebSocket, status
+from dependency_injector.wiring import Provide, inject
+from fastapi import Depends, HTTPException, Request, WebSocket, status
 
+from app.app_container import ApplicationContainer
 from app.modules.identity.application.directory import principal_from_user
 from app.modules.identity.application.service import AuthenticationRequired, IdentityService
 from app.modules.identity.domain.principal import Principal
 from app.modules.identity.infrastructure.entra import EntraError
 from app.modules.identity.infrastructure.models import UserModel
-from app.modules.identity.presentation.router import get_current_user
+from app.modules.identity.presentation.router import VIEW_COOKIE_NAME, get_current_user
 
 
-async def get_current_principal(
+async def get_real_principal(
     user: UserModel = Depends(get_current_user),  # noqa: B008
 ) -> Principal:
-    """Resolve the caller from the SSO cookies (or the dev bypass).
+    """The signed-in person as is, never acting as someone else (the commercial view's own
+    endpoints use it).
 
     Args:
         user (UserModel): User resolved by the identity session dependency.
 
     Returns:
-        Principal: The caller as other modules see it.
+        Principal: The caller.
     """
 
     if not getattr(user, "is_active", True):
@@ -29,6 +32,32 @@ async def get_current_principal(
             status_code=status.HTTP_401_UNAUTHORIZED, detail="Authentication required"
         )
     return principal_from_user(user)
+
+
+@inject
+async def get_current_principal(
+    request: Request,
+    principal: Principal = Depends(get_real_principal),  # noqa: B008
+    views=Depends(  # noqa: B008
+        Provide[ApplicationContainer.v1_container.commercial_view_service.provider]
+    ),
+) -> Principal:
+    """Resolve the caller from the SSO cookies (or the dev bypass); while BI or an
+    administrator is in the commercial view, the caller acting as the viewed person.
+
+    Args:
+        request (Request): The request (its view cookie).
+        principal (Principal): The signed-in person.
+        views: The provider of ``CommercialViewService``, built only when the view cookie
+            is there.
+
+    Returns:
+        Principal: The caller as other modules see it.
+    """
+
+    if not request.cookies.get(VIEW_COOKIE_NAME):
+        return principal
+    return await views().apply(principal)
 
 
 def websocket_origin_allowed(websocket: WebSocket, allowed_origins: list[str]) -> bool:
@@ -74,4 +103,10 @@ async def websocket_principal(websocket: WebSocket, service: IdentityService) ->
     return principal_from_user(authenticated.user)
 
 
-__all__ = ["get_current_principal", "websocket_origin_allowed", "websocket_principal"]
+__all__ = [
+    "VIEW_COOKIE_NAME",
+    "get_current_principal",
+    "get_real_principal",
+    "websocket_origin_allowed",
+    "websocket_principal",
+]

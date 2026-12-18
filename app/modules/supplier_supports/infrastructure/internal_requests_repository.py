@@ -240,18 +240,21 @@ class SqlAlchemyInternalRequestRepository:
         *,
         status: str | None,
         q: str | None,
-        owner_id: UUID | None,
+        owner_id: UUID | tuple[UUID, ...] | None,
         page: int,
         size: int,
         approver_email: str | None = None,
     ) -> tuple[list[InternalRequest], int]:
-        """A page of requests, newest first. ``approver_email``: the ones assigned to that
-        person to decide (not the ones the administrators decide for them)."""
+        """A page of requests, newest first. ``owner_id``: the ones one person (or any of
+        several) asked. ``approver_email``: the ones assigned to that person to decide (not the
+        ones the administrators decide for them)."""
 
         conditions = []
         if status:
             conditions.append(R.status == status)
-        if owner_id is not None:
+        if isinstance(owner_id, tuple):
+            conditions.append(R.requested_by_id.in_(list(owner_id)))
+        elif owner_id is not None:
             conditions.append(R.requested_by_id == owner_id)
         if approver_email is not None:
             conditions.append(R.approver_email == approver_email.strip().lower())
