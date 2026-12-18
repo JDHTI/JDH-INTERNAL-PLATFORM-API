@@ -520,3 +520,31 @@ def test_an_approved_supplier_request_lowers_the_minimum_for_its_customer() -> N
     assert line.support is not None and line.support.support_id == copy.id
     # Supported price 3.000 (the cost at 0 %): it pays 3.000 x 30 % = 900.
     assert line.support_amount == Decimal("900.00") and line.min_price == Decimal("3000")
+
+
+def test_a_support_that_brings_no_money_is_listed_without_effect() -> None:
+    """2026-12-18: a supported cost over today's cost brings $0; it is shown as «Apoyo sin
+    efecto», never applied, and a JDH exception of the line applies instead."""
+
+    above_cost = agreement(
+        calc_method="costo_neto", supplier_value=Decimal("3100"), product_sku="2537"
+    )
+    exception = agreement(
+        kind="excepcion_margen",
+        calc_method="margen_minimo",
+        min_margin_pct=Decimal("0.15"),
+        supported_margin_pct=Decimal("0.15"),
+        product_sku="2537",
+    )
+
+    alone = build([above_cost], channel="HOTELES Y CLUBES")
+    with_exception = build([above_cost, exception], channel="HOTELES Y CLUBES")
+
+    # Cost 3,000, target 20 %: without the support, the general rule.
+    assert alone.support is None and "apoyo_sin_efecto" in alone.problems
+    [candidate] = alone.support_candidates
+    assert candidate.reason.startswith("Apoyo sin efecto")
+    assert alone.min_price == Decimal(3704) and alone.optimal_price == Decimal(3750)
+    # The exception is no longer kept out by a support worth $0: 3,000 / 0.85 = 3,529.41.
+    assert with_exception.support.calc_method == "margen_minimo"
+    assert with_exception.min_price == Decimal(3530)

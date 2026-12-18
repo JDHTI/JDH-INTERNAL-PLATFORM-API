@@ -57,7 +57,7 @@ def test_a_big_load_runs_in_the_background_and_ends_with_its_report(client, repo
     # 2026-12-04: a 20,000-row file outlasted the 30 s of the infrastructure proxy (504).
     sent = client.post(
         f"{BASE}/bulk/jobs",
-        params={"supplier_code": "233", "apply": "true"},
+        params={"supplier_code": "233", "apply": "true", "confirm_global": "true"},
         files={"file": ("apoyos.csv", FILE.encode(), "text/csv")},
     )
 
@@ -114,11 +114,25 @@ def test_bulk_simulates_then_applies(client) -> None:
         float(body["preview"][0]["supplier_value"]) == 0.05
     )
     assert client.post(f"{BASE}/search", json={}).json()["total"] == 0
+    # The 8749 row has no NIT: a global support (2026-12-18), listed and held until confirmed.
+    assert body["global_rows"] == 1 and body["global_confirmation_required"] is True
+    assert body["global_preview"][0]["position"] == 3
+    assert body["global_preview"][0]["customer_scope"] == "global"
+    held = upload(client, apply="true").json()
+    assert held["applied"] is False and held["global_confirmation_required"] is True
+    assert client.post(f"{BASE}/search", json={}).json()["total"] == 0
 
-    applied = upload(client, apply="true").json()
+    applied = upload(client, apply="true", confirm_global="true").json()
 
     assert applied["applied"] is True and len(applied["created"]) == 2
-    assert client.post(f"{BASE}/search", json={}).json()["total"] == 2
+    assert applied["global_confirmation_required"] is False
+    found = client.post(f"{BASE}/search", json={"customer_scopes": ["global"]}).json()
+    assert found["total"] == 1
+    [item] = found["items"]
+    assert item["is_global"] is True and item["product_sku"] == "8749"
+    assert item["customer_scope_label"] == "Global: todos los clientes"
+    assert "todos los clientes" in item["global_warning"]
+    assert client.post(f"{BASE}/search", json={"is_global": False}).json()["total"] == 1
 
 
 def test_bulk_reports_errors_and_saves_nothing(client) -> None:

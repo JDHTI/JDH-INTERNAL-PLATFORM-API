@@ -12,7 +12,8 @@ is not lost.
 - Only rows with a reason count; the rest are lines served in full.
 - The reason is looked up by name in the catalog; the workbook's responsible is not used (the
   catalog says who answers for each reason).
-- A line that already has another reason keeps it, unless the upload overwrites.
+- A line that already has another reason keeps it, unless the upload overwrites or the reason
+  was given by the rules (2026-12-18): the workbook's then replaces it.
 """
 
 from __future__ import annotations
@@ -289,7 +290,8 @@ def plan_upload(
         for row in pending:
             if row.reason is not None and row.reason.id == reason.id:
                 report.unchanged += 1
-            elif row.reason is not None and not overwrite:
+            # A reason the rules gave yields to the workbook's (2026-12-18).
+            elif row.reason is not None and not overwrite and not row.reason_automatic:
                 report.kept += 1
             else:
                 report.assigned += 1

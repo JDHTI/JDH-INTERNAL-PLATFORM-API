@@ -25,7 +25,9 @@ async def make_support(service, manager, sku: str, nit: str | None = None) -> ob
         customer_nit=nit,
         reference_cost=Decimal("1000"),
     )
-    return (await service.create(manager, data, supplier_code="233")).support.id
+    return (
+        await service.create(manager, data, supplier_code="233", confirm_global=True)
+    ).support.id
 
 
 @pytest.fixture

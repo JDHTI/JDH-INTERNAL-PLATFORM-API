@@ -166,6 +166,12 @@ async def test_the_plan_pairs_by_co_document_and_reference() -> None:
     assert report.months["2026-11"] == {"rows": 6, "matched": 3}
     assert replaced.assignments == {agotado.id: ["l1"], encargo.id: ["mine"]}
 
+    # A reason the rules gave yields to the workbook's without overwriting (2026-12-18).
+    repository.automatic.add("mine")
+    lines = await repository.lines_for_documents([row.document for row in read.with_reason])
+    automatic = plan_upload(read, lines, reasons, overwrite=False, copied_months=copied)
+    assert automatic.assignments == {agotado.id: ["l1"], encargo.id: ["mine"]}
+
 
 async def test_an_upload_runs_in_the_background_and_applies_when_asked() -> None:
     repository = await synced(line("l1", order="101", co="001", ordered="3", dispatched="1"))

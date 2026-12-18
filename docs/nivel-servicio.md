@@ -113,22 +113,60 @@ dos capturas del tablero (99,7 % y 93,2 %), como se ve en `tests/modules/service
 - Un ítem que el último cálculo no alcanzó (no se pidió en esos meses) es **D** (2026-11-30): no
   hay «sin clasificar».
 
-## Motivo automático «PROMOCIONAL» (2026-12-07)
+## Clasificación MTS / MTO (2026-12-18)
 
-Una línea pendiente vendida a **$1 o menos por unidad** toma sola el motivo «PROMOCIONAL», cuyo
-responsable es COMERCIAL. Son los obsequios y promociones que SIESA factura a $0 o $1.
+Cada producto en cada C.O. es **MTS** (bajo inventario) o **MTO** (bajo pedido o encargo).
 
-- **La regla:** valor subtotal de la línea ≤ $1 × cantidad pedida. Una línea sin cantidad se
-  compara por su valor total.
-- **Cuándo se aplica:** el job `service-level-sync`, en cada corrida y sobre toda la copia, apenas
-  copia las líneas. `assigned_by` es «Automático: valor unitario ≤ $1» y el detalle del job dice
-  cuántas líneas lo tomaron (`promotional`).
-- **No reemplaza:** si alguien ya le había puesto un motivo a la línea, ese se queda. Si alguien
-  le cambia el motivo a mano, el job no lo vuelve a poner. Si se lo quita, la siguiente corrida
-  se lo vuelve a poner.
+1. **«TALLER»:** si la descripción corta del ítem (`consumo.productos.descripcion_corta`) termina
+   en «TALLER», es MTO, venda lo que venda. En SIESA la palabra viene pegada al código
+   (`…31712324TALLER`), así que la regla mira el final del texto, no la última palabra (536
+   productos el 2026-12-18).
+2. **Frecuencia de ventas:** meses con venta neta (unidades > 0, `consumo.ventas`, C.O. del
+   documento) en los **4 meses cerrados** ÷ 4. Más de 50 % (3 o 4 meses) es MTS; 50 % o menos (0
+   a 2 meses) es MTO. Un producto sin ventas en el C.O. es MTO.
+
+- **Ventana:** el mes anterior y los tres antes (decisión del usuario, 2026-12-18: el mes en curso
+  no cuenta porque al empezar el mes volvería MTO a productos que sí rotan).
+- **Cuándo se recalcula:** el job `service-level-sync`, al cambiar de mes. Si el DWH no trae
+  ventas, se conserva la clasificación anterior.
+- **Qué se guarda:** solo los productos con ventas (`service_level_supply_types`). Los que no
+  están son MTO.
+- Con agosto a noviembre de 2026: 14.478 productos por C.O., 8.924 MTS.
+
+## Motivos automáticos (2026-12-07, ampliados el 2026-12-18)
+
+Una línea pendiente a la que nadie le puso motivo toma sola el **primero** de estos que aplique
+(orden decidido por el usuario el 2026-12-18):
+
+| # | Regla | Motivo | `assigned_by` |
+| --- | --- | --- | --- |
+| 1 | Vendida a **$1 o menos por unidad** (valor subtotal ≤ $1 × cantidad pedida) | PROMOCIONAL | «Automático: valor unitario ≤ $1» |
+| 2 | Nivel de servicio de proveedores tiene, para el **mismo producto, C.O. y mes**, uno de estos motivos (de incumplimiento o de faltante, en este orden): | | «Automático: NS proveedores» |
+| | AGOTADO | AGOTADO PROVEEDOR | |
+| | INCUMPLIDO | INCUMPLIMIENTO TIEMPO DE ENTREGA (PROV) | |
+| | BLOQUEO POR CARTERA | PAGO PROVEEDOR | |
+| | DESCODIFICADO | DESCODIFICADO | |
+| | BAJO PEDIDO | PENDIENTE POR ENCARGO (MTO) | |
+| 3 | El producto es **MTO** en el C.O. de la línea | PENDIENTE POR ENCARGO (MTO) | «Automático: producto MTO» |
+
+- **El mes:** el del cumplido de la orden de compra y el del cumplido del pedido de venta.
+- **Se recalculan:** cada corrida vuelve a calcular el motivo automático de las líneas pendientes
+  cumplidas desde el inicio del mes de la ventana del job (y de los meses de historia que copie).
+  Si cambia la regla que aplica, cambia el motivo; si ya no aplica ninguna, se quita.
+- **Cuándo corren:** al final de `service-level-sync` y también al final de
+  `supplier-service-level-sync`. Así un «AGOTADO» del proveedor llega el mismo día, corra primero
+  el job que corra.
+- **No reemplazan:** un motivo puesto por una persona (a mano o con el libro del área) nunca se
+  toca. Si alguien quita un motivo automático, la siguiente corrida lo vuelve a poner.
+- **El libro del área sí reemplaza un automático**, aunque la carga no marque `overwrite`: lo que
+  dice una persona prima sobre la regla.
+- **Un motivo desactivado o renombrado** en el catálogo no aplica: se pasa a la regla siguiente.
+  Las reglas buscan los motivos por su código, y renombrar cambia el código.
+- Hasta que exista la primera clasificación MTS/MTO, ningún producto cuenta como MTO.
+- El detalle del job trae `automatic` (líneas que tomaron cada motivo, por código, y `removed`),
+  `promotional` y `supply_types` (conteo MTS/MTO cuando se recalcula).
 - La línea sigue contando en los KPIs como cualquier otra pendiente; solo deja de estar «sin
   motivo».
-- El motivo lo siembra la migración `0111`. Desactivarlo en el catálogo apaga la regla.
 
 ## Endpoints (`/api/v1/service-level`)
 
@@ -148,6 +186,7 @@ Todos los endpoints de lectura toman los mismos filtros.
 | `responsible` | Responsable del motivo. |
 | `product_class`, `customer_class` | `A`, `B`, `C` o `D`. |
 | `pending` | `true`: solo las líneas con pendiente. `false`: solo las servidas. |
+| `supply_type` | `MTS` o `MTO` del producto en su C.O. (2026-12-18). |
 
 ### Lista
 
@@ -183,7 +222,9 @@ Todos los endpoints de lectura toman los mismos filtros.
   - cantidades pedida, remisionada y pendiente, subtotal y valor pendiente;
   - NIT, razón social y vendedor;
   - clase del cliente y de la referencia;
-  - motivo con su responsable y la nota.
+  - motivo con su responsable y la nota;
+  - `supply_type` (`MTS` o `MTO` del producto en su C.O.) y `reason_automatic` (`true` si el
+    motivo lo puso una regla; se recalcula cada día). Ambos desde el 2026-12-18.
 - Respuesta: `{items, total, page, size, since, until, kpis, bands, as_of}`. `as_of` es la última
   copia del job.
 
@@ -195,7 +236,7 @@ Todos los endpoints de lectura toman los mismos filtros.
     libro del área. Las columnas son C.O., fechas del pedido, del cumplido y de actualización,
     documento, bodega, proveedor, referencia y descripción, cantidades pedida, remisionada y
     pendiente, subtotal y valor pendiente, NIT, razón social, sucursal, vendedor, motivo,
-    responsable, observación y clases ABCD del producto y del cliente.
+    responsable, observación, clases ABCD del producto y del cliente y «MTS/MTO».
 - **Va en segundo plano:** un mes completo son unas 190.000 líneas y escribirlo toma más de un
   minuto, más de lo que espera una petición.
   - La respuesta es 202 con `{id, status: procesando, since, until, filters, …}`.

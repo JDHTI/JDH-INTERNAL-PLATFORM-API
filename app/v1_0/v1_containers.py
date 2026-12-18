@@ -249,9 +249,11 @@ from app.modules.quotations.infrastructure.workbook import PriceListWorkbookWrit
 from app.modules.sales.application.service import SalesService
 from app.modules.sales.infrastructure.dwh_source import WarehouseSalesSource
 from app.modules.sales.infrastructure.repository import SqlAlchemySalesRepository
+from app.modules.salespeople.application.commercial_view import CommercialViewService
 from app.modules.salespeople.application.service import SalesScopeService
 from app.modules.salespeople.infrastructure.dwh_roster import WarehouseSalesRoster
 from app.modules.salespeople.infrastructure.repository import SqlAlchemyLinkRepository
+from app.modules.salespeople.infrastructure.view_store import RedisViewStore
 from app.modules.service_level.application.access import ServiceLevelAccess
 from app.modules.service_level.application.reports import ReportService
 from app.modules.service_level.application.service import ServiceLevelService
@@ -261,6 +263,7 @@ from app.modules.service_level.infrastructure.dwh_source import WarehouseOrderLi
 from app.modules.service_level.infrastructure.reason_file import read_reason_workbook
 from app.modules.service_level.infrastructure.report_file import report_workbook
 from app.modules.service_level.infrastructure.repository import SqlAlchemyServiceLevelRepository
+from app.modules.service_level.infrastructure.sales_frequency import WarehouseSalesFrequency
 from app.modules.sig_formats.application.service import SigFormatService
 from app.modules.sig_formats.infrastructure.adapters import (
     DocumentManagerFormatFiles,
@@ -477,6 +480,8 @@ class V1Container(containers.DeclarativeContainer):
         AreaService,
         repository=area_repository,
         users=user_directory,
+        # A viewed person without a platform user takes a role of Comercial (vista comercial).
+        view_area_slug=config.quotations.manager_area_slug,
     )
     # One per process: it counts the sockets of each user and holds the handshake slots.
     notification_live = providers.Singleton(
@@ -733,6 +738,16 @@ class V1Container(containers.DeclarativeContainer):
         ),
         leader_area_slugs=providers.List(config.quotations.manager_area_slug),
     )
+    # Vista comercial (2026-12-18): BI and the administrators act as a person of the
+    # commercial master; the view lives in Redis for eight hours.
+    commercial_view_service = providers.Factory(
+        CommercialViewService,
+        store=providers.Factory(RedisViewStore, redis=redis),
+        roster=sales_roster,
+        users=user_directory,
+        access=area_service,
+        allowed_area_slugs=providers.List(config.quotations.approver_area_slug),
+    )
     # --- Commercial masters (DWH mirror) and supplier supports ---
     commercial_master_repository = providers.Factory(
         SqlAlchemyCommercialMasterRepository, database=database
@@ -872,6 +887,8 @@ class V1Container(containers.DeclarativeContainer):
         # The general «Mínimo apoyado por proveedor» of the Ajuste de criterios (2026-12-10).
         minimum=cost_settings_service,
         scope_options=providers.Factory(SqlAlchemyScopeOptions, database=database),
+        # Who created and changed each support, by name (audit, 2026-12-18).
+        people=user_directory,
     )
     supplier_support_request_repository = providers.Factory(
         SqlAlchemySupportRequestRepository, database=database
@@ -1472,6 +1489,12 @@ class V1Container(containers.DeclarativeContainer):
         max_range_days=config.service_level.max_range_days,
         backfill_months=config.service_level.backfill_months,
         report_writer=providers.Object(report_workbook),
+        # The sales of the four closed months, for MTS / MTO (2026-12-18).
+        sales=providers.Factory(
+            WarehouseSalesFrequency,
+            connection=data_provider,
+            schema=settings.provided.DWH_SCHEMA,
+        ),
     )
     # The Excel report, written in the background and kept in the bucket a few days.
     service_level_report_service = providers.Factory(

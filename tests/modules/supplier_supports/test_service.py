@@ -115,7 +115,9 @@ async def test_a_margin_exception_takes_its_margin_from_the_field_the_form_shows
         supported_margin_pct=D("0.10"),
     )
 
-    created = (await service.create(manager, exception, supplier_code="233")).support
+    created = (
+        await service.create(manager, exception, supplier_code="233", confirm_global=True)
+    ).support
 
     # «Excepción margen mínimo autorizado JDH» is the exception's margin: both fields agree.
     saved = created.data
@@ -154,7 +156,8 @@ async def test_margin_exceptions_need_no_supplier(service, manager) -> None:
         authorized_by="ISABEL QUIROGA",
     )
 
-    view = await service.create(manager, data)
+    # For the whole customer (no SKU): a global support, confirmed.
+    view = await service.create(manager, data, confirm_global=True)
 
     assert view.support.data.commercial_supplier_id is None
 

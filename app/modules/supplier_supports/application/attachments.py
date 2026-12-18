@@ -45,6 +45,9 @@ _CRITERIA = (
     "has_issues",
     "has_conflicts",
     "has_attachments",
+    "customer_scopes",
+    "product_scopes",
+    "is_global",
 )
 
 

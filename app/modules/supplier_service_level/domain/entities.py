@@ -35,6 +35,10 @@ proveedores.md``):
 - **Reasons**: two catalogs. A late line takes a reason of *incumplimiento* (in tiempo de
   entrega); a line with quantity pending takes one of *faltante*. Each reason says who answers
   for it (PROVEEDOR, JDH, COMPRAS, EXTERNO).
+- **Automatic «AGOTADO»** (2026-12-18): a line with something entered (quantity > 0) and
+  something pending takes the shortage reason «AGOTADO» on its own, worked out again on every
+  run (it goes away when the rule stops holding). A shortage reason given by a person is never
+  replaced. Nivel de servicio (sales orders) reads these reasons by product, C.O. and month.
 """
 
 from __future__ import annotations
@@ -107,6 +111,10 @@ ORDER_SORTS = (
     "supplier",
 )
 WITHOUT_REASON = "none"
+# The shortage reason the job gives on its own (2026-12-18): a line with something entered and
+# something pending is «AGOTADO» unless a person gave another reason.
+OUT_OF_STOCK_REASON = "agotado"
+OUT_OF_STOCK_ACTOR = "Automático: entrada con pendiente"
 MAX_REASON_NAME = 120
 MAX_RESPONSIBLE = 60
 MAX_NOTE = 500
@@ -741,6 +749,9 @@ class SyncReport:
     skipped: str | None = None
     months: tuple[str, ...] = ()
     months_missing: int = 0
+    # Lines that took the automatic shortage reason «AGOTADO» this run, and that lost it.
+    out_of_stock_given: int = 0
+    out_of_stock_removed: int = 0
 
     def as_dict(self) -> dict:
         return {
@@ -757,6 +768,8 @@ class SyncReport:
             "skipped": self.skipped,
             "months": list(self.months),
             "months_missing": self.months_missing,
+            "out_of_stock_given": self.out_of_stock_given,
+            "out_of_stock_removed": self.out_of_stock_removed,
         }
 
 
@@ -821,6 +834,8 @@ __all__ = [
     "NO_LEAD_TIME",
     "ON_TIME",
     "ORDER_SORTS",
+    "OUT_OF_STOCK_ACTOR",
+    "OUT_OF_STOCK_REASON",
     "REASON_KINDS",
     "REFERENCE_FOUND",
     "REFERENCE_NONE",

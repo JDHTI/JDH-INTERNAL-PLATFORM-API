@@ -80,6 +80,23 @@ desactiva en cualquier área desde el panel (ver "Módulos por área").
 `maestros` solo se ve en Comercial si un administrador lo enciende allí. A mano queda asignar las
 personas a cada rol.
 
+**Vista comercial** (`/api/v1/commercial-view`, 2026-12-18): BI y los administradores de la
+plataforma (owner, admin) actúan como un vendedor activo, un coordinador o un director del
+maestro comercial, para ver Comercial como esa persona y trabajar como ella. Mientras dura:
+
+- valen los permisos de la persona: los de su usuario si tiene (por correo), si no el rol de
+  Comercial de su tipo («Asesor comercial», «Coordinador», «Director»). El rol global se
+  pierde: un administrador no lo es dentro de la vista;
+- valen sus clientes: los códigos del vendedor, los equipos del coordinador, todos para el
+  director;
+- lo que se hace es real y el autor (`created_by` y demás) sigue siendo el usuario real; la
+  campana también es la suya;
+- dura ocho horas o hasta salir, se guarda en Redis por usuario y la cookie
+  `internal_platform_view` solo avisa que hay que buscarla. Entrar y salir quedan en el registro
+  de permisos (`commercial_view_started`, `commercial_view_ended`). Quien deja de ser BI o
+  administrador sale solo en su siguiente petición. Detalle en
+  [vista-comercial.md](vista-comercial.md).
+
 **Maestro de productos en Comercial** (migración `0108_comercial_role_grants`, 2026-12-04): los
 asesores veían el histórico de alzas con sus costos.
 

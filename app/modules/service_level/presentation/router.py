@@ -75,6 +75,7 @@ Dimension = Literal[
     "customer_class",
 ]
 ClassFilter = Literal["A", "B", "C", "D"]
+SupplyFilter = Literal["MTS", "MTO"]
 ClassKind = Literal["producto", "cliente"]
 Order = Literal["asc", "desc"]
 
@@ -93,6 +94,7 @@ _RESPONSIBLE = Query(default=None, max_length=60)
 _PRODUCT_CLASS = Query(default=None, description="ABCD class of the product in its C.O.")
 _CUSTOMER_CLASS = Query(default=None, description="ABCD class of the customer's NIT")
 _PENDING = Query(default=None, description="true: only lines with something pending")
+_SUPPLY_TYPE = Query(default=None, description="MTS or MTO of the product in its C.O.")
 _ORDER = Query(default="desc")
 _PAGE = Query(default=1, ge=1)
 _SIZE = Query(default=50, ge=1, le=MAX_PAGE_SIZE)
@@ -214,6 +216,10 @@ class LineResponse(BaseModel):
     reason_at: datetime | None
     product_class: str | None
     customer_class: str | None
+    # MTS or MTO of the product in the line's C.O. (2026-12-18).
+    supply_type: str | None = None
+    # The reason was given by the rules (worked out again every day), not by a person.
+    reason_automatic: bool = False
 
 
 class LinesPageResponse(BaseModel):
@@ -485,6 +491,8 @@ def _line(row: LineRow) -> LineResponse:
         reason_at=row.reason_at,
         product_class=row.product_class,
         customer_class=row.customer_class,
+        supply_type=row.supply_type,
+        reason_automatic=row.reason_automatic,
     )
 
 
@@ -598,7 +606,9 @@ class FilterParams:
         product_class: ClassFilter | None = _PRODUCT_CLASS,
         customer_class: ClassFilter | None = _CUSTOMER_CLASS,
         pending: bool | None = _PENDING,
+        supply_type: SupplyFilter | None = _SUPPLY_TYPE,
     ) -> None:
+        self.supply_type = supply_type
         self.since = since
         self.until = until
         self.co = co
@@ -647,6 +657,7 @@ class FilterParams:
             product_class=self.product_class,
             customer_class=self.customer_class,
             pending=self.pending if pending is None else pending,
+            supply_type=self.supply_type,
         )
 
 

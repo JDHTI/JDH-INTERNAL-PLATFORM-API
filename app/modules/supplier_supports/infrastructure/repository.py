@@ -44,6 +44,7 @@ from app.modules.commercial_masters.infrastructure.models import (
     CustomerModel,
     ProductModel,
 )
+from app.modules.supplier_supports.domain import scope
 from app.modules.supplier_supports.domain.entities import (
     Conflict,
     Issue,
@@ -485,6 +486,70 @@ def _of_customers(nits: Sequence[str]) -> ColumnElement[bool]:
         and_(S.customer_nit.in_(list(nits)), S.group_wide.is_(False)),
         _by_group(groups_of_nits(nits)),
     )
+
+
+def _filled(column: Any) -> ColumnElement[bool]:
+    return func.coalesce(func.cardinality(column), 0) > 0
+
+
+def _without_customer() -> ColumnElement[bool]:
+    return and_(S.customer_nit.is_(None), S.customer_group.is_(None))
+
+
+def _has_product() -> ColumnElement[bool]:
+    return or_(
+        S.product_sku.is_not(None), S.supplier_sku.is_not(None), S.product_category.is_not(None)
+    )
+
+
+def _customer_scope(kind: str) -> ColumnElement[bool]:
+    """The supports assigned to this kind of customer (:func:`scope.customer_scope`). Without a
+    customer, a support matches each dimension it has; ``global`` is the one with none."""
+
+    if kind == scope.BRANCH:
+        return and_(
+            S.customer_nit.is_not(None),
+            S.customer_branch_id.is_not(None),
+            S.group_wide.is_(False),
+        )
+    if kind == scope.GROUP:
+        return or_(
+            S.group_wide.is_(True), and_(S.customer_group.is_not(None), S.customer_nit.is_(None))
+        )
+    if kind == scope.CUSTOMER:
+        return and_(
+            S.customer_nit.is_not(None), S.customer_branch_id.is_(None), S.group_wide.is_(False)
+        )
+    if kind == scope.EVERYONE:
+        return and_(
+            _without_customer(),
+            not_(_filled(S.regionals)),
+            not_(_filled(S.business_units)),
+            not_(_filled(S.channels)),
+        )
+    column = {
+        scope.REGIONAL: S.regionals,
+        scope.BUSINESS_UNIT: S.business_units,
+        scope.CHANNEL: S.channels,
+    }[kind]
+    return and_(_without_customer(), _filled(column))
+
+
+def _product_scope(kind: str) -> ColumnElement[bool]:
+    """The supports assigned to a reference, a category or the whole portfolio."""
+
+    reference = or_(S.product_sku.is_not(None), S.supplier_sku.is_not(None))
+    if kind == scope.REFERENCE:
+        return reference
+    if kind == scope.CATEGORY:
+        return and_(not_(reference), S.product_category.is_not(None))
+    return not_(_has_product())
+
+
+def _global() -> ColumnElement[bool]:
+    """A support with no customer or no reference (:func:`scope.is_global`)."""
+
+    return or_(_without_customer(), not_(_has_product()))
 
 
 def _of_branches(pairs: Sequence[tuple[str, str]]) -> ColumnElement[bool]:
@@ -1131,6 +1196,12 @@ class SqlAlchemySupportRepository:
             conditions.append(_of_branches(spec.customer_branches))
         if spec.business_groups:
             conditions.append(_of_groups(spec.business_groups, one_copy=one_copy))
+        if spec.customer_scopes:
+            conditions.append(or_(*(_customer_scope(kind) for kind in spec.customer_scopes)))
+        if spec.product_scopes:
+            conditions.append(or_(*(_product_scope(kind) for kind in spec.product_scopes)))
+        if spec.is_global is not None:
+            conditions.append(_global() if spec.is_global else not_(_global()))
         if one_copy and not spec.business_groups:
             # Without a customer filter too, each business group's support shows once; with
             # NITs, by the copy of one of them.

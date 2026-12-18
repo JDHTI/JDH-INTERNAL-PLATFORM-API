@@ -27,7 +27,12 @@ from dataclasses import dataclass
 from uuid import UUID
 
 from app.core.errors import ConflictError, ForbiddenError, InvalidInputError, NotFoundError
-from app.modules.identity.domain.principal import Principal
+from app.modules.identity.domain.principal import (
+    COORDINATOR_VIEW,
+    DIRECTOR_VIEW,
+    Principal,
+    ViewSubject,
+)
 from app.modules.salespeople.domain.entities import (
     AUTO,
     EVERYTHING,
@@ -195,6 +200,8 @@ class SalesScopeService:
             SalesScope: ``all`` (codes ``None``), ``team``, ``mine`` or ``none``.
         """
 
+        if principal.view is not None:
+            return await self._viewed_scope(principal.view)
         if await self._sees_everything(principal):
             stored = await self.links.list_for_user(principal.user_id)
             sellers = tuple(link.code for link in stored if link.kind == SELLER)
@@ -214,6 +221,25 @@ class SalesScopeService:
         if sellers:
             return SalesScope(MINE, tuple(sellers), (), tuple(sorted(sellers)))
         return NOTHING
+
+    async def _viewed_scope(self, view: ViewSubject) -> SalesScope:
+        """The customers of the person a commercial view acts as: a director sees every
+        customer, a coordinator their teams' salespeople, a salesperson their codes (every
+        code of their e-mail, as when they sign in)."""
+
+        if view.kind == DIRECTOR_VIEW:
+            return SalesScope(EVERYTHING.scope, (), (), None)
+        if view.kind == COORDINATOR_VIEW:
+            team = await self.roster.team([view.code])
+            return SalesScope(TEAM, (), (view.code,), tuple(sorted({*team})))
+        codes = {view.code}
+        if view.email:
+            try:
+                codes |= {entry.code for entry in await self.roster.sellers_by_email(view.email)}
+            except Exception:  # noqa: BLE001 - the chosen code is enough without the warehouse
+                logger.warning("salespeople: e-mail codes of a viewed seller skipped")
+        ordered = tuple(sorted(codes))
+        return SalesScope(MINE, ordered, (), ordered)
 
     # --- Administration ---
 

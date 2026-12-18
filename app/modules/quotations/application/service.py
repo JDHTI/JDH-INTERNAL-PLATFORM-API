@@ -614,14 +614,14 @@ class QuotationService:
         main lists, whoever manages them. Those who only see it (a quotation of a team
         customer made by someone else, a director, the call center's leader) never do."""
 
-        if quotation.created_by_id == principal.user_id or await self.can_validate(
+        if quotation.created_by_id == principal.access_user_id or await self.can_validate(
             principal, quotation.kind
         ):
             return True
-        if quotation.kind == vocabulary.QUOTATION and self._team_made(
-            await self._scope(principal), quotation
-        ):
-            return True
+        if quotation.kind == vocabulary.QUOTATION:
+            scope = await self._scope(principal)
+            if self._team_made(scope, quotation) or self._made_in_view(principal, scope, quotation):
+                return True
         # The main lists are one shared board: whoever manages the module edits every list.
         return quotation.kind == vocabulary.MAIN_LIST and await self.can_manage(
             principal, quotation.kind
@@ -716,7 +716,7 @@ class QuotationService:
         seller = None
         if can_manage and kind == vocabulary.QUOTATION:
             try:
-                sellers = await self.warehouse.sellers(principal.email)
+                sellers = await self.warehouse.sellers(principal.identity_email)
             except Exception:  # noqa: BLE001 - the link is a convenience
                 sellers = []
             seller = sellers[0] if sellers else None
@@ -838,6 +838,19 @@ class QuotationService:
             and bool(set(quotation.creator_seller_codes) & set(scope.codes or ()))  # type: ignore[union-attr]
         )
 
+    @staticmethod
+    def _made_in_view(principal: Principal, scope, quotation: Quotation) -> bool:
+        """Under a commercial view: a quotation the real user made acting as one of the viewed
+        person's sellers (its creator codes are theirs). It is the viewed person's to work on,
+        though its author stays the real user (2026-12-18)."""
+
+        return (
+            principal.view is not None
+            and scope is not None
+            and quotation.created_by_id == principal.user_id
+            and bool(set(quotation.creator_seller_codes) & set(scope.seller_codes))
+        )
+
     async def _led_members(self, principal: Principal) -> frozenset[UUID] | None:
         """The members of the call center when the caller leads it; ``None`` otherwise."""
 
@@ -849,7 +862,7 @@ class QuotationService:
         """Outside validation, each person reaches only the quotations they created; the call
         center's leader, also those of its members (2026-11-23)."""
 
-        if quotation.created_by_id == principal.user_id or await self._sees_all(
+        if quotation.created_by_id == principal.access_user_id or await self._sees_all(
             principal, quotation.kind
         ):
             return
@@ -858,11 +871,16 @@ class QuotationService:
             if members is not None and quotation.created_by_id in members:
                 return
             # A coordinator sees the quotations of their sellers' customers (2026-11-23) and
-            # whatever their sellers created (2026-12-10).
+            # whatever their sellers created (2026-12-10). Under a commercial view, a seller
+            # too: the real user's quotations made as them are among them (2026-12-18).
             scope = await self._scope(principal)
             if self._team_made(scope, quotation) or (
-                self._coordinates(scope) and scope.allows(quotation.salesperson_code)  # type: ignore[union-attr]
+                (self._coordinates(scope) or principal.view is not None)
+                and scope is not None
+                and scope.allows(quotation.salesperson_code)
             ):
+                return
+            if self._made_in_view(principal, scope, quotation):
                 return
         # The main lists are one shared board: whoever reads the module sees every list.
         if quotation.kind == vocabulary.MAIN_LIST and await self.can_read(
@@ -919,12 +937,14 @@ class QuotationService:
                 codes = list(self._seller_scope(sales) or ())
             return await self.masters.customers(codes, q, page, size, internal=internal), linked
         if scope == "mine":
-            codes = [seller.code for seller in await self.warehouse.sellers(principal.email)]
+            codes = [
+                seller.code for seller in await self.warehouse.sellers(principal.identity_email)
+            ]
             return await self.masters.customers(codes, q, page, size, internal=internal), bool(
                 codes
             )
         try:
-            linked = bool(await self.warehouse.sellers(principal.email))
+            linked = bool(await self.warehouse.sellers(principal.identity_email))
         except Exception:  # noqa: BLE001 - searching every customer needs no warehouse
             linked = False
         return await self.masters.customers(None, q, page, size, internal=internal), linked
@@ -951,7 +971,9 @@ class QuotationService:
                 codes = list(self._seller_scope(sales) or ())
             return await self.masters.business_groups(codes, q, page, size), linked
         if scope == "mine":
-            codes = [seller.code for seller in await self.warehouse.sellers(principal.email)]
+            codes = [
+                seller.code for seller in await self.warehouse.sellers(principal.identity_email)
+            ]
             return await self.masters.business_groups(codes, q, page, size), bool(codes)
         return await self.masters.business_groups(None, q, page, size), False
 
@@ -2303,15 +2325,19 @@ class QuotationService:
             # The call center's leader lists the quotations of every member (and its own).
             members = await self._led_members(principal)
             if members is not None:
-                team = members | {principal.user_id}
+                team = members | {principal.access_user_id}
             else:
-                # A coordinator: their own and those of their sellers' customers.
+                # A coordinator: their own and those of their sellers' customers. Under a
+                # commercial view a seller lists the same way, so the quotations the real user
+                # made as them show up (2026-12-18).
                 scope = await self._scope(principal)
-                if self._coordinates(scope):
-                    visible_to = (principal.user_id, tuple(scope.codes or ()))  # type: ignore[union-attr]
+                if self._coordinates(scope) or (principal.view is not None and scope is not None):
+                    visible_to = (principal.access_user_id, tuple(scope.codes or ()))  # type: ignore[union-attr]
         return await self.repository.list(
             created_by_id=(
-                principal.user_id if own_only and team is None and visible_to is None else None
+                principal.access_user_id
+                if own_only and team is None and visible_to is None
+                else None
             ),
             created_by_ids=team,
             visible_to=visible_to,
@@ -3729,7 +3755,7 @@ class QuotationService:
         if not approver and not await self.can_manage(principal, quotation.kind):
             raise ForbiddenError("No tienes permiso para devolver la cotización")
         text = (note or "").strip() or None
-        if approver and quotation.created_by_id != principal.user_id and text is None:
+        if approver and quotation.created_by_id != principal.access_user_id and text is None:
             raise InvalidInputError("Escribe por qué devuelves la cotización")
         now = datetime.now(UTC)
         accepted = (

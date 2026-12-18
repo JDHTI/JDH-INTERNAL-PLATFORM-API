@@ -283,6 +283,13 @@ class SupplierMinimumSource(Protocol):
     async def supplier_minimum(self) -> Decimal: ...
 
 
+class PeopleNames(Protocol):
+    """The names of the platform users, for the audit of who created or changed a support
+    (stored by email)."""
+
+    async def names_by_email(self, emails: Sequence[str]) -> dict[str, str]: ...
+
+
 class ScopeOptionsSource(Protocol):
     """The values a support's scope may take, from the masters (2026-12-10): regionals,
     business units and channels of the active customers, and the warehouses."""

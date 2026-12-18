@@ -314,6 +314,10 @@ class SupportView:
     margin_list: str | None = None
     # In force and ending within a month («por vencer»); its state stays ``vigente``.
     expiring: bool = False
+    # Audit (2026-12-18): the names of who created and last changed it (stored by email);
+    # ``None`` when the email is not a platform user (an import, a job).
+    created_by_name: str | None = None
+    updated_by_name: str | None = None
 
 
 @dataclass(frozen=True)

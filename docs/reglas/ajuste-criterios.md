@@ -11,10 +11,11 @@ fórmulas completas están en [Costos y márgenes](costos-y-margenes.md),
 [Apoyos de proveedores](apoyos-proveedores.md), [Validador de pedidos](validador-pedidos.md) y
 [Listas principales](listas-principales.md).
 
-## Incremento de costo: Generales {#ajuste-incremento-generales}
+## Incremento de costo: Food Service {#ajuste-incremento-generales}
 
-- **Qué hace:** sube el costo de las listas Generales en este porcentaje. En 0 queda el costo
-  estándar.
+- **Qué hace:** sube el costo de las listas Food Service (las que antes se llamaban Generales)
+  en este porcentaje. En 0 queda el costo estándar. Desde el 2026-12-18 la plataforma muestra
+  esta familia como «Food Service», por su margen; las listas y el cálculo no cambian.
 - **Dónde aplica:** Cotizador › costo de la línea; Actualización de listas y Listas principales ›
   costo de las listas Generales; Maestro de apoyos › costo del apoyo; Alzas de proveedor y
   Acumulado de alzas › comunicado de alzas, cuando se pide sumar el incremento; Ajuste de criterios

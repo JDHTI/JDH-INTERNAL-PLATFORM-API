@@ -118,6 +118,8 @@ class BulkOptions:
     groups: bool
     # Load the rows without errors and leave the others out (2026-12-09).
     skip_invalid: bool = False
+    # The person confirmed the rows that create a global support (2026-12-18).
+    confirm_global: bool = False
 
 
 class SupportBulkJobs:
@@ -199,6 +201,7 @@ class SupportBulkJobs:
                 on_overlap=options.on_overlap,
                 groups=options.groups,
                 skip_invalid=options.skip_invalid,
+                confirm_global=options.confirm_global,
             )
             if errors is not None:
                 try:

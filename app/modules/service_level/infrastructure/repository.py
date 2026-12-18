@@ -16,7 +16,6 @@ from sqlalchemy import (
     distinct,
     func,
     insert,
-    literal,
     or_,
     select,
     text,
@@ -27,6 +26,14 @@ from sqlalchemy.orm import aliased
 
 from app.core.errors import NotFoundError
 from app.infrastructure.database import Database
+from app.modules.service_level.domain.automatic import (
+    MTO,
+    MTS,
+    SUPPLIER_EQUIVALENCES,
+    AutomaticCandidate,
+    SupplyRun,
+    SupplyType,
+)
 from app.modules.service_level.domain.entities import (
     CUSTOMER,
     DEFAULT_CLASS,
@@ -55,6 +62,13 @@ from app.modules.service_level.infrastructure.models import (
     ServiceLevelReasonModel,
     ServiceLevelReasonUploadModel,
     ServiceLevelReportModel,
+    ServiceLevelSupplyRunModel,
+    ServiceLevelSupplyTypeModel,
+)
+from app.modules.supplier_service_level.infrastructure.models import (
+    SupplierSlLineMarkModel,
+    SupplierSlLineModel,
+    SupplierSlReasonModel,
 )
 
 L = ServiceLevelLineModel
@@ -67,6 +81,10 @@ UPLOAD = ServiceLevelReasonUploadModel
 REPORT = ServiceLevelReportModel
 PC = aliased(K, name="product_class")
 CC = aliased(K, name="customer_class")
+ST = ServiceLevelSupplyTypeModel
+SUPPLY_RUN = ServiceLevelSupplyRunModel
+# A product without sales in the C.O. (not in the table) is MTO.
+_SUPPLY_TYPE = func.coalesce(ST.supply_type, MTO)
 _CHUNK = 1000
 _DOCUMENT_CHUNK = 5000
 # The temporary table the lines of a read are copied to before the upsert.
@@ -161,6 +179,8 @@ _ROW_COLUMNS = (
     LR.assigned_at,
     _PRODUCT_CLASS.label("product_class"),
     _CUSTOMER_CLASS.label("customer_class"),
+    _SUPPLY_TYPE.label("supply_type"),
+    LR.automatic.label("reason_automatic"),
 )
 
 
@@ -191,6 +211,7 @@ _EXPORT = (
     LR.note,
     _PRODUCT_CLASS,
     _CUSTOMER_CLASS,
+    _SUPPLY_TYPE,
 )
 
 
@@ -242,6 +263,7 @@ def _join(statement):
             and_(PC.kind == PRODUCT, PC.co == func.coalesce(L.co, ""), PC.key == L.sku),
         )
         .outerjoin(CC, and_(CC.kind == CUSTOMER, CC.co == "", CC.key == L.customer_nit))
+        .outerjoin(ST, and_(ST.co == func.coalesce(L.co, ""), ST.sku == L.sku))
     )
 
 
@@ -262,6 +284,7 @@ def _conditions(filters: LineFilters) -> list[Any]:
         (LR.reason_id, filters.reason_id),
         (_PRODUCT_CLASS, filters.product_class),
         (_CUSTOMER_CLASS, filters.customer_class),
+        (_SUPPLY_TYPE, filters.supply_type),
     )
     conditions.extend(column == value for column, value in equal if value is not None)
     if filters.without_reason:
@@ -500,6 +523,8 @@ class SqlAlchemyServiceLevelRepository:
             reason_at=row.assigned_at,
             product_class=row.product_class,
             customer_class=row.customer_class,
+            supply_type=row.supply_type,
+            reason_automatic=bool(row.reason_automatic),
         )
 
     async def totals(self, filters: LineFilters) -> Totals:
@@ -655,6 +680,8 @@ class SqlAlchemyServiceLevelRepository:
                             "note": note,
                             "assigned_by": actor,
                             "assigned_at": now,
+                            # A person's reason: the rules never change it.
+                            "automatic": False,
                         }
                         for key in keys[start : start + _CHUNK]
                     ]
@@ -664,42 +691,165 @@ class SqlAlchemyServiceLevelRepository:
                         index_elements=[LR.line_key],
                         set_={
                             name: statement.excluded[name]
-                            for name in ("reason_id", "note", "assigned_by", "assigned_at")
+                            for name in (
+                                "reason_id",
+                                "note",
+                                "assigned_by",
+                                "assigned_at",
+                                "automatic",
+                            )
                         },
                     )
                 )
         return len(keys)
 
-    async def assign_automatic_reason(
-        self, code: str, max_unit_value: Decimal, actor: str, now: datetime
-    ) -> int:
-        """Give the active reason ``code`` to every kept pending line without a reason whose
-        value is at most ``max_unit_value`` per unit ordered (a line with no quantity, its whole
-        value). Returns the lines that took it; none when the reason is missing or inactive."""
+    # --- automatic reasons and MTS / MTO (2026-12-18) ---
 
-        async with self.database.session_factory() as session, session.begin():
-            reason_id = await session.scalar(
-                select(R.id).where(R.code == code, R.is_active.is_(True))
-            )
-            if reason_id is None:
-                return 0
-            chosen = select(
-                L.line_key,
-                literal(reason_id, type_=R.id.type).label("reason_id"),
-                literal(actor).label("assigned_by"),
-                literal(now, type_=LR.assigned_at.type).label("assigned_at"),
-            ).where(
+    async def automatic_candidates(
+        self, since: date, max_unit_value: Decimal
+    ) -> list[AutomaticCandidate]:
+        month = func.date_trunc("month", L.fulfilled_on)
+        low_value = L.value_ordered <= max_unit_value * func.greatest(L.qty_ordered, 1)
+        statement = (
+            select(L.line_key, L.co, L.sku, month, low_value, R.code)
+            .outerjoin(LR, LR.line_key == L.line_key)
+            .outerjoin(R, R.id == LR.reason_id)
+            .where(
                 L.voided.is_(False),
                 _PENDING,
-                L.value_ordered <= max_unit_value * func.greatest(L.qty_ordered, 1),
-                L.line_key.not_in(select(LR.line_key)),
+                L.fulfilled_on >= since,
+                or_(LR.line_key.is_(None), LR.automatic.is_(True)),
             )
-            result = await session.execute(
-                pg_insert(LR)
-                .from_select(["line_key", "reason_id", "assigned_by", "assigned_at"], chosen)
-                .on_conflict_do_nothing(index_elements=[LR.line_key])
+        )
+        async with self.database.session_factory() as session:
+            rows = (await session.execute(statement)).all()
+        return [
+            AutomaticCandidate(
+                line_key=row[0],
+                co=row[1],
+                sku=row[2],
+                month=row[3].date() if isinstance(row[3], datetime) else row[3],
+                low_value=bool(row[4]),
+                current=row[5],
             )
-        return result.rowcount or 0
+            for row in rows
+        ]
+
+    async def supplier_reason_codes(self, since: date) -> dict[tuple[str, str, date], set[str]]:
+        SL = SupplierSlLineModel
+        SM = SupplierSlLineMarkModel
+        SR = SupplierSlReasonModel
+        codes = [supplier for supplier, _ in SUPPLIER_EQUIVALENCES]
+        month = func.date_trunc("month", SL.fulfilled_on)
+        statement = (
+            select(SL.co, SL.sku, month, SR.code)
+            .distinct()
+            .join(SM, SM.line_key == SL.line_key)
+            .join(SR, or_(SR.id == SM.delay_reason_id, SR.id == SM.shortage_reason_id))
+            .where(SL.voided.is_(False), SL.fulfilled_on >= since, SR.code.in_(codes))
+        )
+        found: dict[tuple[str, str, date], set[str]] = {}
+        async with self.database.session_factory() as session:
+            for co, sku, day, code in (await session.execute(statement)).all():
+                first = day.date() if isinstance(day, datetime) else day
+                found.setdefault((co, sku, first), set()).add(code)
+        return found
+
+    async def apply_automatic(
+        self, changes: Mapping[str, tuple[str, str] | None], now: datetime
+    ) -> None:
+        removed = [key for key, change in changes.items() if change is None]
+        given: dict[tuple[str, str], list[str]] = {}
+        for key, change in changes.items():
+            if change is not None:
+                given.setdefault(change, []).append(key)
+        async with self.database.session_factory() as session, session.begin():
+            for start in range(0, len(removed), _CHUNK):
+                await session.execute(
+                    delete(LR).where(
+                        LR.line_key.in_(removed[start : start + _CHUNK]),
+                        LR.automatic.is_(True),
+                    )
+                )
+            ids = dict(
+                (await session.execute(select(R.code, R.id).where(R.is_active.is_(True)))).all()
+            )
+            for (code, actor), keys in given.items():
+                reason_id = ids.get(code)
+                if reason_id is None:
+                    continue
+                for start in range(0, len(keys), _CHUNK):
+                    statement = pg_insert(LR).values(
+                        [
+                            {
+                                "line_key": key,
+                                "reason_id": reason_id,
+                                "note": None,
+                                "assigned_by": actor,
+                                "assigned_at": now,
+                                "automatic": True,
+                            }
+                            for key in keys[start : start + _CHUNK]
+                        ]
+                    )
+                    await session.execute(
+                        statement.on_conflict_do_update(
+                            index_elements=[LR.line_key],
+                            set_={
+                                name: statement.excluded[name]
+                                for name in ("reason_id", "note", "assigned_by", "assigned_at")
+                            },
+                            # A person's reason given meanwhile is kept.
+                            where=LR.automatic.is_(True),
+                        )
+                    )
+
+    async def made_to_stock(self) -> set[tuple[str, str]]:
+        async with self.database.session_factory() as session:
+            rows = (await session.execute(select(ST.co, ST.sku).where(ST.supply_type == MTS))).all()
+        return {(row[0], row[1]) for row in rows}
+
+    async def replace_supply_types(self, items: Sequence[SupplyType], run: SupplyRun) -> None:
+        rows = [
+            {
+                "co": item.co,
+                "sku": item.sku,
+                "supply_type": item.supply_type,
+                "months_with_sales": item.months_with_sales,
+                "by_description": item.by_description,
+            }
+            for item in items
+        ]
+        async with self.database.session_factory() as session, session.begin():
+            await session.execute(delete(ST))
+            for start in range(0, len(rows), _CHUNK):
+                await session.execute(insert(ST), rows[start : start + _CHUNK])
+            session.add(
+                SUPPLY_RUN(
+                    id=run.id,
+                    period_from=run.period_from,
+                    period_to=run.period_to,
+                    computed_at=run.computed_at,
+                    computed_by=run.computed_by,
+                    counts=dict(run.counts),
+                )
+            )
+
+    async def latest_supply_run(self) -> SupplyRun | None:
+        async with self.database.session_factory() as session:
+            model = await session.scalar(
+                select(SUPPLY_RUN).order_by(SUPPLY_RUN.computed_at.desc()).limit(1)
+            )
+        if model is None:
+            return None
+        return SupplyRun(
+            id=model.id,
+            period_from=model.period_from,
+            period_to=model.period_to,
+            computed_at=model.computed_at,
+            computed_by=model.computed_by,
+            counts=dict(model.counts or {}),
+        )
 
     # --- ABCD ---
 

@@ -23,6 +23,8 @@ GENERAL = (
 
 async def load(bulk, manager, content: str | bytes, name: str = "apoyos.csv", **kwargs):
     data = content.encode("utf-8") if isinstance(content, str) else content
+    # Rows without NIT are global supports, confirmed here (see test_bulk_global).
+    kwargs.setdefault("confirm_global", True)
     return await bulk.load(manager, name, data, **kwargs)
 
 
