@@ -626,6 +626,7 @@ Agregar una `Rule` en `app/core/rate_policy.py` y regenerar la tabla de abajo co
 | `POST` | `/v1/supplier-supports/batch` | `relaxed` |  |
 | `POST` | `/v1/supplier-supports/bulk` | `relaxed` |  |
 | `GET` | `/v1/supplier-supports/bulk/export` | `read` |  |
+| `POST` | `/v1/supplier-supports/bulk/export/search` | `relaxed` |  |
 | `POST` | `/v1/supplier-supports/bulk/groups` | `relaxed` |  |
 | `POST` | `/v1/supplier-supports/bulk/jobs` | `relaxed` |  |
 | `GET` | `/v1/supplier-supports/bulk/jobs/{job_id}` | `read` |  |

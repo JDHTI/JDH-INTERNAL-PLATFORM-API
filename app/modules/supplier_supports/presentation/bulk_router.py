@@ -30,6 +30,7 @@ from app.modules.supplier_supports.application.bulk_jobs import (
 from app.modules.supplier_supports.domain import fields
 from app.modules.supplier_supports.domain.bulk import BulkReport
 from app.modules.supplier_supports.infrastructure.bulk_file import template_workbook
+from app.modules.supplier_supports.presentation.router import SearchRequest
 
 router = APIRouter(dependencies=[Depends(require_permission("apoyos"))])
 _service = Depends(Provide[ApplicationContainer.v1_container.supplier_support_bulk_service])
@@ -131,6 +132,10 @@ class BulkReportResponse(BaseModel):
     # A background load (`/bulk/jobs`) with errors: `GET /bulk/jobs/{id}/errors` downloads the
     # rows with errors (always false in the direct `/bulk`).
     has_errors_file: bool = False
+    # Rows that create or change a support whose end date already passed (2026-12-18): they
+    # load, but the UI asks «¿subirlos igualmente?» before applying. The first row numbers.
+    expired_rows: int = 0
+    expired_row_numbers: list[int] = []
 
 
 _SkipInvalidQuery = Annotated[
@@ -228,6 +233,34 @@ async def bulk_export(
         headers={
             "Content-Disposition": f'attachment; filename="apoyos-{supplier_code.strip()}.xlsx"'
         },
+    )
+
+
+@router.post(
+    "/bulk/export/search",
+    summary="Download the supports of a search in the load template",
+    response_class=Response,
+    responses={200: {"content": {_XLSX: {}}}},
+)
+@inject
+async def bulk_export_search(
+    body: SearchRequest,
+    principal: Principal = _principal,
+    service: SupportBulkService = _service,
+) -> Response:
+    """Every support the master's search matches (the body of ``/search``: same filters and
+    customers; paging and sorting ignored), in the full load template without «Validación»,
+    to fix and upload again with ``POST /bulk``. Up to 20.000 supports. Managers only.
+
+    A row keeps its key (supplier, customer, SKU, regional, channel, unit, warehouse and start
+    date): changing other columns updates the support; changing the start date makes another
+    one, so the old one is closed or voided with ``on_overlap``."""
+
+    rows = await service.export_filtered(principal, body.model_dump())
+    return Response(
+        content=template_workbook(None, True, rows=rows),
+        media_type=_XLSX,
+        headers={"Content-Disposition": 'attachment; filename="apoyos-filtrados.xlsx"'},
     )
 
 

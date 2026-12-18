@@ -10,8 +10,9 @@ from decimal import Decimal
 import openpyxl
 import pytest
 
-from app.core.errors import InvalidInputError
+from app.core.errors import ForbiddenError, InvalidInputError
 from app.modules.supplier_supports.infrastructure.bulk_file import template_workbook
+from tests.modules.supplier_supports.conftest import person
 
 HEADER = "Clase apoyo,Tipo apoyo,Valor apoyo,Unidad valor,Fecha Inicio,Fecha Fin,NIT,SKU JDH\n"
 ROW = "Apoyo táctico,% Apoyo en Costo,5%,Unidad,01/07/2026,31/12/2026,800116299,1128\n"
@@ -290,6 +291,53 @@ async def test_the_download_with_data_writes_the_authorized_price_in_its_column(
     report = await bulk.load(manager, "validado.xlsx", buffer.getvalue(), supplier_code="233")
 
     assert report.errors == [] and report.unchanged == 1
+
+
+async def test_rows_already_ended_are_counted_and_still_load(bulk, repo, manager) -> None:
+    # 2026-12-18: a support that ended is valid to keep for the record; the report says how
+    # many rows are so, for the UI to ask before applying.
+    ended = ROW.replace("1128", "8749").replace("31/12/2026", "30/09/2026")
+
+    report = await load(bulk, manager, HEADER + ROW + ended)
+
+    assert report.errors == [] and report.expired_rows == 1
+    assert report.expired_row_numbers == [3]
+    applied = await load(bulk, manager, HEADER + ROW + ended, apply=True)
+    assert applied.applied and len(repo.items) == 2
+    again = await load(bulk, manager, HEADER + ROW + ended)
+    assert again.unchanged == 2 and again.expired_rows == 0
+
+
+async def test_the_download_of_a_search_goes_back_through_the_load(bulk, repo, manager) -> None:
+    # 2026-12-18: what the master's filters show, in the full template, to fix and upload.
+    await load(bulk, manager, HEADER + ROW + ROW.replace("1128", "8749"), apply=True)
+
+    rows = await bulk.export_filtered(manager, {"q": "1128", "page": 3, "size": 10})
+
+    # The search gets the table's filters, from its first page (the fake ignores them).
+    assert repo.last_search.q == "1128"
+    assert (repo.last_search.page, repo.last_search.size) == (1, 200)
+    assert [row["product_sku"] for row in rows] == ["1128", "8749"]
+    assert rows[0]["supplier_code"] == "233"
+    book = openpyxl.load_workbook(io.BytesIO(template_workbook(None, True, rows=rows)))
+    sheet = book["Apoyos"]
+    headers = [cell.value for cell in sheet[1]]
+    assert "Validación" not in headers
+    sheet.cell(row=2, column=headers.index("Fecha Fin") + 1, value=date(2026, 11, 30))
+    buffer = io.BytesIO()
+    book.save(buffer)
+
+    report = await bulk.load(manager, "corregido.xlsx", buffer.getvalue(), apply=True)
+
+    assert report.errors == [] and (report.to_update, report.unchanged) == (1, 1)
+    assert report.to_create == 0
+    fixed = next(item for item in repo.items.values() if item.data.product_sku == "1128")
+    assert fixed.data.valid_to == date(2026, 11, 30)
+
+
+async def test_only_managers_download_a_search(bulk) -> None:
+    with pytest.raises(ForbiddenError):
+        await bulk.export_filtered(person("asesor@jdh.com.co"), {})
 
 
 async def test_the_key_is_supplier_nit_sku_and_start(bulk, repo, manager) -> None:

@@ -62,6 +62,10 @@ HEADER_SCAN_ROWS = 15
 MIN_HEADER_FIELDS = 2
 MAX_REPORTED_ERRORS = 500
 PREVIEW_ROWS = 50
+# The download of a search (2026-12-18): read by pages of the search's largest size, up to the
+# rows a bulk load takes.
+EXPORT_PAGE_SIZE = 200
+MAX_EXPORT_ROWS = 20_000
 # Read first: later fields need to know the calc method (how ``supplier_value`` is typed).
 _CHOICE_FIELDS = tuple(spec.name for spec in fields.FIELD_SPECS if spec.type == fields.CHOICE)
 # "Tipo de apoyo" written as its label ("% sobre costo") instead of its code.
@@ -352,6 +356,64 @@ class SupportBulkService:
                 support.data.valid_from or today,
             ),
         )
+        return await self._template_rows([(support, code) for support in chosen])
+
+    async def export_filtered(
+        self, principal: Principal, criteria: Mapping[str, Any]
+    ) -> list[dict[str, Any]]:
+        """Every support a search of the master matches, as rows of the full template, to fix
+        and upload again (2026-12-18): the same filters and customers as the table, all its
+        pages, voided ones only when the search asks for them.
+
+        Args:
+            principal (Principal): A manager of the supports.
+            criteria (Mapping[str, Any]): The body of ``/search`` (paging and sorting ignored).
+
+        Returns:
+            list[dict[str, Any]]: ``field -> value`` rows, by supplier, customer, SKU and start.
+
+        Raises:
+            ForbiddenError: If the caller is not a manager.
+            InvalidInputError: Over :data:`MAX_EXPORT_ROWS` supports, or a bad filter.
+        """
+
+        if not await self.supports.can_manage(principal):
+            raise ForbiddenError("No tienes permiso para gestionar apoyos de proveedores")
+        wanted = {
+            key: value for key, value in criteria.items() if key not in ("page", "size", "sort")
+        }
+        views = []
+        page = 1
+        while True:
+            found = await self.supports.search(
+                principal, **wanted, page=page, size=EXPORT_PAGE_SIZE
+            )
+            if found.total > MAX_EXPORT_ROWS:
+                raise InvalidInputError(
+                    f"La búsqueda trae {found.total} apoyos: descarga hasta {MAX_EXPORT_ROWS} "
+                    "a la vez, afina los filtros"
+                )
+            views.extend(found.items)
+            if not found.items or len(views) >= found.total:
+                break
+            page += 1
+        today = self.supports.calendar.today()
+        views.sort(
+            key=lambda view: (
+                view.supplier_code or "",
+                view.support.data.customer_nit or "",
+                view.support.data.product_sku or view.support.data.supplier_sku or "",
+                view.support.data.valid_from or today,
+            )
+        )
+        return await self._template_rows([(view.support, view.supplier_code) for view in views])
+
+    async def _template_rows(
+        self, supports: Sequence[tuple[Support, str | None]]
+    ) -> list[dict[str, Any]]:
+        """Stored supports as rows of the template, with what the masters say today."""
+
+        chosen = [support for support, _ in supports]
         masters = self.supports.masters
         products = await masters.products_by_sku(
             sorted({item.data.product_sku for item in chosen if item.data.product_sku})
@@ -360,7 +422,7 @@ class SupportBulkService:
             sorted({item.data.customer_nit for item in chosen if item.data.customer_nit})
         )
         rows = []
-        for support in chosen:
+        for support, code in supports:
             row = {spec.name: getattr(support.data, spec.name, None) for spec in fields.FIELD_SPECS}
             row["supplier_code"] = code
             if support.data.calc_method == vocabulary.PRICE_FLOOR_METHOD:
@@ -680,6 +742,17 @@ class SupportBulkService:
         ]
         unchanged = sum(1 for action, _, _ in valid.values() if action == UNCHANGED)
         writes = len(creates) + len(updates) + len(expirations) + len(retirements)
+        # Rows that create or change a support already ended (2026-12-18): they load, it is
+        # valid to keep them for the record, but the UI asks before applying.
+        expired_rows = sorted(
+            {
+                accepted[index].number
+                for index, (action, _, item) in valid.items()
+                if action in (CREATE, UPDATE)
+                and item.valid_to is not None
+                and item.valid_to < today
+            }
+        )
 
         # The file rows that load (create, update, leave as is or retire what they say).
         loading_rows = {accepted[index].number for index in valid} | {
@@ -793,6 +866,8 @@ class SupportBulkService:
             with_conflicts=with_conflicts,
             to_retire=len(retirements),
             retired=retired,
+            expired_rows=len(expired_rows),
+            expired_row_numbers=expired_rows[:MAX_REPORTED_ERRORS],
             skipped=skipped,
             group_supports=sum(1 for row in accepted.values() if row.from_group),
             costs_assigned=len(costs) - costs_missing if load_id is not None else 0,
