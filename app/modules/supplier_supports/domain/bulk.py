@@ -210,6 +210,11 @@ class BulkReport:
     expire_missing_skipped: bool = False
     # Whether the rows with errors can be downloaded as a workbook (there are errors).
     has_errors_file: bool = False
+    # Rows that create or change a support whose end date already passed (2026-12-18): they
+    # load (kept for the record), but the UI asks before applying. Their numbers, the first
+    # ones.
+    expired_rows: int = 0
+    expired_row_numbers: list[int] = field(default_factory=list)
     # Rows that create a global support, the first ones listed; while not confirmed
     # (``confirm_global``) the load is not written even with ``apply`` (2026-12-18).
     global_rows: int = 0

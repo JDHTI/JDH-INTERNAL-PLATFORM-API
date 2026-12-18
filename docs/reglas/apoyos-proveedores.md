@@ -552,6 +552,10 @@ cambia cuando hay un apoyo.
   - Un apoyo programado corta al anterior el día antes de empezar; la tarea corre todos los días a
     las 00:05.
   - Un apoyo con fecha fin vacía nunca está por vencer.
+  - La carga masiva acepta apoyos ya vencidos (fecha fin antes de hoy): se guardan para el
+    seguimiento de los apoyos que hubo. Desde el 2026-12-18 la simulación dice cuántas filas
+    crean o cambian un apoyo vencido y cuáles son, y la pantalla pregunta «Estos apoyos están
+    vencidos, ¿quieres subirlos igualmente?» antes de aplicar.
 - **Ejemplo:** consultado el 20 de noviembre, un apoyo que termina el 20 de diciembre está por
   vencer; uno que termina el 21 de diciembre no.
 - **Desde:** 2026-11-17. Decisión de BI: reglas de apoyos v2 (sin cruces de vigencia). El filtro
@@ -586,6 +590,11 @@ cambia cuando hay un apoyo.
     referencia puede ir en varias filas con distinta regional o canal, porque el proveedor da un
     apoyo distinto por regional (en Antioquia los costos son otros): cada fila es un apoyo. Solo
     dos filas con toda la llave igual son «Fila repetida».
+  - **Descarga de lo filtrado:** desde el 2026-12-18, el Maestro de apoyos descarga en la
+    plantilla completa todos los apoyos que muestran sus filtros (todas las páginas, hasta 20.000),
+    para corregirlos y volver a subirlos. Cambiar cualquier columna que no sea de la llave
+    actualiza el apoyo. Cambiar la fecha de inicio crea otro apoyo, que se cruza con el anterior:
+    para dejar solo el corregido, al subirlo se elige anular o vencer el anterior.
 - **Desde:** 2026-11-17. Decisión de BI: reglas de apoyos v2 (bodegas promocionales). Los apoyos
   de grupo valen para todo el grupo desde el 2026-11-20. La regional, el canal, la unidad de
   negocio y la bodega son parte de la llave de la carga masiva desde el 2026-12-16.
