@@ -189,6 +189,10 @@ Agregar una `Rule` en `app/core/rate_policy.py` y regenerar la tabla de abajo co
 | `POST` | `/v1/commercial-budget/{period}/close` | `relaxed` |  |
 | `GET` | `/v1/commercial-budget/{period}/export` | `read` |  |
 | `POST` | `/v1/commercial-budget/{period}/reopen` | `relaxed` |  |
+| `DELETE` | `/v1/commercial-view` | `relaxed` |  |
+| `GET` | `/v1/commercial-view` | `read` |  |
+| `POST` | `/v1/commercial-view` | `relaxed` |  |
+| `GET` | `/v1/commercial-view/people` | `read` |  |
 | `GET` | `/v1/commercial/customers` | `read` |  |
 | `GET` | `/v1/commercial/customers/options` | `read` |  |
 | `GET` | `/v1/commercial/legal-suppliers` | `read` |  |

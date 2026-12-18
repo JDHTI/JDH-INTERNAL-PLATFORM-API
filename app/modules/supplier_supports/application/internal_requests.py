@@ -71,6 +71,20 @@ REQUESTS_SEGMENT = "solicitudes-apoyos"
 _TEXT = {"agreed_with": 300, "reason": 1000, "note": 1000}
 
 
+def _owners(principal: Principal) -> UUID | tuple[UUID, ...]:
+    """Whose requests are the caller's own: under a commercial view, the viewed person's and
+    those the real user asked acting as someone (2026-12-18)."""
+
+    if principal.view is None:
+        return principal.user_id
+    return (principal.access_user_id, principal.user_id)
+
+
+def _owner_set(principal: Principal) -> set[UUID]:
+    owners = _owners(principal)
+    return set(owners) if isinstance(owners, tuple) else {owners}
+
+
 def _text(value: str | None, name: str, label: str, *, required: bool = True) -> str | None:
     text = " ".join(value.split()) if value else ""
     if not text:
@@ -257,7 +271,7 @@ class InternalRequestLinks:
 
         if principal.is_platform_admin:
             return True
-        if (principal.email or "").strip().lower() in self.reviewer_emails:
+        if (principal.identity_email or "").strip().lower() in self.reviewer_emails:
             return True
         return await self.managers.is_manager(principal) or await self.designated.is_manager(
             principal
@@ -273,7 +287,7 @@ class InternalRequestLinks:
         return (
             approver is not None
             and approver.decides
-            and (principal.email or "").strip().lower() == approver.email
+            and (principal.identity_email or "").strip().lower() == approver.email
         )
 
     async def latest_for(self, quotation_id: UUID) -> dict[str, RequestRef]:
@@ -429,7 +443,7 @@ class InternalRequestService:
         """Whether the caller is a coordinator or director who decides the requests assigned to
         them (their e-mail is in the master)."""
 
-        email = (principal.email or "").strip().lower()
+        email = (principal.identity_email or "").strip().lower()
         if not email or self.approvers is None:
             return False
         try:
@@ -763,10 +777,10 @@ class InternalRequestService:
         return await self.repository.search(
             status=status,
             q=" ".join(q.split()) if q else None,
-            owner_id=principal.user_id if mine and not assigned else None,
+            owner_id=_owners(principal) if mine and not assigned else None,
             page=page,
             size=size,
-            approver_email=principal.email.strip().lower() if assigned else None,
+            approver_email=principal.identity_email.strip().lower() if assigned else None,
         )
 
     async def get(self, principal: Principal, request_id: UUID) -> InternalRequest:
@@ -775,7 +789,7 @@ class InternalRequestService:
         request = await self.repository.get(request_id)
         if request is None:
             raise NotFoundError("Solicitud no encontrada")
-        if request.requested_by_id != principal.user_id and not await self.links.can_decide(
+        if request.requested_by_id not in _owner_set(principal) and not await self.links.can_decide(
             principal, request
         ):
             raise NotFoundError("Solicitud no encontrada")
@@ -789,7 +803,7 @@ class InternalRequestService:
         reviewer = await self.links.is_reviewer(principal)
         found: set[UUID] = set()
         for request in requests:
-            if request.status != PENDING or request.requested_by_id == principal.user_id:
+            if request.status != PENDING or request.requested_by_id in _owner_set(principal):
                 continue
             if reviewer or await self.links.can_decide(principal, request):
                 found.add(request.id)
@@ -821,7 +835,7 @@ class InternalRequestService:
         if request is None:
             raise NotFoundError("Solicitud no encontrada")
         await self._require_decider(principal, request)
-        if request.requested_by_id == principal.user_id:
+        if request.requested_by_id in _owner_set(principal):
             # An approver may ask too (2026-11-19), but never decides their own request.
             raise ForbiddenError("No puedes aprobar tu propia solicitud: la decide otro aprobador")
         if request.status != PENDING:

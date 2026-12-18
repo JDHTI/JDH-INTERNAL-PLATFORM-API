@@ -67,6 +67,26 @@ class SalesRoster(Protocol):
         """Codes of the active salespeople of these supervisors."""
         ...
 
+    async def directors(self) -> list[RosterEntry]:
+        """The directors of the commercial master."""
+        ...
+
+
+class ViewStore(Protocol):
+    """Where each person's active commercial view is kept, by their user id."""
+
+    async def get(self, actor_id: UUID) -> str | None:
+        """The stored view (JSON), if any."""
+        ...
+
+    async def save(self, actor_id: UUID, text: str, ttl: int) -> None:
+        """Keep the view for ``ttl`` seconds."""
+        ...
+
+    async def delete(self, actor_id: UUID) -> None:
+        """Forget the view."""
+        ...
+
 
 class UserLookup(Protocol):
     """Platform users by e-mail and id."""

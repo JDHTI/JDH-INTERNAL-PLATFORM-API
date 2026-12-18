@@ -45,7 +45,8 @@ GENERAL = "generales"
 WHOLESALE = "mayoristas"
 MARKET = "market"
 FAMILY_LABELS = {
-    GENERAL: "Generales",
+    # Shown as Food Service since 2026-12-18 (its margin column); the key stays "generales".
+    GENERAL: "Food Service",
     WHOLESALE: "Mayoristas",
     MARKET: "Market",
 }

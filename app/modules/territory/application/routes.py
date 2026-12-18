@@ -113,7 +113,7 @@ class RouteService:
             RoutePage: The page.
         """
 
-        return await self.routes.page(principal.user_id if mine else None, page, size)
+        return await self.routes.page(principal.access_user_id if mine else None, page, size)
 
     async def get(self, route_id: UUID) -> Route:
         """One route with its stops and line.
@@ -396,7 +396,9 @@ class RouteService:
         """
 
         route = await self.get(route_id)
-        if route.assignee_id != principal.user_id and not await self.managers.is_manager(principal):
+        if route.assignee_id != principal.access_user_id and not await self.managers.is_manager(
+            principal
+        ):
             raise ForbiddenError("Solo quien gestiona el mapa o el responsable de la ruta")
         if visit_status is not None and visit_status not in VISIT_STATUSES:
             raise InvalidInputError(f"Estado de visita desconocido: {visit_status}")

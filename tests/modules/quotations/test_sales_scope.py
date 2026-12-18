@@ -7,6 +7,7 @@ from dataclasses import replace
 import pytest
 
 from app.core.errors import ForbiddenError
+from app.modules.identity.domain.principal import ViewSubject
 from app.modules.quotations.domain.entities import TemporaryCustomer
 from app.modules.salespeople.domain.entities import EVERYTHING, NOTHING, SalesScope
 from tests.modules.quotations.conftest import NIT
@@ -187,6 +188,38 @@ async def test_a_coordinator_sees_and_edits_what_their_sellers_create(
     assert sent.quotation.status == "enviada" and sent.quotation.sent_by == advisor.email
     with pytest.raises(ForbiddenError):
         await service.get(advisor, other.quotation.id)
+
+
+async def test_in_the_commercial_view_a_seller_works_on_what_bi_made_as_them(
+    service, sales, repository
+) -> None:
+    # 2026-12-18: BI acts as seller 0077 (no platform user); the quotation is theirs to work
+    # on in the view, while its author stays the real person.
+    analyst = person("analista.bi@jdh.com.co")
+    stranger = person("otro.vendedor@jdh.com.co")
+    viewing = analyst.viewing(ViewSubject("seller", "0077", None, None, None, "Asesor comercial"))
+    service.managers = FakeManagers([analyst.email, stranger.email])
+    sales.scopes[analyst.email] = SalesScope("mine", ("0077",), (), ("0077",))
+    sales.scopes[stranger.email] = SalesScope("mine", ("0099",), (), ("0099",))
+    customer = TemporaryCustomer(name="Panadería Nueva", legal_name="Nueva SAS")
+    made = await service.create(
+        viewing, None, 12, temporary_customer=customer, billing_center_code="004"
+    )
+    other = await service.create(
+        stranger, None, 12, temporary_customer=customer, billing_center_code="004"
+    )
+
+    page = await service.list(
+        viewing, mine=False, status=None, customer_nit=None, q=None, page=1, size=20
+    )
+
+    assert [q.id for q in page.items] == [made.quotation.id]
+    assert made.quotation.created_by == analyst.email
+    assert made.quotation.created_by_id == analyst.user_id
+    assert made.quotation.creator_seller_codes == ("0077",)
+    assert await service.can_edit(viewing, made.quotation)
+    with pytest.raises(ForbiddenError):
+        await service.get(viewing, other.quotation.id)
 
 
 class ReadOnly:

@@ -81,7 +81,7 @@ def test_quote_price_confirm_validate_and_download(client) -> None:
     # Its creator may change it.
     assert quotation["can_edit"] is True
     assert quotation["list_action"] == "actualizacion" and quotation["regional"] == "nacional"
-    assert quotation["price_family_label"] == "Generales"
+    assert quotation["price_family_label"] == "Food Service"
     assert {"code": "lista_compartida", "label": quotation["warnings"][0]["label"]} in quotation[
         "warnings"
     ]

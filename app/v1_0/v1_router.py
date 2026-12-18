@@ -58,6 +58,9 @@ from app.modules.quotations.presentation.list_router import (
 )
 from app.modules.quotations.presentation.router import router as quotations_router
 from app.modules.sales.presentation.router import router as sales_router
+from app.modules.salespeople.presentation.commercial_view_router import (
+    router as commercial_view_router,
+)
 from app.modules.salespeople.presentation.router import router as salespeople_router
 from app.modules.service_level.presentation.router import router as service_level_router
 from app.modules.sig_formats.presentation.router import router as sig_formats_router
@@ -95,6 +98,9 @@ v1_router.include_router(consumption_router, prefix="", tags=["consumption"])
 v1_router.include_router(areas_router, prefix="/areas", tags=["areas"])
 v1_router.include_router(permissions_router, prefix="/permissions", tags=["permissions"])
 v1_router.include_router(salespeople_router, prefix="/salespeople", tags=["salespeople"])
+v1_router.include_router(
+    commercial_view_router, prefix="/commercial-view", tags=["commercial-view"]
+)
 v1_router.include_router(territory_router, prefix="/territory", tags=["territory"])
 v1_router.include_router(territory_zones_router, prefix="/territory", tags=["territory"])
 v1_router.include_router(territory_routes_router, prefix="/territory", tags=["territory"])

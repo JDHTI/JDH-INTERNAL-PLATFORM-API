@@ -20,6 +20,7 @@ from app.v1_0.v1_containers import V1Container
 WIRED_MODULES = (
     "app.modules.health.presentation.router",
     "app.modules.identity.presentation.router",
+    "app.modules.identity.presentation.principal",
     "app.modules.consumption.presentation.router",
     "app.modules.areas.presentation.router",
     "app.modules.areas.presentation.permissions_router",
@@ -71,6 +72,7 @@ WIRED_MODULES = (
     "app.modules.directory.presentation.admin_router",
     "app.modules.notifications.presentation.router",
     "app.modules.salespeople.presentation.router",
+    "app.modules.salespeople.presentation.commercial_view_router",
     "app.modules.territory.presentation.prospects_router",
     "app.modules.territory.presentation.zones_router",
     "app.modules.territory.presentation.routes_router",

@@ -96,16 +96,40 @@ def _optional_text(value: str | None, field: str, max_length: int) -> str | None
 class AreaService:
     """Coordinate area use cases and answer access questions for other modules."""
 
-    def __init__(self, repository: AreaRepository, users: UserDirectory) -> None:
+    def __init__(
+        self, repository: AreaRepository, users: UserDirectory, view_area_slug: str = "comercial"
+    ) -> None:
         """Create the service with its ports.
 
         Args:
             repository (AreaRepository): Port that stores areas, roles and members.
             users (UserDirectory): Port that resolves platform users.
+            view_area_slug (str): The area whose role a viewed person without a platform user
+                takes (vista comercial).
         """
 
         self.repository = repository
         self.users = users
+        self.view_area_slug = view_area_slug
+
+    async def _rows(self, principal: Principal) -> list[tuple[Area, AreaRole | None]]:
+        """The areas and roles that give the caller access.
+
+        Under a commercial view: the viewed person's, from their platform user; without one,
+        the role of the view area named for their kind (none when the area or role is gone).
+        """
+
+        view = principal.view
+        if view is None or view.user_id is not None:
+            return await self.repository.list_areas_for_user(principal.access_user_id)
+        area = await self.repository.get_by_slug(self.view_area_slug)
+        if area is None:
+            return []
+        wanted = view.role_name.strip().lower()
+        for role in await self.repository.list_roles(area.id):
+            if role.name.strip().lower() == wanted:
+                return [(area, role)]
+        return []
 
     # --- Helpers ---
 
@@ -158,7 +182,7 @@ class AreaService:
                 sort_order=area.sort_order,
                 responsible=_user_ref(responsibles.get(area.responsible_user_id)),
                 my_role=_role_ref(role) if role else None,
-                is_responsible=area.responsible_user_id == principal.user_id,
+                is_responsible=area.responsible_user_id == principal.access_user_id,
                 created_at=area.created_at,
                 updated_at=area.updated_at,
                 my_modules=profile.modules(area.slug),
@@ -168,9 +192,8 @@ class AreaService:
         ]
 
     async def _view(self, area: Area, principal: Principal) -> AreaView:
-        member = await self.repository.get_member_by_user(area.id, principal.user_id)
-        role = await self.repository.get_role(area.id, member.role_id) if member else None
-        return (await self._views([(area, role)], principal))[0]
+        roles = {row_area.id: role for row_area, role in await self._rows(principal)}
+        return (await self._views([(area, roles.get(area.id))], principal))[0]
 
     async def _check_unique(
         self, slug: str | None, name: str | None, exclude_id: UUID | None = None
@@ -194,7 +217,7 @@ class AreaService:
             AccessProfile: Global role plus, per area, responsibility and role grants.
         """
 
-        rows = await self.repository.list_areas_for_user(principal.user_id)
+        rows = await self._rows(principal)
         grants = await self.repository.get_role_permissions(role.id for _, role in rows if role)
         return AccessProfile(
             role=principal.role,
@@ -203,7 +226,7 @@ class AreaService:
                 area.slug: AreaGrants(
                     area_id=area.id,
                     slug=area.slug,
-                    is_responsible=area.responsible_user_id == principal.user_id,
+                    is_responsible=area.responsible_user_id == principal.access_user_id,
                     role_id=role.id if role else None,
                     grants=grants.get(role.id, {}) if role else {},
                     is_leader=bool(role and role.is_leader),
@@ -291,11 +314,11 @@ class AreaService:
         if module is not None:
             await self.require_permission(principal, area.slug, module, action)
             return area
-        if principal.is_platform_admin or area.responsible_user_id == principal.user_id:
+        if principal.is_platform_admin or area.responsible_user_id == principal.access_user_id:
             return area
         if principal.is_moderator and action == READ:
             return area
-        if await self.repository.get_member_by_user(area.id, principal.user_id) is None:
+        if all(row_area.id != area.id for row_area, _ in await self._rows(principal)):
             raise ForbiddenError("No perteneces a esta área")
         return area
 
@@ -685,7 +708,7 @@ class AreaService:
                 those where the caller is a member or the responsible.
         """
 
-        mine = await self.repository.list_areas_for_user(principal.user_id)
+        mine = await self._rows(principal)
         profile = await self.profile(principal)
         if not (principal.is_platform_admin or principal.is_moderator):
             return await self._views(mine, principal, profile)

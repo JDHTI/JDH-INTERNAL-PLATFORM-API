@@ -76,8 +76,8 @@ INCREMENT = "incremento"
 PARAMETERS: tuple[ParameterSpec, ...] = (
     ParameterSpec(
         INCREMENT_GENERAL,
-        "Incremento de costo: Generales",
-        "Sube el costo de las listas Generales (0,4 % hoy). En 0 queda el costo estándar.",
+        "Incremento de costo: Food Service",
+        "Sube el costo de las listas Food Service (0,4 % hoy). En 0 queda el costo estándar.",
         INCREMENT,
         Decimal("0"),
         Decimal("0.1"),
