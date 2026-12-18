@@ -31,6 +31,8 @@ from app.modules.supplier_service_level.domain.entities import (
     MAX_REFERENCE_HOPS,
     MAX_RESPONSIBLE,
     ORDER_SORTS,
+    OUT_OF_STOCK_ACTOR,
+    OUT_OF_STOCK_REASON,
     REASON_KINDS,
     REFERENCE_FOUND,
     REFERENCE_REVIEW,
@@ -784,6 +786,7 @@ class SupplierServiceLevelService:
             if index < len(chosen) and lines:
                 await self.repository.mark_month(chosen[index], len(lines), self.clock())
                 copied.append(chosen[index])
+        given, taken = await self.mark_out_of_stock()
         return SyncReport(
             min(start for start, _ in chunks),
             today,
@@ -797,7 +800,21 @@ class SupplierServiceLevelService:
             references_to_review=review,
             months=tuple(month.strftime("%Y-%m") for month in copied),
             months_missing=len(pending_months) - len(copied),
+            out_of_stock_given=given,
+            out_of_stock_removed=taken,
         ).as_dict()
+
+    async def mark_out_of_stock(self) -> tuple[int, int]:
+        """The shortage reason «AGOTADO» on every line with something entered and something
+        pending, worked out again (2026-12-18); a person's reason is never replaced.
+
+        Returns:
+            tuple[int, int]: Lines that took it, lines that lost it.
+        """
+
+        return await self.repository.refresh_automatic_shortage(
+            OUT_OF_STOCK_REASON, OUT_OF_STOCK_ACTOR, self.clock()
+        )
 
     async def sync_order_history(self) -> Mapping[str, Any]:
         """Copy every order header since the start date (the weekly job, on Sundays): the

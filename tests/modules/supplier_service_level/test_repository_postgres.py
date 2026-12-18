@@ -237,7 +237,9 @@ async def test_the_kpis_count_lines_on_time_value_received_and_dates(world) -> N
 
     assert (totals_a.lines, totals_a.on_time, totals_a.late, totals_a.no_entry) == (4, 1, 2, 1)
     assert totals_a.value == Decimal(4000) and totals_a.value_pending == Decimal(1400)
-    assert totals_a.lines_pending == 2 and totals_a.pending_without_reason == 2
+    # The short line with an entry took «AGOTADO» on its own (2026-12-18); the one with nothing
+    # entered has no reason.
+    assert totals_a.lines_pending == 2 and totals_a.pending_without_reason == 1
     assert totals_a.late_without_reason == 2 and totals_a.dates_automatic == 1
     assert (totals_b.no_lead_time, totals_b.dates_to_review) == (1, 1)
     for sort in LINE_SORTS:
@@ -246,10 +248,8 @@ async def test_the_kpis_count_lines_on_time_value_received_and_dates(world) -> N
     filtered = await world.service.lines(
         world.mine(supplier=world.nit_a, shortage_without_reason=True), "sku", False, 1, 50
     )
-    assert {row.line.line_key for row in filtered.items} == {
-        world.late_short.line_key,
-        world.nothing.line_key,
-    }
+    # The short line with an entry is «AGOTADO» already (2026-12-18).
+    assert {row.line.line_key for row in filtered.items} == {world.nothing.line_key}
     late_only = await world.service.lines(
         world.mine(supplier=world.nit_a, status=LATE), "days_late", True, 1, 50
     )
@@ -444,7 +444,10 @@ async def test_the_dashboard_tables_and_their_filters(world) -> None:
     assert [(row.key, row.totals.items) for row in by_class.items] == [("A", 3), ("D", 1)]
     assert a_only.totals.lines == 4
     assert [(row.name, row.totals.lines) for row in delay.items] == [("SIN MOTIVO", 2)]
-    assert [(row.name, row.totals.lines) for row in shortage.items] == [("SIN MOTIVO", 2)]
+    assert [(row.name, row.totals.lines) for row in shortage.items] == [
+        ("AGOTADO", 1),
+        ("SIN MOTIVO", 1),
+    ]
     assert sorted(row.detail_key for row in pairs.items) == ["s1", "s2", "s3", "s5"]
     for dimension in DIMENSIONS:
         for sort in GROUP_SORTS:

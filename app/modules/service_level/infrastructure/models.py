@@ -16,6 +16,7 @@ from sqlalchemy import (
     Index,
     Integer,
     Numeric,
+    SmallInteger,
     String,
     Text,
     func,
@@ -119,6 +120,44 @@ class ServiceLevelLineReasonModel(Base):
     note: Mapped[str | None] = mapped_column(Text)
     assigned_by: Mapped[str] = mapped_column(String(320), nullable=False)
     assigned_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    # Given by the rules (2026-12-18): every run works it out again. A person's never changes.
+    automatic: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=False, server_default=text("false")
+    )
+
+
+class ServiceLevelSupplyTypeModel(Base):
+    """MTS or MTO of a product with sales in a C.O. (2026-12-18); one missing is MTO.
+
+    Only the result is kept; every calculation replaces the whole table.
+    """
+
+    __tablename__ = "service_level_supply_types"
+    __table_args__ = (
+        CheckConstraint(
+            "supply_type IN ('MTS','MTO')", name="ck_service_level_supply_types_supply_type"
+        ),
+    )
+
+    co: Mapped[str] = mapped_column(String(20), primary_key=True)
+    sku: Mapped[str] = mapped_column(Text, primary_key=True)
+    supply_type: Mapped[str] = mapped_column(String(3), nullable=False)
+    months_with_sales: Mapped[int] = mapped_column(SmallInteger, nullable=False)
+    by_description: Mapped[bool] = mapped_column(Boolean, nullable=False)
+
+
+class ServiceLevelSupplyRunModel(Base):
+    """One calculation of the MTS / MTO types: the closed months it read and how many of each."""
+
+    __tablename__ = "service_level_supply_runs"
+    __table_args__ = (Index("ix_service_level_supply_runs_computed_at", "computed_at"),)
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True)
+    period_from: Mapped[date] = mapped_column(Date, nullable=False)
+    period_to: Mapped[date] = mapped_column(Date, nullable=False)
+    computed_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    computed_by: Mapped[str | None] = mapped_column(String(320))
+    counts: Mapped[dict[str, Any]] = mapped_column(JSONB, nullable=False)
 
 
 class ServiceLevelClassModel(Base):
@@ -233,4 +272,6 @@ __all__ = [
     "ServiceLevelLineModel",
     "ServiceLevelLineReasonModel",
     "ServiceLevelReasonModel",
+    "ServiceLevelSupplyRunModel",
+    "ServiceLevelSupplyTypeModel",
 ]

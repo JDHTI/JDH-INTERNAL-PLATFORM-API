@@ -32,6 +32,7 @@ class MemoryRepository:
         self.headers: dict[tuple[str, str], object] = {}
         self.lines: dict[str, object] = {}
         self.months: set[date] = set()
+        self.shortage_runs: list[tuple[str, str]] = []
 
     async def store_orders(self, orders, now, keep_existing=False):
         for order in orders:
@@ -58,6 +59,13 @@ class MemoryRepository:
 
     async def mark_month(self, period, lines, now):
         self.months.add(period)
+
+    async def refresh_automatic_shortage(self, code, actor, now):
+        self.shortage_runs.append((code, actor))
+        given = sum(
+            1 for item in self.lines.values() if item.qty_received > 0 and item.qty_pending > 0
+        )
+        return given, 0
 
 
 def _service(source: FakeSource, repository: MemoryRepository) -> SupplierServiceLevelService:
@@ -108,6 +116,9 @@ async def test_the_job_fills_entries_and_original_orders() -> None:
     assert (report["references_found"], report["references_to_review"]) == (1, 1)
     # The fulfilled orders join the headers, to be found and corrected later.
     assert ("001", "ODC-35300") in repository.headers
+    # Then «AGOTADO» on the lines with an entry and something pending (2026-12-18): a1.
+    assert repository.shortage_runs == [("agotado", "Automático: entrada con pendiente")]
+    assert report["out_of_stock_given"] == 1
 
 
 async def test_the_job_reads_the_window_and_a_month_of_history_per_run() -> None:

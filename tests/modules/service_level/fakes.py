@@ -12,6 +12,14 @@ from uuid import UUID, uuid4
 from app.core.errors import NotFoundError
 from app.modules.service_level.application.access import ServiceLevelAccess
 from app.modules.service_level.application.service import ServiceLevelService, reason_code
+from app.modules.service_level.domain.automatic import (
+    MTO,
+    MTS,
+    AutomaticCandidate,
+    SalesFrequency,
+    SupplyRun,
+    SupplyType,
+)
 from app.modules.service_level.domain.entities import (
     CUSTOMER,
     DEFAULT_CLASS,
@@ -102,6 +110,18 @@ class FakeSource:
         return [row for row in self.rows if since <= row.order_date <= until]
 
 
+class FakeSales:
+    """The warehouse's sales: the frequencies it gives and the windows asked."""
+
+    def __init__(self, *items: SalesFrequency) -> None:
+        self.items = list(items)
+        self.reads: list[tuple[date, date]] = []
+
+    async def frequencies(self, since: date, until: date) -> list[SalesFrequency]:
+        self.reads.append((since, until))
+        return list(self.items)
+
+
 class FakeStorage:
     def __init__(self) -> None:
         self.objects: dict[str, bytes] = {}
@@ -181,6 +201,12 @@ class FakeRepository:
         self.months: dict[date, int] = {}
         self.upload_rows: dict[UUID, ReasonUpload] = {}
         self.report_rows: dict[UUID, ReportJob] = {}
+        # The lines whose reason the rules gave.
+        self.automatic: set[str] = set()
+        # What Nivel de servicio de proveedores says: (C.O., product, month) → reason codes.
+        self.supplier_codes: dict[tuple[str, str, date], set[str]] = {}
+        self.supply_rows: list[SupplyType] = []
+        self.supply_runs: list[SupplyRun] = []
 
     def reason(self, name: str) -> Reason:
         return next(item for item in self.reason_rows.values() if item.name == name)
@@ -260,7 +286,15 @@ class FakeRepository:
             reason_at=given[3] if given else None,
             product_class=self._klass(PRODUCT, item.co or "", item.sku),
             customer_class=self._klass(CUSTOMER, "", item.customer_nit),
+            supply_type=self._supply(item),
+            reason_automatic=item.line_key in self.automatic,
         )
+
+    def _supply(self, item: OrderLine) -> str:
+        for row in self.supply_rows:
+            if row.co == (item.co or "") and row.sku == item.sku:
+                return row.supply_type
+        return MTO
 
     def _rows(self, filters: LineFilters) -> list[LineRow]:
         rows = []
@@ -279,6 +313,7 @@ class FakeRepository:
                 (filters.responsible, row.reason.responsible if row.reason else None),
                 (filters.product_class, row.product_class),
                 (filters.customer_class, row.customer_class),
+                (filters.supply_type, row.supply_type),
             )
             if any(wanted is not None and wanted != value for wanted, value in checks):
                 continue
@@ -359,6 +394,7 @@ class FakeRepository:
                 r.note,
                 r.product_class,
                 r.customer_class,
+                r.supply_type,
             )
             for r in rows[:limit]
         ]
@@ -389,26 +425,60 @@ class FakeRepository:
 
     async def set_reasons(self, keys, reason_id, note, actor, now) -> int:
         for key in keys:
+            self.automatic.discard(key)
             if reason_id is None:
                 self.line_reasons.pop(key, None)
             else:
                 self.line_reasons[key] = (reason_id, note, actor, now)
         return len(keys)
 
-    async def assign_automatic_reason(self, code, max_unit_value, actor, now) -> int:
-        reason = next(
-            (r for r in self.reason_rows.values() if r.code == code and r.is_active), None
-        )
-        if reason is None:
-            return 0
-        given = 0
+    # --- automatic reasons and MTS / MTO ---
+
+    async def automatic_candidates(self, since, max_unit_value) -> list[AutomaticCandidate]:
+        found = []
         for key, item in self.stored.items():
-            if key in self.voided or key in self.line_reasons or not item.is_pending:
+            if key in self.voided or not item.is_pending or item.fulfilled_on < since:
                 continue
-            if item.value_ordered <= max_unit_value * max(item.qty_ordered, 1):
-                self.line_reasons[key] = (reason.id, None, actor, now)
-                given += 1
-        return given
+            if key in self.line_reasons and key not in self.automatic:
+                continue
+            given = self.line_reasons.get(key)
+            current = self.reason_rows[given[0]].code if given else None
+            found.append(
+                AutomaticCandidate(
+                    line_key=key,
+                    co=item.co,
+                    sku=item.sku,
+                    month=item.fulfilled_on.replace(day=1),
+                    low_value=item.value_ordered <= max_unit_value * max(item.qty_ordered, 1),
+                    current=current,
+                )
+            )
+        return found
+
+    async def supplier_reason_codes(self, since) -> dict[tuple[str, str, date], set[str]]:
+        return {key: set(codes) for key, codes in self.supplier_codes.items() if key[2] >= since}
+
+    async def apply_automatic(self, changes, now) -> None:
+        ids = {r.code: r.id for r in self.reason_rows.values() if r.is_active}
+        for key, change in changes.items():
+            if key in self.line_reasons and key not in self.automatic:
+                continue
+            if change is None:
+                self.line_reasons.pop(key, None)
+                self.automatic.discard(key)
+            elif change[0] in ids:
+                self.line_reasons[key] = (ids[change[0]], None, change[1], now)
+                self.automatic.add(key)
+
+    async def made_to_stock(self) -> set[tuple[str, str]]:
+        return {(t.co, t.sku) for t in self.supply_rows if t.supply_type == MTS}
+
+    async def replace_supply_types(self, items, run) -> None:
+        self.supply_rows = list(items)
+        self.supply_runs.append(run)
+
+    async def latest_supply_run(self) -> SupplyRun | None:
+        return self.supply_runs[-1] if self.supply_runs else None
 
     # --- ABCD ---
 
@@ -508,6 +578,7 @@ def make_service(
     today: date = TODAY,
     start_date: date = date(2026, 9, 1),
     backfill_months: int = 6,
+    sales: FakeSales | None = None,
 ) -> ServiceLevelService:
     return ServiceLevelService(
         repository or FakeRepository(),
@@ -523,4 +594,5 @@ def make_service(
         today=lambda: today,
         clock=lambda: NOW,
         report_writer=report_workbook,
+        sales=sales,
     )

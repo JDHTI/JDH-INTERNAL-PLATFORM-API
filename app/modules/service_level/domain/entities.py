@@ -148,6 +148,10 @@ class LineRow:
     reason_at: datetime | None = None
     product_class: str | None = None
     customer_class: str | None = None
+    # MTS or MTO of the product in the line's C.O. (2026-12-18).
+    supply_type: str | None = None
+    # The reason was given by the rules, not by a person.
+    reason_automatic: bool = False
 
 
 @dataclass(frozen=True)
@@ -173,6 +177,8 @@ class LineFilters:
     customer_class: str | None = None
     # ``True``: only the lines with something pending; ``False``: only the served ones.
     pending: bool | None = None
+    # ``MTS`` or ``MTO`` (2026-12-18).
+    supply_type: str | None = None
 
 
 @dataclass(frozen=True)
@@ -498,6 +504,10 @@ class SyncReport:
     months_missing: int = 0
     # Pending lines that took the reason «PROMOCIONAL» on their own this run.
     promotional: int = 0
+    # The automatic reasons this run (2026-12-18): lines that took each one (by code) and
+    # lines that lost theirs; the MTS / MTO count when they were recomputed.
+    automatic: dict[str, int] | None = None
+    supply_types: dict[str, int] | None = None
 
     def as_dict(self) -> dict:
         return {
@@ -512,6 +522,8 @@ class SyncReport:
             "months": list(self.months),
             "months_missing": self.months_missing,
             "promotional": self.promotional,
+            "automatic": self.automatic,
+            "supply_types": self.supply_types,
         }
 
 

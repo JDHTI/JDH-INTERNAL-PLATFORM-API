@@ -141,6 +141,8 @@ class ServiceLevel(Protocol):
 
     async def sync(self) -> Mapping[str, Any]: ...
 
+    async def refresh_automatic_reasons(self, since: Any = None) -> Mapping[str, int]: ...
+
 
 def _service_level(build: Callable[[], ServiceLevel]) -> JobHandler:
     async def handler() -> Mapping[str, Any]:
@@ -157,9 +159,21 @@ class SupplierServiceLevel(Protocol):
     async def sync_order_history(self) -> Mapping[str, Any]: ...
 
 
-def _supplier_service_level(build: Callable[[], SupplierServiceLevel]) -> JobHandler:
+def _supplier_service_level(
+    build: Callable[[], SupplierServiceLevel],
+    service_level: Callable[[], ServiceLevel] | None = None,
+) -> JobHandler:
+    """The purchase orders' copy; then Nivel de servicio works out its automatic reasons again,
+    so a supplier's «AGOTADO» of today reaches the sales orders today (2026-12-18), whichever
+    of the two jobs ran first."""
+
     async def handler() -> Mapping[str, Any]:
-        return await build().sync()
+        report = dict(await build().sync())
+        if service_level is not None and not report.get("skipped"):
+            report["service_level_automatic"] = dict(
+                await service_level().refresh_automatic_reasons()
+            )
+        return report
 
     return handler
 
@@ -226,7 +240,9 @@ def build_job_handlers(
     if service_level is not None:
         extra["service-level-sync"] = _service_level(service_level)
     if supplier_service_level is not None:
-        extra["supplier-service-level-sync"] = _supplier_service_level(supplier_service_level)
+        extra["supplier-service-level-sync"] = _supplier_service_level(
+            supplier_service_level, service_level
+        )
         extra["supplier-orders-history"] = _supplier_orders(supplier_service_level)
     if sales_margins is not None:
         extra["sales-margins-sync"] = _sales_margins(sales_margins)

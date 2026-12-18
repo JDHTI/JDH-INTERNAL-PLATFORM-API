@@ -261,6 +261,7 @@ from app.modules.service_level.infrastructure.dwh_source import WarehouseOrderLi
 from app.modules.service_level.infrastructure.reason_file import read_reason_workbook
 from app.modules.service_level.infrastructure.report_file import report_workbook
 from app.modules.service_level.infrastructure.repository import SqlAlchemyServiceLevelRepository
+from app.modules.service_level.infrastructure.sales_frequency import WarehouseSalesFrequency
 from app.modules.sig_formats.application.service import SigFormatService
 from app.modules.sig_formats.infrastructure.adapters import (
     DocumentManagerFormatFiles,
@@ -1472,6 +1473,12 @@ class V1Container(containers.DeclarativeContainer):
         max_range_days=config.service_level.max_range_days,
         backfill_months=config.service_level.backfill_months,
         report_writer=providers.Object(report_workbook),
+        # The sales of the four closed months, for MTS / MTO (2026-12-18).
+        sales=providers.Factory(
+            WarehouseSalesFrequency,
+            connection=data_provider,
+            schema=settings.provided.DWH_SCHEMA,
+        ),
     )
     # The Excel report, written in the background and kept in the bucket a few days.
     service_level_report_service = providers.Factory(

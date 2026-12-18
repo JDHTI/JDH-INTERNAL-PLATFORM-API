@@ -26,6 +26,7 @@ from sqlalchemy import (
     delete,
     distinct,
     func,
+    literal,
     or_,
     select,
     tuple_,
@@ -1074,11 +1075,14 @@ class SqlAlchemySupplierServiceLevelRepository:
             else ("shortage_reason_id", "shortage_by", "shortage_at")
         )
         keys = list(keys)
-        values = {
+        values: dict[str, Any] = {
             column: reason_id,
             by: actor if reason_id else None,
             at: now if reason_id else None,
         }
+        if kind != "incumplimiento":
+            # A person's shortage reason (or taking it away) is never worked out again.
+            values["shortage_automatic"] = False
         async with self.database.session_factory() as session, session.begin():
             for start in range(0, len(keys), _CHUNK):
                 statement = pg_insert(M).values(
@@ -1108,6 +1112,76 @@ class SqlAlchemySupplierServiceLevelRepository:
                 )
             )
             await self._drop_empty_marks(session)
+
+    async def refresh_automatic_shortage(
+        self, code: str, actor: str, now: datetime
+    ) -> tuple[int, int]:
+        """The shortage reason ``code`` («AGOTADO») on every kept line with something entered
+        and something pending (2026-12-18), worked out again on every run.
+
+        - A line that meets the rule and has no shortage reason, or an automatic one, takes it.
+        - A line with the automatic reason that no longer meets the rule loses it.
+        - A shortage reason given by a person is never touched; a missing or inactive reason
+          gives nothing (the ones given stay).
+
+        Returns:
+            tuple[int, int]: Lines that took it, lines that lost it.
+        """
+
+        rule = and_(L.voided.is_(False), L.qty_received > 0, _PENDING)
+        async with self.database.session_factory() as session, session.begin():
+            reason_id = await session.scalar(
+                select(R.id).where(R.kind == "faltante", R.code == code, R.is_active.is_(True))
+            )
+            if reason_id is None:
+                return 0, 0
+            removed = await session.execute(
+                update(M)
+                .where(
+                    M.shortage_automatic.is_(True),
+                    ~select(L.line_key).where(L.line_key == M.line_key, rule).exists(),
+                )
+                .values(
+                    shortage_reason_id=None,
+                    shortage_by=None,
+                    shortage_at=None,
+                    shortage_automatic=False,
+                )
+                .execution_options(synchronize_session=False)
+            )
+            chosen = (
+                select(
+                    L.line_key,
+                    literal(reason_id, type_=R.id.type).label("shortage_reason_id"),
+                    literal(actor).label("shortage_by"),
+                    literal(now, type_=M.shortage_at.type).label("shortage_at"),
+                    literal(True).label("shortage_automatic"),
+                )
+                .outerjoin(M, M.line_key == L.line_key)
+                .where(
+                    rule,
+                    or_(
+                        M.line_key.is_(None),
+                        M.shortage_reason_id.is_(None),
+                        and_(M.shortage_automatic.is_(True), M.shortage_reason_id != reason_id),
+                    ),
+                )
+            )
+            columns = ["line_key", "shortage_reason_id", "shortage_by", "shortage_at"]
+            statement = pg_insert(M).from_select([*columns, "shortage_automatic"], chosen)
+            given = await session.execute(
+                statement.on_conflict_do_update(
+                    index_elements=[M.line_key],
+                    set_={
+                        name: statement.excluded[name]
+                        for name in (*columns[1:], "shortage_automatic")
+                    },
+                    # A person's reason given meanwhile is kept.
+                    where=or_(M.shortage_reason_id.is_(None), M.shortage_automatic.is_(True)),
+                )
+            )
+            await self._drop_empty_marks(session)
+        return given.rowcount or 0, removed.rowcount or 0
 
     @staticmethod
     async def _drop_empty_marks(session) -> None:
