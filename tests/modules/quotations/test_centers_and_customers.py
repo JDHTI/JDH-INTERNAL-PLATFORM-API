@@ -194,7 +194,7 @@ async def test_a_temporary_customer_starts_empty_and_goes_by_creation(
     assert pending.quotation.list_action == "creacion"
     validated = await service.validate(approver, quotation.id, 7, price_list_id="c10")
     assert validated.quotation.export_price_list_id == "C10"
-    assert validated.quotation.new_list_name == "COTIZADOR PANADERIA LA ESPIGA"
+    assert validated.quotation.new_list_name == "PANADERIA LA ESPIGA"
     lines = (await service.export(advisor, quotation.id, "txt")).content.split(b"\r\n")
     assert [len(item) for item in lines] == [18, 101, 18, 0]
 

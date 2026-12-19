@@ -30,7 +30,8 @@ ITEM_HEADERS = (
     "Precio con IVA",
 )
 VARIATION_HEADER = "Variación"
-QUANTITY_HEADERS = ("Cantidad", "Subtotal", "IVA", "Total")
+QUANTITY_HEADER = "Cantidad"
+QUANTITY_HEADERS = (QUANTITY_HEADER, "Subtotal", "IVA", "Total")
 CONDITIONS_TITLE = "Condiciones de la oferta"
 _TITLE_FONT = Font(bold=True, size=16)
 _BOLD = Font(bold=True)
@@ -103,10 +104,12 @@ class CustomerOfferWorkbook:
                 sheet.append([label, value])
         sheet.append([])
 
+        # Without quantities the offer still carries an empty «Cantidad» (2026-12-18): the
+        # customer may fill it and send the file back as an order.
         headers = (
             ITEM_HEADERS
             + ((VARIATION_HEADER,) if document.include_variation else ())
-            + (QUANTITY_HEADERS if document.quote_quantities else ())
+            + (QUANTITY_HEADERS if document.quote_quantities else (QUANTITY_HEADER,))
         )
         sheet.append(list(headers))
         header_row = sheet.max_row
@@ -133,6 +136,8 @@ class CustomerOfferWorkbook:
                     _number(row.vat),
                     _number(row.total),
                 ]
+            else:
+                values.append(None)
             sheet.append(values)
             current = sheet.max_row
             for column, header in enumerate(headers, start=1):
@@ -177,6 +182,7 @@ class CustomerOfferWorkbook:
 __all__ = [
     "CONDITIONS_TITLE",
     "ITEM_HEADERS",
+    "QUANTITY_HEADER",
     "QUANTITY_HEADERS",
     "VARIATION_HEADER",
     "CustomerOfferWorkbook",

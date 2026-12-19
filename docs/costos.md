@@ -406,7 +406,8 @@ Lo que la MAESTRA dice además de las alzas queda aparte, en `cost_supplier_nove
   actualiza esa fila.
 - **Aviso a otras áreas (2026-12-14):** al aprobar, la plataforma envía el aviso
   `costos.alza-aprobada` a las áreas que TI asignó (por defecto, Comercial). Lo recibe quien puede
-  leer `acumulado-alzas` o `productos-alzas` en esa área; quien aprobó no lo recibe. El aviso dice
+  leer `acumulado-alzas`, `productos-alzas` o `productos-cambios-precio` en esa área (en Comercial,
+  todos sus miembros desde el 2026-12-18); quien aprobó no lo recibe. El aviso dice
   «Alza de precios: {proveedor}» y «N productos, vigencia desde dd/mm/aaaa» (la fecha de incremento
   más temprana). Si el aviso falla, solo queda en el log y la aprobación se conserva
   (`docs/notifications.md`).

@@ -40,6 +40,7 @@ from app.modules.quotations.domain.entities import (
     ValueTaxKey,
 )
 from app.modules.quotations.domain.export import PriceListExport
+from app.modules.quotations.domain.list_notice import ListNotice
 from app.modules.quotations.domain.offer import OfferDocument
 from app.modules.quotations.domain.pricing import StockPlan
 
@@ -175,6 +176,13 @@ class MasterSource(Protocol):
 
     async def customer_branches(self, nit: str) -> list[CustomerBranchOption]:
         """The branches of a customer, active first (a quotation by branch, 2026-11-24)."""
+        ...
+
+    async def catalog_skus(
+        self, supplier_code: str | None = None, category: str | None = None
+    ) -> list[str]:
+        """The active products of a commercial supplier or a category, without services
+        (the starting products of a quotation, 2026-12-18)."""
         ...
 
 
@@ -334,6 +342,24 @@ class ManagerPolicy(Protocol):
     async def can_read(self, principal: Principal) -> bool: ...
 
 
+class Notifier(Protocol):
+    """The platform's notices to other areas (``NotificationService.notify``)."""
+
+    async def notify(
+        self,
+        type_key: str,
+        *,
+        key: str,
+        title: str,
+        summary: str | None = None,
+        params: Mapping[str, Any] | None = None,
+        data: Mapping[str, Any] | None = None,
+        actor: Principal | None = None,
+    ) -> Any:
+        """Tell the areas TI routes this type to; the key makes a repeat harmless."""
+        ...
+
+
 class Calendar(Protocol):
     def today(self) -> date: ...
 
@@ -348,6 +374,12 @@ class OfferWriter(Protocol):
     """Turns the customer offer into a workbook."""
 
     def write(self, document: OfferDocument) -> bytes: ...
+
+
+class ListNoticeWriter(Protocol):
+    """Turns a list update's «Actualización de lista de precios» into a workbook."""
+
+    def write(self, notice: ListNotice) -> bytes: ...
 
 
 class LinesWriter(Protocol):

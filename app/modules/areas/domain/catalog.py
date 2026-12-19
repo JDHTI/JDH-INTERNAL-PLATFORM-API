@@ -48,6 +48,9 @@ class Module:
     # Areas that may never have it, whatever is stored: the panel refuses to switch it on there
     # and a stored row or grant stops counting (the increase costs are not for Comercial).
     excluded_areas: tuple[str, ...] = ()
+    # Every member of an area where it is on reads it, whatever their role (2026-12-18):
+    # the roles only decide ``manage``.
+    member_read: bool = False
 
     def in_area(self, area_slug: str) -> bool:
         """Whether the module is on by default in the area."""
@@ -322,12 +325,14 @@ MODULES: tuple[Module, ...] = (
         excluded_areas=("comercial",),
     ),
     # Cambios de precio (2026-12-15): the same increases without a single cost, only the % of
-    # variation, its status and the suggested optimal prices per channel. Read only.
+    # variation, its status and the suggested optimal prices per channel. Read only. Since
+    # 2026-12-18 every member of Comercial sees it, advisors included.
     Module(
         "productos-cambios-precio",
         "Productos: cambios de precio",
         ("comercial",),
         "Cambios de precio de los productos sin costos: variación y precios óptimos sugeridos",
+        member_read=True,
     ),
     # Nivel de servicio (Abastecimiento, 2026-11-26): the fulfilled sales orders, out of the
     # area's Power BI board. ``pendientes-pedidos: manage`` gives reasons to the pending lines,

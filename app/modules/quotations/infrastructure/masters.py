@@ -16,6 +16,7 @@ from app.modules.commercial_masters.domain.price_increases import (
     PriceIncreaseValues,
     pending_cost,
 )
+from app.modules.commercial_masters.domain.products import SERVICE_CATEGORIES
 from app.modules.commercial_masters.infrastructure.models import (
     CommercialSupplierModel,
     CustomerModel,
@@ -483,6 +484,25 @@ class SqlAlchemyQuotationMasterSource:
                 .order_by(CustomerModel.nit)
             )
             return [nit for (nit,) in rows.all()]
+
+    async def catalog_skus(
+        self, supplier_code: str | None = None, category: str | None = None
+    ) -> list[str]:
+        """The active products of a commercial supplier or a category, without services."""
+
+        conditions = [
+            ProductModel.is_active.is_(True),
+            func.upper(func.coalesce(ProductModel.category, "")).not_in(sorted(SERVICE_CATEGORIES)),
+        ]
+        if supplier_code:
+            conditions.append(ProductModel.commercial_supplier_code == supplier_code)
+        if category:
+            conditions.append(func.upper(ProductModel.category) == category.strip().upper())
+        async with self.database.session_factory() as session:
+            rows = await session.execute(
+                select(ProductModel.sku).where(*conditions).order_by(ProductModel.sku)
+            )
+            return [sku for (sku,) in rows.all()]
 
 
 __all__ = ["SqlAlchemyQuotationMasterSource"]

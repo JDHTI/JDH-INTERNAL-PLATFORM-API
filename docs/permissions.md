@@ -145,7 +145,7 @@ Un coordinador sin equipo en el maestro no ve a nadie, hasta que se le complete 
 | bi, abastecimiento (excluido de comercial) | `productos-alzas` | — (no tiene pantalla) vista «Histórico de alzas» del maestro de productos, con costos (`/commercial/price-increases`, opciones, Excel). También la abren `acumulado-alzas` y `alzas-proveedor` | las ediciones siguen siendo de los gestores del histórico |
 | bi, abastecimiento (excluido de comercial) | `productos-analisis-alzas` | — (no tiene pantalla) vista «Análisis de alzas» (`/commercial/price-increases/analysis`) y su comunicado de alzas (`/analysis/notice`). También la abre `acumulado-alzas` | generar el lote de cargue a SIESA desde el análisis sigue siendo de los gestores del histórico |
 | bi, abastecimiento (excluido de comercial) | `productos-lotes-alzas` | — (no tiene pantalla) vista «Lotes de cargue» (`/commercial/price-increases/siesa-loads`). También la abre `acumulado-alzas` | confirmar y anular siguen siendo de los gestores del histórico |
-| comercial | `productos-cambios-precio` | — (no tiene pantalla) vista «Cambios de precio» del maestro de productos, **sin costos**: variación %, estado y precios óptimos sugeridos por canal (`/commercial/price-changes` y sus opciones). Directores y coordinadores (migración `0123`) | — (solo lectura) |
+| comercial | `productos-cambios-precio` | — (no tiene pantalla) vista «Cambios de precio» del maestro de productos, **sin costos**: variación %, estado y precios óptimos sugeridos por canal (`/commercial/price-changes` y sus opciones). Desde el 2026-12-18 la lee **todo miembro de Comercial** con un rol, asesores incluidos (`member_read`), sin conceder nada rol por rol | — (solo lectura) |
 | abastecimiento | `analisis-entradas` | entradas de compra contra la cotización vigente (`/costs/entries`), motivos | asignar el motivo de una línea o de varias a la vez |
 | abastecimiento | `novedades-compras` | bandeja de novedades (`/costs/novelties`), su historial y la nota crédito | asignar motivo, registrar o quitar la nota crédito, editar el catálogo de motivos |
 | abastecimiento | `alzas-proveedor` | solicitudes de alza de los proveedores, plantilla, soporte, comunicado y novedades de proveedor (`/costs/supplier-novelties`) con su comunicado | cargar, crear, editar, aprobar y rechazar alzas |
@@ -184,6 +184,12 @@ impuesto licor) lo abren `actualizacion-listas` y `listas-principales`.
 panel no lo deja encender en otra (`set_area_module` responde 422) y una fila guardada en otra área
 no cuenta. `listas-principales`, `validacion-listas` e `impuesto-licor` están bloqueados a BI, así
 que un comercial nunca los recibe, aunque tenga `actualizacion-listas`.
+
+**Lectura de todos los miembros** (`member_read` en el catálogo, 2026-12-18): en un área donde el
+módulo está encendido, cualquier miembro con un rol lo lee aunque su rol no tenga el permiso; el
+rol solo decide `manage`. Apagar el módulo en el área lo quita para todos. Hoy solo
+`productos-cambios-precio` (Comercial). Las notificaciones siguen la misma regla: el aviso de
+alza aprobada («costos.alza-aprobada») ahora llega a todo Comercial, asesores incluidos.
 
 **Área excluida** (`excluded_areas` en el catálogo, 2026-12-15): el módulo nunca se enciende en
 esas áreas, haya lo que haya guardado. El panel responde 422 con el mismo error que para un módulo

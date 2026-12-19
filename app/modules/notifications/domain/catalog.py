@@ -56,9 +56,9 @@ TYPES: tuple[NotificationType, ...] = (
     # of Abastecimiento (``acumulado-alzas``) opens the accumulated view; the rest, the
     # history of increases in the products master (``productos-alzas``; without
     # ``?vista=alzas`` that page opens the catalog). Since 2026-12-15 Comercial cannot hold
-    # ``productos-alzas``: its directors and coordinators receive it through «Cambios de
-    # precio» (``productos-cambios-precio``, without costs); its advisors do not, so they are
-    # left out.
+    # ``productos-alzas``: its members receive it through «Cambios de precio»
+    # (``productos-cambios-precio``, without costs), which every member of Comercial reads
+    # since 2026-12-18, advisors included.
     NotificationType(
         key="costos.alza-aprobada",
         label="Alza de proveedor aprobada",
@@ -70,6 +70,32 @@ TYPES: tuple[NotificationType, ...] = (
             Link("productos-alzas", "/{area}/maestros/productos?vista=alzas"),
             Link("productos-cambios-precio", "/{area}/maestros/productos?vista=cambios"),
         ),
+    ),
+    # A customer quotation goes to validation to create or update a price list (2026-12-18):
+    # BI validates it from Actualización de listas › Cotizaciones.
+    NotificationType(
+        key="cotizaciones.solicitud-lista",
+        label="Cotización por validar",
+        description=(
+            "Un comercial envió una cotización para crear o actualizar una lista de precios."
+        ),
+        origin="cotizador",
+        default_area_slugs=("bi",),
+        links=(
+            Link(
+                "actualizacion-listas", "/{area}/actualizacion-listas/cotizaciones/{quotation_id}"
+            ),
+            Link("cotizador", "/{area}/cotizador/{quotation_id}"),
+        ),
+    ),
+    # A list update goes to validation (2026-12-18).
+    NotificationType(
+        key="listas.solicitud-actualizacion",
+        label="Actualización de lista por validar",
+        description="Se envió una actualización de lista de precios para validar.",
+        origin="actualizacion-listas",
+        default_area_slugs=("bi",),
+        links=(Link("actualizacion-listas", "/{area}/actualizacion-listas/{quotation_id}"),),
     ),
 )
 _BY_KEY = {item.key: item for item in TYPES}

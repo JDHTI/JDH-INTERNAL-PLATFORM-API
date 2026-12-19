@@ -36,6 +36,7 @@ from app.modules.quotations.domain.entities import (
     TemporaryCustomer,
 )
 from app.modules.quotations.domain.manual import MANUAL
+from app.modules.quotations.domain.offer import fallback_price
 from app.modules.quotations.domain.vocabulary import (
     BASIS_LABELS,
     COMPLIANCE_LABELS,
@@ -209,6 +210,23 @@ class CreateRequest(BaseModel):
         description=(
             "With customer_nit: quote that branch alone (/quotations/customers/{nit}/branches); "
             "its list, channel, center, sales and NIT-sucursal supports"
+        ),
+    )
+    initial_supplier_code: str | None = Field(
+        default=None,
+        max_length=20,
+        description=(
+            "Start with every active product of this commercial supplier that has stock in "
+            "the customer's warehouses (no services); not with initial_category"
+        ),
+    )
+    initial_category: str | None = Field(
+        default=None,
+        max_length=200,
+        description=(
+            "Start with every active product of this category with stock in the customer's "
+            "warehouses (values of /commercial/products/options); not with "
+            "initial_supplier_code"
         ),
     )
 
@@ -1392,6 +1410,8 @@ async def create_quotation(
             with_history=body.with_history,
             business_group=body.business_group,
             customer_branch_id=body.customer_branch_id,
+            initial_supplier_code=body.initial_supplier_code,
+            initial_category=body.initial_category,
         ),
     )
 
@@ -1634,6 +1654,129 @@ async def stock_breakdown(
         stock_at=max((row.snapshot_at for row in result.rows if row.snapshot_at), default=None),
         items=_stock_items(result),
     )
+
+
+class StockCheckRequest(BaseModel):
+    skus: list[Annotated[str, Field(max_length=50)]] = Field(min_length=1, max_length=500)
+
+
+class StockCheckItem(BaseModel):
+    sku: str
+    # False when the reference has no stock in the quotation's warehouses.
+    in_stock: bool
+    on_hand: Decimal
+    available: Decimal | None
+    warehouses: int
+
+
+class StockCheckResponse(BaseModel):
+    label: str
+    items: list[StockCheckItem]
+
+
+@router.post(
+    "/{quotation_id}/stock-check",
+    dependencies=[_READ_GATE],
+    response_model=StockCheckResponse,
+    summary="Stock of references about to be added",
+)
+@inject
+async def stock_check(
+    quotation_id: UUID,
+    body: StockCheckRequest,
+    principal: Principal = _principal,
+    service: QuotationService = _service,
+) -> StockCheckResponse:
+    """The stock of references not in the quotation yet (up to 500), in the warehouses the
+    quotation is priced from, so the add dialog sets apart the ones without stock
+    (2026-12-18). Read only."""
+
+    detail = await service.get(principal, quotation_id)
+    found = await service.stock_check(principal, quotation_id, body.skus)
+    quotation = detail.quotation
+    return StockCheckResponse(
+        label=quotation.stock_source or "",
+        items=[
+            StockCheckItem(
+                sku=sku,
+                in_stock=total is not None and total.on_hand > 0,
+                on_hand=total.on_hand if total else Decimal(0),
+                available=total.available if total else Decimal(0),
+                warehouses=total.warehouses if total else 0,
+            )
+            for sku, total in found.items()
+        ],
+    )
+
+
+class UnpricedItem(BaseModel):
+    sku: str
+    description: str | None
+    optimal_price: Decimal | None
+    min_price: Decimal | None
+    # What «continuar» gives it: the optimal, else the minimum; ``null`` without either.
+    price_to_apply: Decimal | None
+
+
+class UnpricedResponse(BaseModel):
+    version: int
+    items: list[UnpricedItem]
+
+
+@router.get(
+    "/{quotation_id}/unpriced",
+    dependencies=[_READ_GATE],
+    response_model=UnpricedResponse,
+    summary="References the offer would leave out for having no price",
+)
+@inject
+async def unpriced(
+    quotation_id: UUID,
+    principal: Principal = _principal,
+    service: QuotationService = _service,
+) -> UnpricedResponse:
+    """Active SIESA references with no new price that the customer never bought: the offer
+    (Excel and PDF) would leave them out. Asked before downloading the offer (2026-12-18)."""
+
+    detail = await service.get(principal, quotation_id)
+    lines = await service.unpriced_lines(principal, quotation_id)
+    return UnpricedResponse(
+        version=detail.quotation.version,
+        items=[
+            UnpricedItem(
+                sku=line.sku,
+                description=line.description,
+                optimal_price=line.optimal_price,
+                min_price=line.min_price,
+                price_to_apply=fallback_price(line),
+            )
+            for line in lines
+        ],
+    )
+
+
+@router.post(
+    "/{quotation_id}/apply-optimal",
+    dependencies=[_READ_GATE],
+    response_model=QuotationResponse,
+    summary="Give the unpriced references their optimal price",
+)
+@inject
+async def apply_optimal(
+    quotation_id: UUID,
+    body: VersionRequest,
+    principal: Principal = _principal,
+    service: QuotationService = _service,
+) -> QuotationResponse:
+    """Every reference of ``/unpriced`` takes its optimal price (else its minimum) and stays
+    in the offer; one with neither comes back in ``skipped`` for the advisor to price.
+    The quotation goes back to draft, as any price change. 409 when it changed or is
+    locked."""
+
+    detail, skipped = await service.apply_optimal(principal, quotation_id, body.version)
+    response = await _respond(principal, service, detail)
+    response.skipped = [_skipped(item) for item in skipped]
+    return response
 
 
 class FreeCodesResponse(BaseModel):
@@ -2354,6 +2497,30 @@ async def list_template(
     kind. Delete the rows of the references to leave out and upload it back."""
 
     result = await service.list_template_file(principal, quotation_id)
+    return _file(result.content, result.filename, result.media_type)
+
+
+@router.get(
+    "/{quotation_id}/list-notice.xlsx",
+    dependencies=[_READ_GATE],
+    response_class=Response,
+    responses={
+        200: {"content": {"application/vnd.openxmlformats-officedocument.spreadsheetml.sheet": {}}}
+    },
+    summary="Download «Actualización de lista de precios»",
+)
+@inject
+async def list_notice(
+    quotation_id: UUID,
+    principal: Principal = _principal,
+    service: QuotationService = _service,
+) -> Response:
+    """A list update's notice for its customers (2026-12-18): every reference with its
+    current and new price and whether it changes (``Cambia``, ``Nueva``, ``Se mantiene``),
+    changes first. No costs. Whoever reads the update, in any status (also once loaded);
+    422 on another kind."""
+
+    result = await service.list_notice_file(principal, quotation_id)
     return _file(result.content, result.filename, result.media_type)
 
 

@@ -363,7 +363,8 @@ async def test_the_customer_workbook(service, advisor, approver, warehouse, mast
     )
     plain = load_workbook(io.BytesIO((await service.offer_file(advisor, quotation_id)).content))
     values = [cell for row in plain.active.iter_rows(values_only=True) for cell in row if cell]
-    assert "Teléfono" not in values and "Cantidad" not in values and "Total" not in values
+    # Without quantities only an empty «Cantidad» stays, for the customer to fill (2026-12-18).
+    assert "Teléfono" not in values and "Cantidad" in values and "Total" not in values
     assert hidden.quotation.version == version + 2
     with pytest.raises(ForbiddenError):
         await service.offer_file(person("otro@jdh.com.co"), quotation_id)
