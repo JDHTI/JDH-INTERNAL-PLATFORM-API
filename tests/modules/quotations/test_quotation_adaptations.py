@@ -14,7 +14,8 @@ from openpyxl import load_workbook
 from app.core.errors import InvalidInputError
 from app.modules.commercial_masters.domain.products import pack_units
 from app.modules.quotations.application.service import LineChange, list_name
-from app.modules.quotations.domain.entities import ItemInfo, StockRow
+from app.modules.quotations.domain import offer
+from app.modules.quotations.domain.entities import ItemInfo, StockRow, TemporaryCustomer
 from app.modules.quotations.domain.list_notice import list_notice
 from tests.modules.quotations.conftest import (
     LIST_MANAGER,
@@ -107,6 +108,23 @@ async def test_a_quotation_starts_with_a_category_even_without_history(
     assert [line.sku for line in detail.lines] == ["29000"]
 
 
+async def test_a_temporary_customer_starts_with_a_category_of_its_center(
+    service, advisor, listing
+) -> None:
+    detail = await service.create(
+        advisor,
+        None,
+        12,
+        temporary_customer=TemporaryCustomer("Espiga", "Panaderia La Espiga SAS"),
+        billing_center_code="001",
+        initial_category="ASEO",
+    )
+
+    assert [line.sku for line in detail.lines] == ["29000"]
+    assert detail.lines[0].origin == "agregado"
+    assert detail.quotation.line_count == 1
+
+
 async def test_the_starting_products_are_checked(service, advisor, listing, warehouse) -> None:
     with pytest.raises(InvalidInputError, match="uno solo"):
         await service.create(advisor, NIT, 12, initial_supplier_code="359", initial_category="ASEO")
@@ -185,6 +203,38 @@ async def test_a_new_reference_without_price_is_reported_and_takes_its_optimal_p
     assert await service.unpriced_lines(advisor, detail.quotation.id) == []
     with pytest.raises(InvalidInputError, match="Todas las referencias tienen precio"):
         await service.apply_optimal(advisor, detail.quotation.id, applied.quotation.version)
+
+
+async def test_a_new_reference_is_never_lost_from_the_offer_or_the_list(
+    service, advisor, warehouse, masters
+) -> None:
+    """Without the advisor pricing it, a new reference goes in the offer at its optimal price,
+    and asking for the list saves that price, so the list carries what the customer saw."""
+
+    detail = await _with_new_reference(service, advisor, warehouse, masters)
+    new = next(line for line in detail.lines if line.sku == "26278")
+    optimal = new.optimal_price.to_integral_value(rounding="ROUND_UP")
+    quotation_id = detail.quotation.id
+    priced, _ = await service.update_lines(
+        advisor, quotation_id, detail.quotation.version, [LineChange("2537", Decimal(4700))]
+    )
+
+    document = offer.offer_document(await service.get(advisor, quotation_id), TODAY)
+
+    row = next(row for row in document.rows if row.reference == "26278")
+    assert row.price == optimal
+    version = await accepted(service, advisor, quotation_id, priced.quotation.version)
+    pending = await service.confirm(
+        advisor,
+        quotation_id,
+        version,
+        list_action=None,
+        new_list_name=None,
+        activation_date=None,
+    )
+    line = next(line for line in pending.lines if line.sku == "26278")
+    assert line.new_price == optimal and line.new_margin_pct is not None
+    assert pending.quotation.changed_count == 2
 
 
 async def test_a_reference_without_cost_cannot_take_an_optimal_price(

@@ -3856,7 +3856,19 @@ class QuotationService:
             self._check_editable(quotation)
         _whole_review(quotation)
         self._check_version(quotation, version)
-        self._check_rule(detail.lines)
+        lines = list(detail.lines)
+        repriced: list[QuotationLine] = []
+        if quotation.kind == vocabulary.QUOTATION:
+            # A new reference nobody priced went in the offer at its optimal price: the list
+            # takes that price too (2026-12-18), so it is never lost on the way.
+            repriced = [
+                rules.reprice(line, price)
+                for line in offer.unpriced(lines)
+                if (price := offer.fallback_price(line)) is not None
+            ]
+            by_id = {line.id: line for line in repriced}
+            lines = [by_id.get(line.id, line) for line in lines]
+        self._check_rule(lines)
         action = list_action or quotation.list_action
         if action not in vocabulary.LIST_ACTIONS:
             raise InvalidInputError("La acción de lista es actualizacion o creacion")
@@ -3885,6 +3897,15 @@ class QuotationService:
         if activation < today:
             raise InvalidInputError("La fecha de activación no puede ser anterior a hoy")
         now = datetime.now(UTC)
+        if repriced:
+            total, changed, below, below_target = rules.counts(lines)
+            quotation = replace(
+                quotation,
+                line_count=total,
+                changed_count=changed,
+                below_rule_count=below,
+                below_target_count=below_target,
+            )
         confirmed = replace(
             quotation,
             status=vocabulary.PENDING,
@@ -3901,7 +3922,7 @@ class QuotationService:
             updated_by=principal.email,
             updated_at=now,
         )
-        saved = await self.repository.save(confirmed, [], version)
+        saved = await self.repository.save(confirmed, repriced, version)
         await self._notify_request(saved.quotation, principal)
         return saved
 

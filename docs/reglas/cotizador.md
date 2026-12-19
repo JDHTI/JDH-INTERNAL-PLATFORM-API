@@ -91,10 +91,10 @@ Cotizador.
 
 ## Referencias nuevas sin precio {#cotizador-referencias-sin-precio}
 
-- **Qué hace:** una referencia activa que el cliente nunca compró y a la que no se le puso
-  precio no tiene precio de oferta, así que no saldría en la oferta. Antes de descargar el Excel
-  o el PDF, la plataforma las lista: el asesor continúa y toman el precio óptimo, o vuelve a
-  corregirlas.
+- **Qué hace:** una referencia agregada que el cliente nunca compró y a la que no se le puso
+  precio nunca se pierde: sale en la oferta a su precio óptimo y, al pedir la lista, se guarda
+  con ese precio. Antes de descargar el Excel o el PDF, la plataforma las lista: el asesor
+  continúa (se les guarda el precio óptimo) o vuelve a corregirlas.
 - **Dónde aplica:** Cotizador › descargar la oferta (Excel o PDF).
 - **Cálculo:**
   ```formula
@@ -103,8 +103,9 @@ Cotizador.
 - **Excepciones:**
   - Una referencia sin costo no tiene óptimo ni mínimo: no se le pone precio y el asesor debe
     ponérselo a mano.
-  - Ponerles el precio es un cambio de precio como cualquier otro: la cotización vuelve a
-    borrador (o sigue en corrección), así que solo se hace donde se puede editar.
+  - «Continuar» es un cambio de precio como cualquier otro: la cotización vuelve a borrador (o
+    sigue en corrección). Donde ya no se edita (enviada o aceptada), la oferta las trae igual al
+    precio óptimo y la solicitud de lista lo guarda.
   - Las del histórico sin precio nuevo no entran: ya salen al último precio.
 - **Desde:** 2026-12-18.
 
@@ -436,14 +437,15 @@ Cotizador.
 - **Dónde aplica:** Cotizador › oferta (Excel o PDF) y ajustes de la oferta.
 - **Cálculo:**
   ```formula
-  precio de oferta = precio nuevo; si no hay, el último precio
+  precio de oferta = precio nuevo; si no hay, el último precio; si tampoco, el óptimo (o el mínimo)
   precio con IVA = redondeo(precio × (1 + IVA) + impuesto al licor por unidad)
   variación = precio nuevo / último precio − 1
   válida hasta = día en que se fijó la vigencia + días de vigencia
   ```
 - **Excepciones:**
   - Líneas: por defecto, las activas con precio nuevo (también los productos solo para
-    cotización); con «todas», cada línea activa con precio de oferta. Una inactiva nunca va. Con
+    cotización) y las agregadas sin precio, a su precio óptimo; con «todas», cada línea activa
+    con precio de oferta. Una inactiva nunca va. Con
     cantidades, una línea con cantidad va aunque no tenga precio nuevo, al último precio.
   - Vigencia de 1 a 365 días, 15 por defecto. Cambiarla la hace empezar hoy.
   - Condiciones: primero «Precios válidos hasta el …» y luego las del asesor, hasta 20 de hasta
