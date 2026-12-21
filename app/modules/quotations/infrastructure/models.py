@@ -209,7 +209,7 @@ class QuotationModel(Base):
     creator_seller_codes: Mapped[list[str]] = mapped_column(
         ARRAY(String(20)), nullable=False, default=list
     )
-    # The delegated seller codes it was made with (0135, delegación de clientes): their holder
+    # The delegated seller codes it was made with (0136, delegación de clientes): their holder
     # and the holder's coordinator reach it; the delegate only reads it once it ends.
     delegated_seller_codes: Mapped[list[str] | None] = mapped_column(ARRAY(String(20)))
 

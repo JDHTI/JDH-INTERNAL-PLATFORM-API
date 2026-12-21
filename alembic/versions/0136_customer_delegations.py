@@ -19,8 +19,10 @@ import sqlalchemy as sa
 from alembic import op
 from sqlalchemy.dialects import postgresql
 
-revision: str = "0135_customer_delegations"
-down_revision: str | Sequence[str] | None = "0134_service_level_auto_reasons"
+revision: str = "0136_customer_delegations"
+# The validator's ended temporary activity (#234). PR #235 renames it to
+# ``0135_order_expired_activity``: whichever merges second follows the other.
+down_revision: str | Sequence[str] | None = "0135_order_lines_expired_activity"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 
