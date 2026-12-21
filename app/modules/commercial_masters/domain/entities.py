@@ -30,6 +30,22 @@ def clean_nit(value: object) -> str | None:
     return digits or None
 
 
+_CHECK_DIGIT_SUFFIX = re.compile(r"-\s*\d\s*$")
+
+
+def nit_search_prefix(value: str | None) -> str | None:
+    """The digits of a NIT typed to search by its start, or ``None`` when it has none.
+
+    Dots and spaces are dropped, and so is a check digit separated by a dash
+    (``800.116.299-1`` → ``800116299``): the warehouse stores NITs without it. Bare digits are
+    kept as typed, without guessing a check digit.
+    """
+
+    if not value:
+        return None
+    return clean_nit(_CHECK_DIGIT_SUFFIX.sub("", value)) or clean_nit(value)
+
+
 _DV_WEIGHTS = (3, 7, 13, 17, 19, 23, 29, 37, 41, 43, 47, 53, 59, 67, 71)
 
 
@@ -116,6 +132,21 @@ class Customer:
     state: str | None
     branch_state: str | None
     is_active: bool
+
+
+@dataclass(frozen=True)
+class CustomerColumnFilters:
+    """The customer master's filters by column, typed in the table header (2026-12-21).
+
+    ``None`` is no filter. ``nit_prefix`` is the start of the NIT (normalized with
+    :func:`nit_search_prefix`; the exact NIT comes first); the names are every word in any
+    order, accents ignored. The salesperson column uses the ``salesperson`` filter.
+    """
+
+    nit_prefix: str | None = None
+    legal_name: str | None = None
+    branch_name: str | None = None
+    establishment_name: str | None = None
 
 
 @dataclass(frozen=True)

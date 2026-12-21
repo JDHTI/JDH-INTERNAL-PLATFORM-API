@@ -14,6 +14,7 @@ from app.core.errors import ForbiddenError, InvalidInputError, NotFoundError
 from app.modules.commercial_masters.domain.entities import (
     CommercialSupplier,
     Customer,
+    CustomerColumnFilters,
     CustomerFilterOptions,
     CustomerRef,
     LegalSupplier,
@@ -285,9 +286,11 @@ class CommercialMasterService:
         *,
         billing_center_code: str | None = None,
         salesperson: str | None = None,
+        columns: CustomerColumnFilters | None = None,
     ) -> Page[Customer]:
         """Page customers by text, NIT, channel, business unit, group, C.O. de facturación
-        (its code) and salesperson (words of the name)."""
+        (its code), salesperson (words of the name) and the filters of the table header (NIT
+        prefix, legal name, branch name, establishment)."""
 
         _bounds(page, size)
         return await self.repository.list_customers(
@@ -301,6 +304,7 @@ class CommercialMasterService:
             size,
             billing_center_code=_term(billing_center_code),
             salesperson=_term(salesperson),
+            columns=_columns(columns, CustomerColumnFilters),
         )
 
     async def customer_options(self) -> CustomerFilterOptions:

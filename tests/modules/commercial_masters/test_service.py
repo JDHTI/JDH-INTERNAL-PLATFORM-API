@@ -15,6 +15,7 @@ from app.modules.commercial_masters.application.service import (
 from app.modules.commercial_masters.domain.entities import (
     BillingCenterOption,
     CommercialSupplier,
+    CustomerColumnFilters,
     CustomerFilterOptions,
     Page,
     Product,
@@ -69,9 +70,10 @@ class Repo:
         self.supplier = CommercialSupplier(uuid4(), "233", "FAMILIA SANCELA", True, 675, 241, None)
         self.products = {"7244": product("7244"), "1569": product("1569")}
 
-    async def list_customers(self, *args, billing_center_code=None, salesperson=None):
+    async def list_customers(self, *args, billing_center_code=None, salesperson=None, columns=None):
         self.calls.append(("customers", *args))
         self.customer_filters = (billing_center_code, salesperson)
+        self.customer_columns = columns
         return Page([], 0, args[6], args[7])
 
     async def customer_options(self):
@@ -259,6 +261,27 @@ async def test_the_customer_co_and_salesperson_filters_reach_the_repository(serv
     )
 
     assert repo.customer_filters == ("001", "juan")
+    assert repo.customer_columns == CustomerColumnFilters()
+
+
+async def test_the_customer_column_filters_are_cleaned_like_q(service, repo) -> None:
+    await service.list_customers(
+        None,
+        None,
+        None,
+        None,
+        None,
+        None,
+        1,
+        50,
+        columns=CustomerColumnFilters(
+            nit_prefix=" 800.116 ", legal_name=" salamanca  miguel ", branch_name=" "
+        ),
+    )
+
+    assert repo.customer_columns == CustomerColumnFilters(
+        nit_prefix="800.116", legal_name="salamanca miguel"
+    )
     options = await service.customer_options()
     assert options.billing_centers[0].code == "001" and options.channels == ["HOTELES Y CLUBES"]
 

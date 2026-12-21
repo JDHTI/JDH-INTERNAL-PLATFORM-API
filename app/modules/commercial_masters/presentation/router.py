@@ -37,7 +37,11 @@ from app.modules.commercial_masters.application.siesa_loads import (
     MAX_PAGE_SIZE as SIESA_LOADS_MAX_PAGE,
 )
 from app.modules.commercial_masters.application.siesa_loads import Selection, SiesaLoadService
-from app.modules.commercial_masters.domain.entities import Product, ProductColumnFilters
+from app.modules.commercial_masters.domain.entities import (
+    CustomerColumnFilters,
+    Product,
+    ProductColumnFilters,
+)
 from app.modules.commercial_masters.domain.increase_notice import (
     MAX_REFERENCES as MAX_ANALYSIS_REFERENCES,
 )
@@ -569,6 +573,21 @@ async def list_customers(
     salesperson: str | None = Query(
         default=None, max_length=150, description="Words of the salesperson's name, any order"
     ),
+    nit_prefix: str | None = Query(
+        default=None,
+        max_length=20,
+        description="NIT that starts with these digits (dots and a dashed check digit dropped); "
+        "the exact NIT comes first",
+    ),
+    legal_name: str | None = Query(
+        default=None, max_length=100, description="Every word in the legal name, any order"
+    ),
+    branch_name: str | None = Query(
+        default=None, max_length=100, description="Every word in the branch name, any order"
+    ),
+    establishment_name: str | None = Query(
+        default=None, max_length=100, description="Every word in the establishment, any order"
+    ),
     is_active: bool | None = None,
     page: int = _PAGE,
     size: int = _SIZE,
@@ -576,7 +595,13 @@ async def list_customers(
     service: CommercialMasterService = _service,
 ) -> PageResponse[CustomerResponse]:
     """Search customers by name or NIT, channel, unit, group, C.O. de facturación, salesperson
-    and active flag; active ones first."""
+    and active flag; active ones first.
+
+    The column filters of the table header (2026-12-21) are ``nit_prefix`` (the NIT starts with
+    the digits; the branches of that exact NIT come first), and ``legal_name``,
+    ``branch_name``, ``establishment_name`` and ``salesperson`` (every word, any order, accents
+    ignored). Every filter is combined with the others (and). ``q`` and ``nit`` (the exact NIT)
+    keep their meaning."""
 
     result = await service.list_customers(
         q,
@@ -589,6 +614,12 @@ async def list_customers(
         size,
         billing_center_code=billing_center_code,
         salesperson=salesperson,
+        columns=CustomerColumnFilters(
+            nit_prefix=nit_prefix,
+            legal_name=legal_name,
+            branch_name=branch_name,
+            establishment_name=establishment_name,
+        ),
     )
     return PageResponse(
         items=[

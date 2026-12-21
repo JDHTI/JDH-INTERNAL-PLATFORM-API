@@ -8,17 +8,23 @@ from datetime import datetime
 from typing import Any
 from uuid import UUID, uuid4
 
-from sqlalchemy import Select, bindparam, delete, func, or_, select, update
+from sqlalchemy import Select, bindparam, delete, false, func, or_, select, update
 from sqlalchemy.dialects.postgresql import insert
 
 from app.infrastructure.database import Base, Database
-from app.infrastructure.text_filters import exact_first, text_condition
+from app.infrastructure.text_filters import (
+    exact_first,
+    prefix_condition,
+    text_condition,
+    words_condition,
+)
 from app.modules.commercial_masters.domain.employee_prices import EmployeePriceProduct
 from app.modules.commercial_masters.domain.entities import (
     BillingCenterOption,
     CommercialSupplier,
     CommercialSupplierNit,
     Customer,
+    CustomerColumnFilters,
     CustomerFilterOptions,
     CustomerRef,
     LegalSupplier,
@@ -31,7 +37,7 @@ from app.modules.commercial_masters.domain.entities import (
     ProductSupplierOption,
     SupplierProductCode,
     TargetMargin,
-    clean_nit,
+    nit_search_prefix,
 )
 from app.modules.commercial_masters.domain.margins import (
     MARGIN_FIELDS,
@@ -545,35 +551,44 @@ class SqlAlchemyCommercialMasterRepository:
         *,
         billing_center_code: str | None = None,
         salesperson: str | None = None,
+        columns: CustomerColumnFilters | None = None,
     ) -> Page[Customer]:
-        """Page customers by text, NIT, channel, unit, group, C.O. de facturación (its code) and
-        salesperson (words of the name, in any order, accents ignored)."""
+        """Page customers by text, NIT, channel, unit, group, C.O. de facturación (its code),
+        salesperson (words of the name, in any order, accents ignored) and the column filters.
+        With ``nit_prefix``, the branches of that exact NIT come first."""
 
+        filters = columns or CustomerColumnFilters()
         conditions = []
         if query:
             if re.fullmatch(r"(?=.*\d)[\d\s.,\-]+", query):
                 # NITs in the warehouse have no check digit. Accept punctuation and
                 # an explicitly separated check digit without guessing bare digits.
-                base = re.sub(r"-\s*\d\s*$", "", query)
                 conditions.append(
-                    CustomerModel.nit.startswith(
-                        clean_nit(base) or clean_nit(query), autoescape=True
-                    )
+                    CustomerModel.nit.startswith(nit_search_prefix(query), autoescape=True)
                 )
             else:
                 # Names may omit a middle surname or arrive in another word order.
-                # Translate accents without requiring a PostgreSQL extension.
-                def plain(column):
-                    return func.translate(func.lower(column), "áéíóúüñ", "aeiouun")
-
-                for token in query.lower().translate(str.maketrans("áéíóúüñ", "aeiouun")).split():
-                    conditions.append(
-                        or_(
-                            plain(CustomerModel.legal_name).contains(token, autoescape=True),
-                            plain(CustomerModel.branch_name).contains(token, autoescape=True),
-                            plain(CustomerModel.business_group).contains(token, autoescape=True),
-                        )
-                    )
+                names = words_condition(
+                    query,
+                    CustomerModel.legal_name,
+                    CustomerModel.branch_name,
+                    CustomerModel.business_group,
+                )
+                if names is not None:
+                    conditions.append(names)
+        nit_prefix = nit_search_prefix(filters.nit_prefix)
+        if filters.nit_prefix:
+            # Text without a digit is no NIT: nothing starts with it.
+            conditions.append(
+                prefix_condition(CustomerModel.nit, nit_prefix) if nit_prefix else false()
+            )
+        for column, text in (
+            (CustomerModel.legal_name, filters.legal_name),
+            (CustomerModel.branch_name, filters.branch_name),
+            (CustomerModel.establishment_name, filters.establishment_name),
+        ):
+            if (condition := text_condition(column, text, "words")) is not None:
+                conditions.append(condition)
         if nit:
             conditions.append(CustomerModel.nit == nit)
         if channel:
@@ -584,24 +599,19 @@ class SqlAlchemyCommercialMasterRepository:
             conditions.append(CustomerModel.business_group == business_group)
         if billing_center_code:
             conditions.append(CustomerModel.billing_center_code == billing_center_code)
-        if salesperson:
-            seller = func.translate(
-                func.lower(CustomerModel.salesperson_name), "áéíóúüñ", "aeiouun"
-            )
-            for token in salesperson.lower().translate(str.maketrans("áéíóúüñ", "aeiouun")).split():
-                conditions.append(seller.contains(token, autoescape=True))
+        if (seller := words_condition(salesperson, CustomerModel.salesperson_name)) is not None:
+            conditions.append(seller)
         if is_active is not None:
             conditions.append(CustomerModel.is_active.is_(is_active))
-        select_rows = (
-            select(CustomerModel)
-            .where(*conditions)
-            .order_by(
-                CustomerModel.is_active.desc(),
-                CustomerModel.legal_name,
-                CustomerModel.nit,
-                CustomerModel.branch_id,
-            )
-        )
+        order = [
+            CustomerModel.is_active.desc(),
+            CustomerModel.legal_name,
+            CustomerModel.nit,
+            CustomerModel.branch_id,
+        ]
+        if nit_prefix:
+            order.insert(0, exact_first(CustomerModel.nit, nit_prefix))
+        select_rows = select(CustomerModel).where(*conditions).order_by(*order)
         count = select(func.count()).select_from(CustomerModel).where(*conditions)
         rows, total = await self._page(select_rows, count, page, size)
         return Page([_customer(row) for row in rows], total, page, size)

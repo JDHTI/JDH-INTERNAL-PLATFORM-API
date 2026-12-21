@@ -12,7 +12,10 @@ from fastapi.testclient import TestClient
 from app.core.config import Environment, Settings
 from app.main import create_app
 from app.modules.commercial_masters.application.service import CommercialMasterService
-from app.modules.commercial_masters.domain.entities import ProductColumnFilters
+from app.modules.commercial_masters.domain.entities import (
+    CustomerColumnFilters,
+    ProductColumnFilters,
+)
 from app.modules.commercial_masters.infrastructure.margins_file import SpreadsheetMarginReader
 from app.modules.identity.domain.principal import Principal
 from app.modules.identity.presentation.principal import get_current_principal
@@ -98,6 +101,33 @@ def test_customers_accept_the_documented_filters(api) -> None:
     assert response.status_code == 200
     assert repo.calls[-1][:4] == ("customers", None, "800116299", "RESTAURANTES")
     assert repo.calls[-1][6] is True
+
+
+def test_customers_take_the_column_filters_of_the_header(api) -> None:
+    client, repo = api
+
+    response = client.get(
+        f"{BASE}/customers",
+        params={
+            "q": "texas",
+            "nit": "800116299",
+            "nit_prefix": " 800.116 ",
+            "legal_name": "salamanca",
+            "branch_name": "centro",
+            "establishment_name": "bbq",
+            "salesperson": "juan",
+        },
+    )
+
+    assert response.status_code == 200
+    assert repo.calls[-1][:3] == ("customers", "texas", "800116299")
+    assert repo.customer_filters == (None, "juan")
+    assert repo.customer_columns == CustomerColumnFilters(
+        nit_prefix="800.116", legal_name="salamanca", branch_name="centro", establishment_name="bbq"
+    )
+    assert client.get(f"{BASE}/customers", params={"nit_prefix": "9" * 21}).status_code == 422
+    for name in ("legal_name", "branch_name", "establishment_name"):
+        assert client.get(f"{BASE}/customers", params={name: "x" * 101}).status_code == 422
 
 
 def test_active_and_margin_filters_of_legal_suppliers_and_products(api) -> None:
