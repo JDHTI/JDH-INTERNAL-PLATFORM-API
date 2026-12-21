@@ -12,6 +12,7 @@ monthly totals of 2025-09, 2026-06 and 2026-08 match to the peso.
 from __future__ import annotations
 
 import re
+from dataclasses import replace
 from datetime import date
 from decimal import Decimal
 
@@ -19,20 +20,28 @@ from app.core.errors import DependencyUnavailableError
 from app.infrastructure.data_provider import DataProviderConnection, DataProviderUnavailable
 from app.modules.commercial_budget.domain.entities import (
     CustomerCollection,
-    CustomerMonth,
+    SaleLine,
     SalesRep,
 )
+from app.modules.supplier_service_level.domain.entities import normalize_co
 
 _IDENTIFIER = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
 _SETTINGS = {"jit": "off"}
 
+# By customer branch, reference and operation center since Seguimiento de ventas (2026-12-21);
+# the budget's sales by customer are the sum of these rows. The C.O. is the dispatching
+# warehouse's, else the invoice's, as in Ventas y márgenes. November 2026: 179,356 lines in
+# 108,427 rows, 1.4 s.
 _MONTH = """
 select coalesce(nullif(btrim(v.cliente_key::text), ''), '-1') as cliente_key,
-       sum(v.subtotal) as net, sum(v.costo) as cost, count(*) as lines
+       coalesce(btrim(v.sku), '') as sku, coalesce(b.co, v.co) as co,
+       sum(v.subtotal) as net, sum(v.costo) as cost, sum(v.cantidad) as quantity,
+       count(*) as lines
 from {schema}.ventas v
+left join {schema}.bodegas b on b.codigo = v.cod_bodega
 where v.fecha >= $1 and v.fecha < $2
   and btrim(v.sku) is distinct from 'NC530535'
-group by 1
+group by 1, 2, 3
 """
 
 # Cash receipts by customer branch (2026-12-17): the received value of the receipts not
@@ -61,6 +70,16 @@ def _text(value) -> str | None:
         return None
     text = str(value).strip()
     return text or None
+
+
+def _added(first: SaleLine, second: SaleLine) -> SaleLine:
+    return replace(
+        first,
+        net=first.net + second.net,
+        cost=first.cost + second.cost,
+        quantity=first.quantity + second.quantity,
+        lines=first.lines + second.lines,
+    )
 
 
 class WarehouseBudgetSource:
@@ -96,19 +115,26 @@ class WarehouseBudgetSource:
                 "No se pudieron leer las ventas del DWH; intenta de nuevo en un momento"
             ) from exc
 
-    async def month(self, start: date, following: date) -> list[CustomerMonth]:
-        """Every customer branch's sales of the month."""
+    async def month_lines(self, start: date, following: date) -> list[SaleLine]:
+        """The month's sales by customer branch, reference and operation center."""
 
         rows = await self._fetch(_MONTH, start, following)
-        return [
-            CustomerMonth(
+        found: dict[tuple[str, str, str], SaleLine] = {}
+        for row in rows:
+            line = SaleLine(
                 customer_key=str(row["cliente_key"]),
+                sku=str(row["sku"] or ""),
+                co=normalize_co(row["co"]) or "",
                 net=Decimal(str(row["net"] or 0)),
                 cost=Decimal(str(row["cost"] or 0)),
+                quantity=Decimal(str(row["quantity"] or 0)),
                 lines=int(row["lines"] or 0),
             )
-            for row in rows
-        ]
+            key = (line.customer_key, line.sku, line.co)
+            other = found.get(key)
+            # «1» and «001» are the same operation center.
+            found[key] = line if other is None else _added(other, line)
+        return list(found.values())
 
     async def collection(self, start: date, following: date) -> list[CustomerCollection]:
         """Every customer branch's cash receipts of the month."""

@@ -34,6 +34,7 @@ from app.modules.commercial_budget.domain.entities import (
     Figures,
     RepMonth,
     RepRow,
+    SaleLine,
     SalesRep,
     Totals,
 )
@@ -64,6 +65,19 @@ class _Accumulator:
             Decimal(self.customers),
             collection=self.collection,
         )
+
+
+def customer_months(lines: Iterable[SaleLine]) -> list[CustomerMonth]:
+    """Each customer branch's month from its lines, in the order they first appear. The budget
+    and Seguimiento de ventas read the same copy, so their totals are the same."""
+
+    found: dict[str, list] = {}
+    for line in lines:
+        total = found.setdefault(line.customer_key, [ZERO, ZERO, 0])
+        total[0] += line.net
+        total[1] += line.cost
+        total[2] += line.lines
+    return [CustomerMonth(key, net, cost, count) for key, (net, cost, count) in found.items()]
 
 
 def rep_of(customer_key: str, assignments: Mapping[str, Assignment]) -> str:
@@ -370,6 +384,7 @@ __all__ = [
     "average",
     "build_rows",
     "compliance",
+    "customer_months",
     "group",
     "has_movement",
     "is_parked",

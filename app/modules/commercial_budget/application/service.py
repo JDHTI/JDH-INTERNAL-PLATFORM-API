@@ -634,8 +634,9 @@ class BudgetService:
     async def refresh(self) -> Mapping[str, Any]:
         """Copy the rep master, the sales and the collection: the current month, the previous
         one when not closed, and up to ``backfill_months`` missing months of the history (the
-        newest first), from a year before the start. A month copied before the collection was
-        (2026-12-17) counts as missing unless it is closed."""
+        newest first), from a year before the start. A month copied before the collection
+        (2026-12-17) or the detail (2026-12-21) counts as missing; a closed one only gets its
+        detail, once, and keeps the totals it was closed with."""
 
         today = self._today()
         now = datetime.now(UTC)
@@ -652,23 +653,33 @@ class BudgetService:
         missing = [
             month
             for month in reversed(history)
-            if month not in loads or (loads[month].collection is None and month not in closed)
+            if month not in loads
+            or loads[month].detail_lines is None
+            or (loads[month].collection is None and month not in closed)
         ]
         targets += [month for month in missing if month not in targets][: self.backfill_months]
         done: dict[str, Any] = {}
+        detail: dict[str, int] = {}
         for month in targets:
             start, following = periods.bounds(month)
-            sales = await self.warehouse.month(start, following)
+            lines = await self.warehouse.month_lines(start, following)
+            if month in closed and month in loads:
+                detail[month] = await self.repository.replace_lines(
+                    month, lines, datetime.now(UTC)
+                )
+                continue
             collections = await self.warehouse.collection(start, following)
-            load = await self.repository.replace_month(month, sales, datetime.now(UTC), collections)
+            load = await self.repository.replace_month(
+                month, rules.customer_months(lines), datetime.now(UTC), collections, lines
+            )
             done[month] = {
                 "clientes": load.customers,
                 "lineas": load.lines,
                 "venta": str(load.net),
                 "recaudo": str(load.collection),
             }
-        pending = [month for month in missing if month not in done]
-        return {"vendedores": saved_reps, "meses": done, "pendientes": pending}
+        pending = [month for month in missing if month not in done and month not in detail]
+        return {"vendedores": saved_reps, "meses": done, "detalle": detail, "pendientes": pending}
 
     async def sync(self, principal: Principal) -> JobRun:
         """Queue the copy now (``manage``) as the background job ``commercial-budget-sales``.

@@ -162,6 +162,35 @@ async def test_a_month_copied_before_the_collection_is_copied_again_unless_close
     assert "2026-03" in report["meses"] and "2026-04" not in report["meses"]
 
 
+async def test_a_month_without_its_lines_is_completed_and_a_closed_one_only_gets_them(
+    service, repository, warehouse
+) -> None:
+    """Seguimiento de ventas (2026-12-21): the months copied before it have no lines."""
+
+    repository.load_by_month.update(
+        {
+            month: MonthLoad(month, NOW, 1, 1, D(1), D(0), 1)
+            for month in periods.months_between("2025-01", "2026-10")
+        }
+    )
+    # 2026-03 is open; 2026-04 and 2026-05 are closed, and 2026-05 already has its lines.
+    for month in ("2026-03", "2026-04"):
+        repository.load_by_month[month] = MonthLoad(month, NOW, 7, 7, D(77), D(0))
+    for month in ("2026-04", "2026-05"):
+        repository.period_map[month] = BudgetPeriod(month, status=CLOSED)
+    warehouse.months["2026-04"] = [sold("c1", "80", "60")]
+
+    report = await service.refresh()
+
+    assert "2026-03" in report["meses"] and report["detalle"] == {"2026-04": 1}
+    assert "2026-05" not in warehouse.reads
+    # The closed month's own figures are the ones it was closed with.
+    assert repository.load_by_month["2026-04"].net == D(77)
+    assert repository.load_by_month["2026-04"].detail_lines == 1
+    assert repository.lines_by_month["2026-04"][0].net == D(80)
+    assert (await service.refresh())["detalle"] == {}
+
+
 def test_compliance_of_every_figure() -> None:
     assert rules.compliance(D("0.162"), D("0.17")) == D("0.952941")
     assert rules.compliance(D(1850), 2000) == D("0.925")

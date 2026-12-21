@@ -8,7 +8,7 @@ from decimal import Decimal
 from typing import Any
 from uuid import uuid4
 
-from sqlalchemy import delete, func, insert, select, text
+from sqlalchemy import delete, func, insert, select, text, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -29,6 +29,7 @@ from app.modules.commercial_budget.domain.entities import (
     MonthLoad,
     RepMonth,
     RepRow,
+    SaleLine,
     SalesRep,
     Snapshot,
 )
@@ -42,6 +43,7 @@ from app.modules.commercial_budget.infrastructure.models import (
     SalesBudgetSnapshotCustomerModel,
     SalesBudgetSnapshotRepModel,
     SalesMonthCustomerModel,
+    SalesMonthLineModel,
     SalesMonthLoadModel,
     SalesRepModel,
 )
@@ -87,7 +89,13 @@ def _json(value: Any) -> Any:
 
 def _load(model: SalesMonthLoadModel) -> MonthLoad:
     return MonthLoad(
-        model.period, model.loaded_at, model.customers, model.lines, model.net, model.collection
+        model.period,
+        model.loaded_at,
+        model.customers,
+        model.lines,
+        model.net,
+        model.collection,
+        model.detail_lines,
     )
 
 
@@ -142,6 +150,46 @@ async def _lock(session: AsyncSession, name: str) -> None:
     )
 
 
+async def _store_lines(
+    session: AsyncSession, period: str, lines: Sequence[SaleLine] | None
+) -> int | None:
+    """Replace a month's detail and tell how many rows it has. Without ``lines``, or in a
+    closed month that has its detail (it never changes), what is stored stays."""
+
+    stored = (
+        await session.execute(
+            select(SalesMonthLoadModel.detail_lines).where(SalesMonthLoadModel.period == period)
+        )
+    ).scalar_one_or_none()
+    # Shared with the close's own lock: a month being closed is waited for.
+    status = (
+        await session.execute(select(P.status).where(P.period == period).with_for_update(read=True))
+    ).scalar_one_or_none()
+    if lines is None or (status == CLOSED and stored is not None):
+        return stored
+    await session.execute(delete(SalesMonthLineModel).where(SalesMonthLineModel.period == period))
+    # COPY: about 110,000 rows a month, a second instead of the half minute of the inserts.
+    raw = await (await session.connection()).get_raw_connection()
+    await raw.driver_connection.copy_records_to_table(  # type: ignore[union-attr]
+        SalesMonthLineModel.__tablename__,
+        records=[
+            (
+                period,
+                item.customer_key,
+                item.sku,
+                item.co,
+                item.net,
+                item.cost,
+                item.quantity,
+                item.lines,
+            )
+            for item in lines
+        ],
+        columns=["period", "customer_key", "sku", "co", "net", "cost", "quantity", "lines"],
+    )
+    return len(lines)
+
+
 async def _locked_period(session: AsyncSession, period: str) -> SalesBudgetPeriodModel:
     """The month's row, created when missing, locked for the transaction."""
 
@@ -169,9 +217,10 @@ class SqlAlchemyBudgetRepository:
         sales: Sequence[CustomerMonth],
         now: datetime,
         collections: Sequence[CustomerCollection] = (),
+        lines: Sequence[SaleLine] | None = None,
     ) -> MonthLoad:
-        """Store a month's sales and collection in place of the previous copy, in one
-        transaction."""
+        """Store a month's sales, their detail (``lines``) and the collection in place of the
+        previous copy, in one transaction. A month closed meanwhile keeps the detail it has."""
 
         rows = [
             {
@@ -214,6 +263,7 @@ class SqlAlchemyBudgetRepository:
                 )
             )
             await _insert(session, CollectionMonthCustomerModel, receipts)
+            load["detail_lines"] = await _store_lines(session, period, lines)
             statement = pg_insert(SalesMonthLoadModel).values(**load)
             await session.execute(
                 statement.on_conflict_do_update(
@@ -222,6 +272,21 @@ class SqlAlchemyBudgetRepository:
                 )
             )
         return MonthLoad(**load)
+
+    async def replace_lines(self, period: str, lines: Sequence[SaleLine], now: datetime) -> int:
+        """Give a month already copied its detail, leaving its sales by customer as they are:
+        a month closed before Seguimiento de ventas (2026-12-21)."""
+
+        del now  # the load keeps the date of the figures the month was closed with
+        async with self.database.session_factory() as session, session.begin():
+            await _lock(session, f"sales_month:{period}")
+            stored = await _store_lines(session, period, lines)
+            await session.execute(
+                update(SalesMonthLoadModel)
+                .where(SalesMonthLoadModel.period == period)
+                .values(detail_lines=stored)
+            )
+        return stored or 0
 
     async def loads(self) -> dict[str, MonthLoad]:
         async with self.database.session_factory() as session:

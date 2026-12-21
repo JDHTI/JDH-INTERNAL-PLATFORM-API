@@ -12,12 +12,19 @@ from decimal import Decimal
 from uuid import uuid4
 
 import pytest
-from sqlalchemy import delete
+from sqlalchemy import delete, select
 
 from app.core.errors import ConflictError
 from app.infrastructure.database import Database
 from app.modules.commercial_budget.domain import rules
-from app.modules.commercial_budget.domain.entities import CLOSED, FILE, MANUAL, NO_REP, OPEN
+from app.modules.commercial_budget.domain.entities import (
+    CLOSED,
+    FILE,
+    MANUAL,
+    NO_REP,
+    OPEN,
+    SaleLine,
+)
 from app.modules.commercial_budget.domain.entities import Snapshot as Picture
 from app.modules.commercial_budget.infrastructure.models import (
     CollectionMonthCustomerModel,
@@ -27,7 +34,9 @@ from app.modules.commercial_budget.infrastructure.models import (
     SalesBudgetSnapshotCustomerModel,
     SalesBudgetSnapshotRepModel,
     SalesMonthCustomerModel,
+    SalesMonthLineModel,
     SalesMonthLoadModel,
+    SalesTrackingAssignmentModel,
 )
 from app.modules.commercial_budget.infrastructure.repository import SqlAlchemyBudgetRepository
 from app.modules.commercial_masters.infrastructure.models import CustomerModel
@@ -79,7 +88,9 @@ async def repository():
             for model in (
                 CollectionMonthCustomerModel,
                 SalesMonthCustomerModel,
+                SalesMonthLineModel,
                 SalesMonthLoadModel,
+                SalesTrackingAssignmentModel,
                 SalesBudgetModel,
                 SalesBudgetChangeModel,
                 SalesBudgetPeriodModel,
@@ -107,6 +118,46 @@ async def test_the_collection_is_grouped_with_the_sales_by_current_rep(repositor
     assert months[(PERIOD, "102")].net == 0 and months[(PERIOD, "102")].collection == D(9)
     assert months[(PERIOD, "102")].customers == 0
     assert months[(PERIOD, NO_REP)].collection == D(1)
+
+
+def _line(customer: str, sku: str, net: str, co: str = "001") -> SaleLine:
+    return SaleLine(customer, sku, co, D(net), D(net) / 2, D(1), 1)
+
+
+async def _nets(repository, period: str) -> dict[tuple[str, str], Decimal]:
+    async with repository.database.session_factory() as session:
+        models = (
+            await session.execute(
+                select(SalesMonthLineModel).where(SalesMonthLineModel.period == period)
+            )
+        ).scalars()
+        return {(item.customer_key, item.sku): item.net for item in models}
+
+
+async def test_the_lines_of_a_month_are_replaced_and_a_closed_one_keeps_its_own(
+    repository,
+) -> None:
+    async def copy(*lines: SaleLine) -> None:
+        await repository.replace_month(PERIOD, rules.customer_months(lines), NOW, (), lines)
+
+    await copy(_line(C1, "a", "10"), _line(C1, "b", "5"))
+    await copy(_line(C1, "a", "12"), _line(C2, "", "3"))
+    assert await _nets(repository, PERIOD) == {(C1, "a"): D(12), (C2, ""): D(3)}
+    assert (await repository.loads())[PERIOD].detail_lines == 2
+
+    # Copied before Seguimiento de ventas: the sales by customer, no detail.
+    await repository.replace_month(BEFORE, [sold(C1, "7", "6")], NOW)
+    assert (await repository.loads())[BEFORE].detail_lines is None
+    for month in (PERIOD, BEFORE):
+        await repository.close(month, Picture([]), 0, "lider", NOW)
+    assert await repository.replace_lines(BEFORE, [_line(C1, "a", "8")], NOW) == 1
+    assert (await repository.loads())[BEFORE].net == D(7)
+
+    # A copy that arrives after the close changes no line.
+    await copy(_line(C1, "a", "99"))
+    assert await repository.replace_lines(BEFORE, [], NOW) == 1
+    assert await _nets(repository, PERIOD) == {(C1, "a"): D(12), (C2, ""): D(3)}
+    assert await _nets(repository, BEFORE) == {(C1, "a"): D(8)}
 
 
 async def test_months_budgets_close_and_reopen(repository) -> None:

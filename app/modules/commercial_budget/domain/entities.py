@@ -63,6 +63,21 @@ class CustomerMonth:
     lines: int = 0
 
 
+@dataclass(frozen=True, slots=True)
+class SaleLine:
+    """A month's sale of one reference to a customer branch in an operation center (Seguimiento
+    de ventas, 2026-12-21). ``sku`` and ``co`` are blank when the sale has none; ``co`` is the
+    dispatching warehouse's, else the invoice's, as in Ventas y márgenes."""
+
+    customer_key: str
+    sku: str
+    co: str
+    net: Decimal
+    cost: Decimal
+    quantity: Decimal
+    lines: int = 0
+
+
 @dataclass(frozen=True)
 class CustomerCollection:
     """A customer branch's cash receipts of one month (``consumo.recaudos``, 2026-12-17): the
@@ -211,6 +226,8 @@ class MonthLoad:
     net: Decimal
     # ``None``: copied before collection was (2026-12-17); the next copy brings it.
     collection: Decimal | None = None
+    # Rows of ``sales_month_lines``; ``None``: copied before Seguimiento de ventas (2026-12-21).
+    detail_lines: int | None = None
 
 
 @dataclass(frozen=True)
@@ -272,6 +289,7 @@ __all__ = [
     "MonthLoad",
     "RepMonth",
     "RepRow",
+    "SaleLine",
     "SalesRep",
     "Snapshot",
     "Totals",
