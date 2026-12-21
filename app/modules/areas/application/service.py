@@ -671,6 +671,39 @@ class AreaService:
             limit=limit,
         )
 
+    async def module_events(
+        self,
+        actions: Sequence[str],
+        *,
+        target_user_id: UUID | None = None,
+        offset: int = 0,
+        limit: int = 50,
+    ) -> tuple[list[PermissionEvent], int]:
+        """The log of one module's changes (its ``actions``), newest first.
+
+        The module checks its own permission before asking: this never authorizes.
+
+        Args:
+            actions (Sequence[str]): The kinds of change of the module.
+            target_user_id (UUID | None): Only this person.
+            offset (int): Rows to skip.
+            limit (int): 1 to 100 rows.
+
+        Returns:
+            tuple[list[PermissionEvent], int]: The page and the total.
+        """
+
+        if not 1 <= limit <= 100:
+            raise InvalidInputError("El límite debe estar entre 1 y 100")
+        return await self.repository.list_events(
+            area_id=None,
+            target_user_id=target_user_id,
+            action=None,
+            offset=offset,
+            limit=limit,
+            actions=tuple(actions),
+        )
+
     async def record_global_event(
         self,
         action: str,

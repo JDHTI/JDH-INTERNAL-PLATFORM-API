@@ -73,6 +73,7 @@ WIRED_MODULES = (
     "app.modules.notifications.presentation.router",
     "app.modules.salespeople.presentation.router",
     "app.modules.salespeople.presentation.commercial_view_router",
+    "app.modules.customer_delegations.presentation.router",
     "app.modules.territory.presentation.prospects_router",
     "app.modules.territory.presentation.zones_router",
     "app.modules.territory.presentation.routes_router",

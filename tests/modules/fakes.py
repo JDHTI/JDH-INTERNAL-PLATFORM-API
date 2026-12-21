@@ -34,10 +34,20 @@ class FakeDirectory:
 
     def __init__(self) -> None:
         self.users: dict[uuid.UUID, DirectoryUser] = {}
+        self.admins: set[uuid.UUID] = set()
 
     def sign_in(self, email: str, admin: bool = False, is_active: bool = True) -> Principal:
         """Register a user the way a first sign-in does and return their principal."""
 
+        principal_ = self._sign_in(email, admin, is_active)
+        if admin:
+            self.admins.add(principal_.user_id)
+        return principal_
+
+    async def active_admin_ids(self):
+        return [i for i in self.admins if i in self.users and self.users[i].is_active]
+
+    def _sign_in(self, email: str, admin: bool, is_active: bool) -> Principal:
         user = next((u for u in self.users.values() if u.email == email.lower()), None)
         if user is None:
             user = DirectoryUser(
@@ -118,13 +128,14 @@ class FakeAreaRepository:
             )
         )
 
-    async def list_events(self, *, area_id, target_user_id, action, offset, limit):
+    async def list_events(self, *, area_id, target_user_id, action, offset, limit, actions=None):
         rows = [
             e
             for e in reversed(self.events)
             if (area_id is None or e.area_id == area_id)
             and (target_user_id is None or e.target_user_id == target_user_id)
             and (action is None or e.action == action)
+            and (actions is None or e.action in actions)
         ]
         return rows[offset : offset + limit], len(rows)
 

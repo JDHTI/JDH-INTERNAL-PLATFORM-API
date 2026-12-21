@@ -99,6 +99,10 @@ from app.modules.costs.infrastructure.increase_repository import SqlAlchemyIncre
 from app.modules.costs.infrastructure.ledger import CommercialIncreaseLedger
 from app.modules.costs.infrastructure.repository import SqlAlchemyNoveltyRepository
 from app.modules.costs.infrastructure.supplier_items import WarehouseSupplierItems
+from app.modules.customer_delegations.application.service import CustomerDelegationService
+from app.modules.customer_delegations.infrastructure.repository import (
+    SqlAlchemyDelegationRepository,
+)
 from app.modules.directory.application.service import DirectoryService
 from app.modules.directory.application.sync import DirectorySyncService
 from app.modules.directory.infrastructure.graph import GraphDirectoryClient
@@ -748,6 +752,37 @@ class V1Container(containers.DeclarativeContainer):
         users=user_directory,
         access=area_service,
         allowed_area_slugs=providers.List(config.quotations.approver_area_slug),
+    )
+    # --- Delegación de clientes (2026-12-21): classified people and delegated salespeople ---
+    customer_delegation_repository = providers.Factory(
+        SqlAlchemyDelegationRepository, database=database
+    )
+    customer_delegation_service = providers.Factory(
+        CustomerDelegationService,
+        repository=customer_delegation_repository,
+        users=user_directory,
+        roster=sales_roster,
+        scopes=sales_scope_service,
+        access=providers.Factory(
+            PermissionPolicy, areas=area_service, area_slug=None, module="delegacion-clientes"
+        ),
+        # Comercial's directors manage it too (``comercial-director`` by name).
+        directors=commercial_director_policy,
+        # Whether a classified person quotes or updates lists (``sin_cotizador``).
+        quoter=providers.Factory(
+            AnyPermissionPolicy,
+            providers.Factory(
+                PermissionPolicy, areas=area_service, area_slug=None, module="cotizador"
+            ),
+            providers.Factory(
+                PermissionPolicy,
+                areas=area_service,
+                area_slug=None,
+                module="actualizacion-listas",
+            ),
+        ),
+        audit=area_service,
+        calendar=pqrsf_calendar,
     )
     # --- Commercial masters (DWH mirror) and supplier supports ---
     commercial_master_repository = providers.Factory(

@@ -179,6 +179,16 @@ MODULES: tuple[Module, ...] = (
         "Ve todas las cotizaciones, clientes y apoyos de Comercial",
         locked=True,
     ),
+    # Delegación de clientes (2026-12-21): who covers whom. ``read`` sees the classifications,
+    # the people and their delegated salespeople; ``manage`` changes them. Comercial's
+    # directors (``comercial-director``) manage it too.
+    Module(
+        "delegacion-clientes",
+        "Delegación de clientes",
+        ("bi", "comercial"),
+        "Clasificación de usuarios (supernumerarios, reemplazos, call center) y vendedores "
+        "asignados con vigencia",
+    ),
     Module(
         "actualizacion-listas",
         "Actualización de listas",

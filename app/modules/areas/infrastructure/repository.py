@@ -516,6 +516,7 @@ class SqlAlchemyAreaRepository:
         action: str | None,
         offset: int,
         limit: int,
+        actions: Iterable[str] | None = None,
     ) -> tuple[list[PermissionEvent], int]:
         """A page of the permissions log, newest first, and the total.
 
@@ -525,12 +526,15 @@ class SqlAlchemyAreaRepository:
             action (str | None): Only this kind of change.
             offset (int): Rows to skip.
             limit (int): Rows to return.
+            actions (Iterable[str] | None): Only these kinds of change (a module's log).
 
         Returns:
             tuple[list[PermissionEvent], int]: The page and the total.
         """
 
         conditions = []
+        if actions is not None:
+            conditions.append(PermissionEventModel.action.in_(list(actions)))
         if area_id is not None:
             conditions.append(PermissionEventModel.area_id == area_id)
         if target_user_id is not None:
