@@ -12,7 +12,7 @@ from decimal import Decimal
 from uuid import uuid4
 
 import pytest
-from sqlalchemy import delete, select
+from sqlalchemy import delete, select, update
 
 from app.core.errors import ConflictError
 from app.infrastructure.database import Database
@@ -48,7 +48,7 @@ pytestmark = pytest.mark.skipif(
 )
 
 # Months no real budget uses.
-PERIOD, BEFORE = "2001-03", "2001-02"
+PERIOD, BEFORE, LAST_YEAR = "2001-03", "2001-02", "2000-03"
 NOW = datetime(2001, 4, 2, tzinfo=UTC)
 D = Decimal
 # Customer branches only this test uses (deleted before and after).
@@ -97,7 +97,9 @@ async def repository():
                 SalesBudgetSnapshotRepModel,
                 SalesBudgetSnapshotCustomerModel,
             ):
-                await session.execute(delete(model).where(model.period.in_([PERIOD, BEFORE])))
+                await session.execute(
+                    delete(model).where(model.period.in_([PERIOD, BEFORE, LAST_YEAR]))
+                )
         await database.dispose()
 
 
@@ -158,6 +160,35 @@ async def test_the_lines_of_a_month_are_replaced_and_a_closed_one_keeps_its_own(
     assert await repository.replace_lines(BEFORE, [], NOW) == 1
     assert await _nets(repository, PERIOD) == {(C1, "a"): D(12), (C2, ""): D(3)}
     assert await _nets(repository, BEFORE) == {(C1, "a"): D(8)}
+
+
+async def _frozen(repository) -> dict[str, str | None]:
+    A = SalesTrackingAssignmentModel
+    async with repository.database.session_factory() as session:
+        models = (await session.execute(select(A).where(A.period == PERIOD))).scalars()
+        return {item.customer_key: item.salesperson_code for item in models}
+
+
+async def test_the_close_freezes_who_had_each_customer_of_its_five_months(repository) -> None:
+    async def copy(period: str, *lines: SaleLine) -> None:
+        await repository.replace_month(period, rules.customer_months(lines), NOW, (), lines)
+
+    # C2 bought only the month before, NOBODY only last year; «bit-gone» left the master.
+    await copy(PERIOD, _line(C1, "a", "10"), _line("bit-gone", "a", "1"))
+    await copy(BEFORE, _line(C2, "a", "5"))
+    await copy(LAST_YEAR, _line(NOBODY, "a", "4"))
+
+    await repository.close(PERIOD, Picture([]), 0, "lider", NOW)
+    async with repository.database.session_factory() as session, session.begin():
+        await session.execute(
+            update(CustomerModel).where(CustomerModel.cliente_key == C2).values(
+                salesperson_code="999"
+            )
+        )  # fmt: skip
+
+    assert await _frozen(repository) == {C1: "101", C2: "102", NOBODY: None, "bit-gone": None}
+    await repository.reopen(PERIOD, "lider", NOW)
+    assert await _frozen(repository) == {}
 
 
 async def test_months_budgets_close_and_reopen(repository) -> None:

@@ -157,6 +157,20 @@ class ExportFile:
     filename: str
 
 
+def missing_detail(
+    period: str, loads: Mapping[str, MonthLoad], until: str | None = None
+) -> list[str]:
+    """The months of a period's cuts without their lines (``sales_month_lines``), oldest
+    first; with ``until``, only up to that month (the ones that already began)."""
+
+    return sorted(
+        month
+        for month in periods.window(period)
+        if (until is None or month <= until)
+        and (month not in loads or loads[month].detail_lines is None)
+    )
+
+
 class BudgetService:
     """The commercial budget by sales rep."""
 
@@ -550,7 +564,8 @@ class BudgetService:
         """Freeze a finished month: every row, each rep's team and who had which customer.
 
         Raises:
-            InvalidInputError: The month has not finished, or its sales are not copied.
+            InvalidInputError: The month has not finished, or its sales or the detail of its
+                five months are not copied.
             ConflictError: It is closed already, or the budget changed while closing.
         """
 
@@ -561,9 +576,17 @@ class BudgetService:
         stored = await self.repository.period(period)
         if stored.status == CLOSED:
             raise ConflictError(f"El presupuesto de {period} ya está cerrado")
-        if period not in await self.repository.loads():
+        loads = await self.repository.loads()
+        if period not in loads:
             raise InvalidInputError(
                 f"Las ventas de {period} no se han copiado del DWH; sincroniza antes de cerrar"
+            )
+        # The month also freezes in Seguimiento de ventas (2026-12-21), with its comparisons.
+        missing = missing_detail(period, loads)
+        if missing:
+            raise InvalidInputError(
+                f"Falta el detalle de ventas de {', '.join(missing)} para congelar Seguimiento de "
+                "ventas; sincroniza antes de cerrar"
             )
         rows = [row for row in await self.live_rows(period) if not rules.is_parked(row)]
         return await self.repository.close(

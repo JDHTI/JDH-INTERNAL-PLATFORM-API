@@ -33,6 +33,7 @@ from app.modules.commercial_budget.domain.entities import (
     SalesRep,
     Snapshot,
 )
+from app.modules.commercial_budget.domain.periods import window
 from app.modules.commercial_budget.domain.rules import sort_rows
 from app.modules.commercial_budget.infrastructure.models import (
     CollectionMonthCustomerModel,
@@ -46,6 +47,7 @@ from app.modules.commercial_budget.infrastructure.models import (
     SalesMonthLineModel,
     SalesMonthLoadModel,
     SalesRepModel,
+    SalesTrackingAssignmentModel,
 )
 
 P = SalesBudgetPeriodModel
@@ -138,6 +140,16 @@ _SNAPSHOT_CUSTOMERS = text(
     from sales_month_customers s
     left join customers c on c.cliente_key = s.customer_key
     where s.period = :period
+    """
+)
+# Seguimiento de ventas (2026-12-21): the rep of every customer with sales in the month's cuts,
+# also the ones that did not buy in the month itself.
+_FREEZE_ASSIGNMENTS = text(
+    """
+    insert into sales_tracking_assignments (period, customer_key, salesperson_code)
+    select :period, s.customer_key, nullif(btrim(c.salesperson_code), '')
+    from (select distinct customer_key from sales_month_lines where period = any(:months)) s
+    left join customers c on c.cliente_key = s.customer_key
     """
 )
 
@@ -521,6 +533,9 @@ class SqlAlchemyBudgetRepository:
             )
             # Who had which customer that month, copied in the database (thousands of rows).
             await session.execute(_SNAPSHOT_CUSTOMERS, {"period": period})
+            await session.execute(
+                _FREEZE_ASSIGNMENTS, {"period": period, "months": list(window(period))}
+            )
             month.status = CLOSED
             month.closed_at = now
             month.closed_by = actor
@@ -647,6 +662,9 @@ async def _drop_snapshot(session: AsyncSession, period: str) -> None:
         delete(SalesBudgetSnapshotCustomerModel).where(
             SalesBudgetSnapshotCustomerModel.period == period
         )
+    )
+    await session.execute(
+        delete(SalesTrackingAssignmentModel).where(SalesTrackingAssignmentModel.period == period)
     )
 
 

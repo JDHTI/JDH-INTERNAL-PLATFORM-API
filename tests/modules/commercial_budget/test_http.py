@@ -59,7 +59,7 @@ class World:
             AnyAreaLeaderPolicy(self.areas, ["bi", "comercial"]),
             Scopes(),
             start_period="2026-09",
-            backfill_months=0,
+            backfill_months=20,
             writer=board_workbook,
             template_writer=budget_template,
             reader=read_budget_file,

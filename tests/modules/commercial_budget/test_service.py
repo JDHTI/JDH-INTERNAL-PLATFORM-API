@@ -489,6 +489,20 @@ async def test_a_month_without_its_sales_does_not_close(service) -> None:
         await service.close(LEADER, "2026-09")
 
 
+async def test_a_month_closes_only_with_the_lines_of_its_five_months(loaded, repository) -> None:
+    """Seguimiento de ventas freezes with the budget (2026-12-21): it needs the detail of the
+    month, the three before and the same month last year."""
+
+    for month in ("2026-07", "2025-09"):
+        repository.load_by_month[month] = MonthLoad(month, NOW, 1, 1, D(1), D(0))
+
+    with pytest.raises(InvalidInputError, match="2025-09, 2026-07.*sincroniza"):
+        await loaded.close(LEADER, "2026-09")
+
+    await loaded.refresh()
+    assert (await loaded.close(LEADER, "2026-09")).status == CLOSED
+
+
 async def test_the_export_follows_bis_template(loaded) -> None:
     await loaded.update_budgets(
         ANALYST,
