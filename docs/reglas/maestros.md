@@ -301,7 +301,9 @@ apoyos (ver [Costos y márgenes](costos-y-margenes.md)).
 - **Qué hace:** muestra a los directores y coordinadores de Comercial las alzas del histórico sin
   ningún costo: de cada fila, la variación %, si subió, bajó o quedó estable, y el precio óptimo
   sugerido de cada canal. Se filtra por referencia o descripción, proveedor, categoría, mes de
-  la fecha de incremento, estado y pendientes de SIESA.
+  la fecha de incremento, estado, pendientes de SIESA y, desde el 2026-12-21, por regional y
+  bodegas, con el mismo filtro del cotizador: uno o varios C.O. (cada uno con su regional) y,
+  dentro de cada uno, sus bodegas principales, de solicitudes puntuales o promocionales.
 - **Dónde aplica:** Maestros › Productos › Cambios de precio (permiso Productos: cambios de
   precio, solo lectura).
 - **Cálculo:**
@@ -319,6 +321,9 @@ apoyos (ver [Costos y márgenes](costos-y-margenes.md)).
   - Sin costo nuevo, o sin el margen del canal en el maestro de productos, ese precio queda en
     blanco.
   - El filtro de estado y los conteos usan el estado guardado de la fila, como el histórico.
+  - Con regional y bodegas quedan las referencias activas en esas bodegas, con sus alzas
+    nacionales y las de la regional de esos C.O. Un C.O. sin grupos marcados cuenta todas sus
+    bodegas activas.
 - **Parámetro:** incremento de costo de las listas Generales:
   {{parametro:incremento_costo_generales}}; de las listas Mayoristas:
   {{parametro:incremento_costo_mayoristas}} (Ajuste de criterios).

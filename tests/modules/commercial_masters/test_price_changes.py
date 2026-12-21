@@ -13,7 +13,7 @@ from fastapi.testclient import TestClient
 from sqlalchemy.dialects import postgresql
 
 from app.core.config import Environment, Settings
-from app.core.errors import InvalidInputError
+from app.core.errors import DependencyUnavailableError, InvalidInputError
 from app.main import create_app
 from app.modules.areas.application.dto import CreateAreaCommand
 from app.modules.areas.application.service import AreaService
@@ -32,10 +32,19 @@ from app.modules.commercial_masters.domain.price_increases import (
     PriceIncreaseFilters,
     PriceIncreasePage,
     PriceIncreaseValues,
+    Scope,
     SupplierOption,
     month_range,
     suggested_price,
 )
+from app.modules.commercial_masters.domain.sites import (
+    SiteCenter,
+    SiteChoice,
+    SiteWarehouse,
+    site_choice,
+)
+from app.modules.commercial_masters.infrastructure import placements
+from app.modules.commercial_masters.infrastructure.placements import WarehousePlacementSource
 from app.modules.commercial_masters.infrastructure.price_increases_repository import (
     SqlAlchemyPriceIncreaseRepository,
 )
@@ -189,7 +198,7 @@ class FakeIncrements:
 
 
 def _service(rows: FakeRows) -> PriceChangeService:
-    return PriceChangeService(rows, FakeIncrements())
+    return PriceChangeService(rows, FakeIncrements(), FakeSites())
 
 
 def test_the_filters_drop_blanks_and_check_status_and_month() -> None:
@@ -235,6 +244,156 @@ async def test_the_options_take_the_filters() -> None:
 
     assert rows.option_filters == filters
     assert options.suppliers[0].code == "P001" and options.months[0].month == "2026-12"
+
+
+# ------------------------------------------------------------------ regional and warehouses
+
+SITES = [
+    SiteCenter(
+        "001",
+        "ANTIOQUIA",
+        "01",
+        "ANTIOQUIA",
+        (
+            SiteWarehouse("MDE1", "Principal", "BP"),
+            SiteWarehouse("MDE3", "Principal 2", "BP"),
+            SiteWarehouse("MDE4", "Puntuales", "BSP"),
+            SiteWarehouse("MDE27", "Promo", "PROMO"),
+        ),
+    ),
+    SiteCenter("003", "CENTRO", "03", "CENTRO", (SiteWarehouse("BTA8", "Principal", "BP"),)),
+    SiteCenter("006", "OCCIDENTE", "02", "OCCIDENTE"),
+]
+
+
+class FakeSites:
+    def __init__(self) -> None:
+        self.asked: list[tuple[tuple[str, ...], tuple[str, ...]]] = []
+
+    async def sites(self):
+        return list(reversed(SITES))
+
+    async def site_skus(self, centers, warehouses):
+        self.asked.append((tuple(centers), tuple(warehouses)))
+        return frozenset({"27914", "11772"})
+
+
+def test_a_center_without_groups_counts_all_its_warehouses() -> None:
+    choice = site_choice(SITES, ["001", " 003 ", "001"], [])
+
+    assert choice == SiteChoice(centers=("001", "003"), whole_centers=("001", "003"), warehouses=())
+
+
+def test_the_ticked_groups_narrow_their_center_to_their_warehouses() -> None:
+    choice = site_choice(SITES, ["001", "003"], ["001:BP", "001:promo", "001:BP"])
+
+    assert choice == SiteChoice(
+        centers=("001", "003"), whole_centers=("003",), warehouses=("MDE1", "MDE3", "MDE27")
+    )
+    assert site_choice(SITES, [], []) is None
+
+
+@pytest.mark.parametrize(
+    ("centers", "groups", "message"),
+    [
+        ([], ["001:BP"], "Elige el C.O. de las bodegas"),
+        (["999"], [], "C.O. desconocido: 999"),
+        (["001"], ["003:BP"], "Las bodegas del C.O. 003 van con su C.O. marcado"),
+        (["003"], ["003:BSP"], "El C.O. 003 no tiene bodegas solicitudes puntuales"),
+        (["001"], ["001-BP"], "Grupo de bodegas inválido"),
+        (["001"], ["001:OTRA"], "Grupo de bodegas inválido"),
+        ([str(code) for code in range(31)], [], "hasta 30 C.O."),
+    ],
+)
+def test_a_bad_choice_says_why(centers, groups, message) -> None:
+    with pytest.raises(ValueError, match=message):
+        site_choice(SITES, centers, groups)
+
+
+async def test_the_scope_keeps_the_references_of_those_warehouses_and_their_regionals() -> None:
+    sites = FakeSites()
+    service = PriceChangeService(FakeRows(), FakeIncrements(), sites)
+
+    scope = await service.site_scope(["001", "003"], ["001:BP"])
+
+    assert sites.asked == [(("003",), ("MDE1", "MDE3"))]
+    assert scope == Scope(skus=frozenset({"27914", "11772"}), centers=frozenset({"001", "003"}))
+    # The history's rule: national rows and those of the centers' regionals.
+    assert scope.regionals == {"ANTIOQUIA", "BOGOTA"}
+    assert await service.site_scope([], []) is None
+    assert [center.code for center in await service.site_options()] == ["001", "003", "006"]
+    with pytest.raises(InvalidInputError, match="C.O. desconocido"):
+        await service.site_scope(["999"], [])
+
+
+async def test_the_scope_reaches_the_page_and_the_options() -> None:
+    rows = FakeRows([_increase()])
+    service = PriceChangeService(rows, FakeIncrements(), FakeSites())
+    scope = await service.site_scope(["001"], [])
+
+    await service.page(PriceChangeService.filters(), 1, 50, scope)
+    await service.options(PriceChangeService.filters(), scope)
+
+    assert rows.filters.scope == scope and rows.option_filters.scope == scope
+    await service.page(PriceChangeService.filters(), 1, 50)
+    assert rows.filters.scope is None
+
+
+async def test_without_a_source_the_filter_is_unavailable() -> None:
+    service = PriceChangeService(FakeRows(), FakeIncrements())
+
+    assert await service.site_scope([], []) is None
+    with pytest.raises(DependencyUnavailableError):
+        await service.site_scope(["001"], [])
+
+
+class _Connection:
+    def __init__(self) -> None:
+        self.calls: list[tuple[str, tuple]] = []
+
+    async def fetch(self, query, *args, timeout=None):
+        self.calls.append((query, args))
+        if "centros_operacion" in query:
+            return [
+                {
+                    "codigo": "001",
+                    "descripcion": "ANTIOQUIA",
+                    "cod_regional": "01",
+                    "desc_regional": "ANTIOQUIA",
+                },
+            ]
+        if "from consumo.bodegas" in query:
+            return [
+                {"codigo": "MDE1", "descripcion": "Principal", "co": "001", "clase": "BP"},
+                {"codigo": "MDE27", "descripcion": None, "co": "001", "clase": "PROMO"},
+            ]
+        return [{"referencia": "27914"}, {"referencia": None}]
+
+
+async def test_the_sites_and_their_references_are_read_from_the_inventory() -> None:
+    placements._site_cache.clear()
+    connection = _Connection()
+    source = WarehousePlacementSource(connection)  # type: ignore[arg-type]
+
+    sites = await source.sites()
+    skus = await source.site_skus(["003"], ["MDE1"])
+    again = await source.site_skus(["003"], ["MDE1"])
+
+    assert sites == [
+        SiteCenter(
+            "001",
+            "ANTIOQUIA",
+            "01",
+            "ANTIOQUIA",
+            (SiteWarehouse("MDE1", "Principal", "BP"), SiteWarehouse("MDE27", None, "PROMO")),
+        )
+    ]
+    assert skus == again == frozenset({"27914"})
+    query, args = connection.calls[-1]
+    assert "inventario_fecha" in query and "i.producto_activo and i.bodega_activa" in query
+    assert args == (["003"], ["MDE1"])
+    # Read once: the second time comes from the hour's cache.
+    assert len(connection.calls) == 3
 
 
 # ------------------------------------------------------------------ SQL
@@ -393,6 +552,36 @@ def test_a_director_reads_the_price_changes_without_costs(client, world, rows) -
     assert rows.option_filters.supplier == "P001"
     assert client.get(f"{BASE}/price-changes", params={"month": "2026-13"}).status_code == 422
     assert client.get(f"{BASE}/price-changes", params={"size": 101}).status_code == 422
+
+
+def test_the_price_changes_filter_by_regional_and_warehouses(client, world, rows) -> None:
+    world.caller, _ = world.member("director@jdh.com.co", [("productos-cambios-precio", "read")])
+
+    sites = client.get(f"{BASE}/price-changes/sites")
+    assert sites.status_code == 200
+    first = sites.json()[0]
+    assert first["code"] == "001" and first["regional_name"] == "ANTIOQUIA"
+    assert first["warehouses"][2] == {
+        "code": "MDE4",
+        "name": "Puntuales",
+        "classification": "BSP",
+        "classification_label": "Bodegas solicitudes puntuales",
+    }
+
+    params = [("co", "001"), ("co", "003"), ("group", "001:BSP")]
+    assert client.get(f"{BASE}/price-changes", params=params).status_code == 200
+    assert rows.filters.scope is not None and rows.filters.scope.centers == {"001", "003"}
+    assert client.get(f"{BASE}/price-changes/options", params=params).status_code == 200
+    assert rows.option_filters.scope == rows.filters.scope
+
+    bad = client.get(f"{BASE}/price-changes", params=[("group", "001:BP")])
+    assert bad.status_code == 422 and "C.O." in bad.text
+
+
+def test_the_sites_need_the_price_changes_key(client, world) -> None:
+    world.caller = world.directory.sign_in("externo@jdh.com.co")
+
+    assert client.get(f"{BASE}/price-changes/sites").status_code == 403
 
 
 @pytest.mark.parametrize(

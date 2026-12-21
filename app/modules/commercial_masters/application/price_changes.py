@@ -13,7 +13,7 @@ from dataclasses import replace
 from decimal import Decimal
 from typing import Protocol
 
-from app.core.errors import InvalidInputError
+from app.core.errors import DependencyUnavailableError, InvalidInputError
 from app.modules.commercial_masters.domain.price_changes import (
     ChannelMargins,
     Increments,
@@ -25,8 +25,10 @@ from app.modules.commercial_masters.domain.price_increases import (
     STATUSES,
     PriceIncreaseFilters,
     PriceIncreasePage,
+    Scope,
     month_range,
 )
+from app.modules.commercial_masters.domain.sites import SiteCenter, site_choice
 
 MAX_PAGE_SIZE = 100
 
@@ -51,20 +53,82 @@ class ChannelIncrements(Protocol):
     async def wholesale_increment(self) -> Decimal: ...
 
 
+class SiteSource(Protocol):
+    """The operation centers with their warehouse groups, and the references active in the
+    inventory of some of them (:class:`WarehousePlacementSource`)."""
+
+    async def sites(self) -> list[SiteCenter]: ...
+
+    async def site_skus(
+        self, centers: Sequence[str], warehouses: Sequence[str]
+    ) -> frozenset[str]: ...
+
+
 class PriceChangeService:
     """The price changes of the products, as Comercial sees them."""
 
-    def __init__(self, repository: PriceChangeRows, increments: ChannelIncrements) -> None:
+    def __init__(
+        self,
+        repository: PriceChangeRows,
+        increments: ChannelIncrements,
+        sites: SiteSource | None = None,
+    ) -> None:
         """Create the service.
 
         Args:
             repository (PriceChangeRows): The history's rows.
             increments (ChannelIncrements): The quoter's increments of the General and the
                 Wholesale lists, for the optimal prices.
+            sites (SiteSource | None): The regional and warehouse filter (2026-12-21).
         """
 
         self.repository = repository
         self.increments = increments
+        self.sites = sites
+
+    async def site_options(self) -> list[SiteCenter]:
+        """The active operation centers, by code, with their regional and their warehouse
+        groups: what the regional and warehouse filter offers.
+
+        Raises:
+            DependencyUnavailableError: No source, or the warehouse did not answer.
+        """
+
+        if self.sites is None:
+            raise DependencyUnavailableError("El filtro por regional y bodegas no está disponible")
+        return sorted(await self.sites.sites(), key=lambda center: center.code)
+
+    async def site_scope(self, centers: Sequence[str], groups: Sequence[str]) -> Scope | None:
+        """The rows a choice of the regional and warehouse filter keeps (2026-12-21), as the
+        history's C.O. filter does (:class:`Scope`): the references active in those
+        warehouses, with their national rows and those of the centers' regionals. A center
+        with no group ticked counts every active warehouse it has. ``None`` without a center.
+
+        Args:
+            centers (Sequence[str]): Operation center codes.
+            groups (Sequence[str]): Groups ticked inside them, ``"001:BP"`` (``BP``, ``BSP``,
+                ``PROMO``).
+
+        Raises:
+            InvalidInputError: An unknown center or group, a group without its center or one
+                the center does not have, or too many centers.
+            DependencyUnavailableError: No source, or the warehouse did not answer.
+        """
+
+        if not any(code and code.strip() for code in centers) and not any(
+            value and value.strip() for value in groups
+        ):
+            return None
+        options = await self.site_options()
+        try:
+            choice = site_choice(options, centers, groups)
+        except ValueError as exc:
+            raise InvalidInputError(str(exc)) from exc
+        if choice is None:
+            return None
+        assert self.sites is not None  # site_options raised otherwise
+        skus = await self.sites.site_skus(choice.whole_centers, choice.warehouses)
+        return Scope(skus=frozenset(skus), centers=frozenset(choice.centers))
 
     @staticmethod
     def filters(
@@ -111,7 +175,13 @@ class PriceChangeService:
             pending=True if pending else None,
         )
 
-    async def page(self, filters: PriceIncreaseFilters, page: int, size: int) -> PriceChangePage:
+    async def page(
+        self,
+        filters: PriceIncreaseFilters,
+        page: int,
+        size: int,
+        scope: Scope | None = None,
+    ) -> PriceChangePage:
         """A page of the price changes, the latest increase first, with the counts of the
         whole filter.
 
@@ -119,6 +189,7 @@ class PriceChangeService:
             filters (PriceIncreaseFilters): From :meth:`filters`.
             page (int): Page, from 1.
             size (int): Rows per page, up to :data:`MAX_PAGE_SIZE`.
+            scope (Scope | None): From :meth:`site_scope`; ``None`` is every row.
 
         Returns:
             PriceChangePage: The rows without costs, with their optimal prices.
@@ -129,7 +200,7 @@ class PriceChangeService:
 
         if page < 1 or not 1 <= size <= MAX_PAGE_SIZE:
             raise InvalidInputError(f"Página inválida; el tamaño máximo es {MAX_PAGE_SIZE}")
-        result = await self.repository.page(replace(filters, scope=None, skus=()), page, size)
+        result = await self.repository.page(replace(filters, scope=scope, skus=()), page, size)
         margins = await self.repository.channel_margins([item.values.sku for item in result.items])
         increments = Increments(
             general=await self.increments.general_increment(),
@@ -146,18 +217,27 @@ class PriceChangeService:
             counts=dict(result.counts),
         )
 
-    async def options(self, filters: PriceIncreaseFilters) -> PriceChangeOptions:
+    async def options(
+        self, filters: PriceIncreaseFilters, scope: Scope | None = None
+    ) -> PriceChangeOptions:
         """The suppliers, categories and months the dropdowns offer, each under the other
         filters but its own.
 
         Args:
             filters (PriceIncreaseFilters): From :meth:`filters`.
+            scope (Scope | None): From :meth:`site_scope`; ``None`` is every row.
 
         Returns:
             PriceChangeOptions: The three lists.
         """
 
-        return await self.repository.change_options(replace(filters, scope=None, skus=()))
+        return await self.repository.change_options(replace(filters, scope=scope, skus=()))
 
 
-__all__ = ["MAX_PAGE_SIZE", "ChannelIncrements", "PriceChangeRows", "PriceChangeService"]
+__all__ = [
+    "MAX_PAGE_SIZE",
+    "ChannelIncrements",
+    "PriceChangeRows",
+    "PriceChangeService",
+    "SiteSource",
+]

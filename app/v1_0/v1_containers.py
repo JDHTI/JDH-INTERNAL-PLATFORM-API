@@ -834,6 +834,12 @@ class V1Container(containers.DeclarativeContainer):
         PriceChangeService,
         repository=price_increase_repository,
         increments=cost_settings_service,
+        # The quoter's regional and warehouse filter (2026-12-21).
+        sites=providers.Factory(
+            WarehousePlacementSource,
+            connection=data_provider,
+            schema=settings.provided.DWH_SCHEMA,
+        ),
     )
     # Pending increases into SIESA's supplier quotations (the 0212 file; 2026-11-25).
     siesa_load_service = providers.Factory(

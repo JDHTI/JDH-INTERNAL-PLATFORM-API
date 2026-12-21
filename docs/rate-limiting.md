@@ -199,6 +199,7 @@ Agregar una `Rule` en `app/core/rate_policy.py` y regenerar la tabla de abajo co
 | `GET` | `/v1/commercial/permissions` | `read` |  |
 | `GET` | `/v1/commercial/price-changes` | `read` |  |
 | `GET` | `/v1/commercial/price-changes/options` | `read` |  |
+| `GET` | `/v1/commercial/price-changes/sites` | `read` |  |
 | `GET` | `/v1/commercial/price-increases` | `read` |  |
 | `GET` | `/v1/commercial/price-increases/analysis` | `read` |  |
 | `POST` | `/v1/commercial/price-increases/analysis/notice` | `relaxed` |  |
