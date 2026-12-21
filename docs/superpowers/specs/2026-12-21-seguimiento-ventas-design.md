@@ -1,6 +1,6 @@
 # Seguimiento de ventas — diseño
 
-Fecha: 2026-12-21 · Estado: borrador para aprobación · Repos: API (`JDH-INTERNAL-PLATFORM-API`) y UI
+Fecha: 2026-12-21 · Estado: aprobado por el usuario · Repos: API (`JDH-INTERNAL-PLATFORM-API`) y UI
 (`JDH-INTERNAL-PLATFORM`).
 
 ## Intención
@@ -167,7 +167,9 @@ Los cortes son los del presupuesto (`commercial_budget/domain/periods.py`):
 ### Consulta dinámica (API)
 
 - **Clave nueva** `seguimiento-ventas` en el catálogo de módulos: áreas `bi` y `comercial`, solo
-  lectura. Sigue la skill `modulo-con-permisos`.
+  lectura. Sigue la skill `modulo-con-permisos`. La lee todo miembro con rol de esas áreas sin
+  concederla rol por rol (`member_read`, como Cambios de precio; decisión del usuario). Lo que ve
+  cada uno lo limita su alcance de ventas.
 - **Endpoint de consulta:** recibe el mes, los niveles (0 a 3 campos, sin repetir), los filtros
   (campo → lista de valores), el orden (una medida, ascendente o descendente) y la ruta del padre que
   se despliega (los valores de los niveles de arriba).
