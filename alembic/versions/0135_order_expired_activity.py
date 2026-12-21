@@ -11,7 +11,8 @@ from collections.abc import Sequence
 import sqlalchemy as sa
 from alembic import op
 
-revision: str = "0135_order_lines_expired_activity"
+# Up to 32 characters: ``alembic_version.version_num`` is a varchar(32).
+revision: str = "0135_order_expired_activity"
 down_revision: str | Sequence[str] | None = "0134_service_level_auto_reasons"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
