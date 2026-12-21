@@ -63,6 +63,11 @@ from app.modules.commercial_masters.domain.siesa_loads import (
     LoadRow,
     SiesaLoad,
 )
+from app.modules.commercial_masters.domain.sites import (
+    MAX_SITE_CENTERS,
+    SITE_CLASS_LABELS,
+    SITE_CLASSES,
+)
 from app.modules.commercial_masters.infrastructure.margins_file import template_workbook
 from app.modules.identity.domain.principal import Principal
 from app.modules.identity.presentation.principal import get_current_principal
@@ -1260,7 +1265,75 @@ _CHANGE_MONTH = Query(
 )
 _CHANGE_STATUS = Query(default=None, description="subio, bajo or estable; blank is every one")
 _CHANGE_PENDING = Query(default=False, description="Only the rows SIESA does not have yet")
+_CHANGE_CENTERS = Query(
+    default_factory=list,
+    max_length=MAX_SITE_CENTERS,
+    description="Operation center codes (repeat the parameter); none is every one",
+)
+_CHANGE_GROUPS = Query(
+    default_factory=list,
+    max_length=MAX_SITE_CENTERS * len(SITE_CLASSES),
+    description="Warehouse groups ticked inside the chosen centers: «001:BP», «001:BSP», "
+    "«001:PROMO» (repeat the parameter); a center with none counts all its warehouses",
+)
 ChangeStatus = Literal["subio", "bajo", "estable", ""]
+
+
+class SiteWarehouseResponse(BaseModel):
+    """A warehouse of a group inside its operation center."""
+
+    code: str
+    name: str | None
+    # ``BP`` main, ``BSP`` spot requests, ``PROMO`` promotional.
+    classification: Literal["BP", "BSP", "PROMO"]
+    classification_label: str
+
+
+class SiteCenterResponse(BaseModel):
+    """An active operation center with its regional («ANTIOQUIA», «CENTRO»…) and the
+    warehouse groups that can be ticked inside it (empty: none to tick)."""
+
+    code: str
+    name: str | None
+    regional_code: str | None
+    regional_name: str | None
+    warehouses: list[SiteWarehouseResponse]
+
+
+@router.get(
+    "/price-changes/sites",
+    response_model=list[SiteCenterResponse],
+    summary="Operation centers and warehouse groups of the price changes filter",
+    dependencies=[_CHANGES_GATE],
+)
+@inject
+async def price_change_sites(
+    _: Principal = _principal,
+    service: PriceChangeService = _changes,
+) -> list[SiteCenterResponse]:
+    """The quoter's regional and warehouse filter for «Cambios de precio» (2026-12-21): the
+    active operation centers, by code, each with its regional and its main (``BP``),
+    spot-request (``BSP``) and promotional (``PROMO``) warehouses. 503 when the warehouse
+    does not answer."""
+
+    return [
+        SiteCenterResponse(
+            code=center.code,
+            name=center.name,
+            regional_code=center.regional_code,
+            regional_name=center.regional_name,
+            warehouses=[
+                SiteWarehouseResponse(
+                    code=warehouse.code,
+                    name=warehouse.name,
+                    classification=warehouse.classification,  # type: ignore[arg-type]
+                    classification_label=SITE_CLASS_LABELS[warehouse.classification],
+                )
+                for warehouse in center.warehouses
+            ],
+        )
+        for center in await service.site_options()
+    ]
 
 
 @router.get(
@@ -1277,6 +1350,8 @@ async def list_price_changes(
     month: str | None = _CHANGE_MONTH,
     status: ChangeStatus | None = _CHANGE_STATUS,
     pending: bool = _CHANGE_PENDING,
+    co: list[str] = _CHANGE_CENTERS,
+    group: list[str] = _CHANGE_GROUPS,
     page: int = Query(default=1, ge=1),
     size: int = Query(default=50, ge=1, le=PRICE_CHANGES_MAX_PAGE),
     _: Principal = _principal,
@@ -1290,12 +1365,17 @@ async def list_price_changes(
     with the quoter's increment, up to the whole peso. ``q`` matches the reference (prefix) or
     the description; ``supplier``, ``category`` and ``month`` take the values of
     ``/price-changes/options``. The latest increase first; ``counts`` cover the whole filter.
+
+    ``co`` and ``group`` are the quoter's regional and warehouse filter (2026-12-21), with the
+    values of ``/price-changes/sites``: the references active in those warehouses, with their
+    national rows and those of the centers' regionals. A ``co`` with no ``group`` counts every
+    active warehouse it has. 503 when the warehouse does not answer.
     """
 
     filters = service.filters(
         q=q, supplier=supplier, category=category, month=month, status=status, pending=pending
     )
-    result = await service.page(filters, page, size)
+    result = await service.page(filters, page, size, await service.site_scope(co, group))
     return PriceChangePageResponse(
         items=[_price_change(item) for item in result.items],
         total=result.total,
@@ -1319,16 +1399,19 @@ async def price_change_options(
     month: str | None = _CHANGE_MONTH,
     status: ChangeStatus | None = _CHANGE_STATUS,
     pending: bool = _CHANGE_PENDING,
+    co: list[str] = _CHANGE_CENTERS,
+    group: list[str] = _CHANGE_GROUPS,
     _: Principal = _principal,
     service: PriceChangeService = _changes,
 ) -> PriceChangeOptionsResponse:
     """The suppliers (with their references), categories and months (with their changes and
-    references) of «Cambios de precio»: each list under the other filters but its own."""
+    references) of «Cambios de precio»: each list under the other filters but its own, the
+    regional and warehouse filter (``co``, ``group``) included."""
 
     filters = service.filters(
         q=q, supplier=supplier, category=category, month=month, status=status, pending=pending
     )
-    result = await service.options(filters)
+    result = await service.options(filters, await service.site_scope(co, group))
     return PriceChangeOptionsResponse(
         suppliers=[SupplierOptionResponse(**asdict(item)) for item in result.suppliers],
         categories=list(result.categories),

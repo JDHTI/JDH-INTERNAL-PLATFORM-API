@@ -331,11 +331,21 @@ costo anterior o nuevo, ni variación en pesos. De cada fila muestra:
 Un precio queda en `null` si la fila no tiene costo nuevo o el producto no tiene ese margen (o no
 está en el maestro). Ejemplo: costo nuevo 1.000, margen 20 %, incremento 0,4 % → 1.255.
 
+**Regional y bodegas (2026-12-21).** El filtro es el del cotizador: uno o varios C.O. activos, cada
+uno con su regional (`consumo.centros_operacion`), y dentro de cada uno sus grupos de bodegas de
+la plataforma: principales (`BP`), solicitudes puntuales (`BSP`) y promocionales (`PROMO`), del
+maestro `consumo.bodegas`. Quedan las referencias activas en alguna bodega activa elegida
+(`consumo.inventario_fecha`), con sus filas nacionales y las de la regional de esos C.O. (la
+regla del filtro de C.O. del histórico, `REGIONAL_CENTERS`). Un C.O. sin grupos marcados cuenta
+todas sus bodegas activas, también las que no están en ningún grupo. Las referencias de cada
+elección se leen del DWH una vez por hora y proceso; sin DWH el filtro responde 503.
+
 ## API (`/api/v1/commercial`)
 
 | Método y ruta | Uso |
 | --- | --- |
-| `GET /price-changes` | «Cambios de precio» (`productos-cambios-precio`). `q` (prefijo de referencia o descripción), `supplier` (código del proveedor comercial), `category`, `month` («AAAA-MM», por fecha de incremento), `status` (`subio`, `bajo`, `estable`; vacío: todos), `pending` (`true`: solo las que SIESA no tiene), `page`, `size` (≤ 100). Devuelve `items` (`id`, `sku`, `description`, `supplier_code`, `supplier_name`, `category`, `unit`, `regional`, `increased_on`, `notified_on`, `variation_pct`, `status`, `status_label`, `is_pending`, `optimal_prices: {food_service, mayoristas, masivo_food}`), `total`, `page`, `size` y `counts: {subio, bajo, estable, pendientes}` del filtro completo. Sin costos |
+| `GET /price-changes` | «Cambios de precio» (`productos-cambios-precio`). `q` (prefijo de referencia o descripción), `supplier` (código del proveedor comercial), `category`, `month` («AAAA-MM», por fecha de incremento), `status` (`subio`, `bajo`, `estable`; vacío: todos), `pending` (`true`: solo las que SIESA no tiene), `co` (repetible, hasta 30) y `group` («001:BP», «001:BSP», «001:PROMO», repetible; su C.O. debe venir en `co`), `page`, `size` (≤ 100). Devuelve `items` (`id`, `sku`, `description`, `supplier_code`, `supplier_name`, `category`, `unit`, `regional`, `increased_on`, `notified_on`, `variation_pct`, `status`, `status_label`, `is_pending`, `optimal_prices: {food_service, mayoristas, masivo_food}`), `total`, `page`, `size` y `counts: {subio, bajo, estable, pendientes}` del filtro completo. Sin costos |
+| `GET /price-changes/sites` | El filtro de regional y bodegas: los C.O. activos por código (`code`, `name`, `regional_code`, `regional_name`) con sus bodegas de grupo (`warehouses`: `code`, `name`, `classification` `BP`/`BSP`/`PROMO`, `classification_label`; vacío: ninguna). 503 sin DWH |
 | `GET /price-changes/options` | Los mismos filtros. `suppliers` (`code`, `name`, `references`), `categories` y `months` (`month`, `changes`, `references`, el más reciente primero, desde el 2000); cada lista se calcula con los demás filtros pero sin el suyo |
 | `GET /price-increases/options` | Los proveedores comerciales con referencias en el histórico (`code`, `name`, `references`, por nombre) y los meses con alzas desde el año 2000 (`month` «AAAA-MM», `changes`, `references`, el más reciente primero), los C.O. (`cos`: `code`, `name`) y las instalaciones (`installations`: `code`, `name`, `cos` donde tiene bodegas, por nombre) con referencias activas: los dropdowns |
 | `GET /price-increases` | `q` (prefijo de referencia o descripción), `supplier` (código del proveedor comercial), `co`, `installation`, `status` (`subio`, `bajo`, `estable`), `pending` (`true`: sin fecha en SIESA), `sku`, `page`, `size` (≤ 100). Devuelve `items`, `total`, `counts: {subio, bajo, estable, pendientes}` del filtro completo y `can_manage` |
