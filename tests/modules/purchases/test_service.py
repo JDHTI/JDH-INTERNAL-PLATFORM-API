@@ -8,7 +8,7 @@ from decimal import Decimal
 
 import pytest
 
-from app.core.errors import InvalidInputError
+from app.core.errors import DependencyUnavailableError, InvalidInputError
 from app.modules.purchases.application.service import PurchasesService
 from app.modules.purchases.domain.entities import bucket_of
 from tests.modules.purchases.fakes import TODAY, FakeLeadTimes, FakePurchaseSource
@@ -213,3 +213,46 @@ def test_received_months_in_order_and_the_rest_by_net() -> None:
         ("001", "ANTIOQUIA"),
         ("003", "CENTRO"),
     ]
+
+
+class SlowSource(FakePurchaseSource):
+    """Each read waits ``seconds``; it counts how many run at once."""
+
+    def __init__(self, seconds: float) -> None:
+        super().__init__()
+        self.seconds = seconds
+        self.running = self.most = 0
+
+    async def _wait(self) -> None:
+        self.running += 1
+        self.most = max(self.most, self.running)
+        await asyncio.sleep(self.seconds)
+        self.running -= 1
+
+    async def entries(self, filters, since, until, by):
+        await self._wait()
+        return await super().entries(filters, since, until, by)
+
+    async def labels(self, by):
+        await self._wait()
+        return await super().labels(by)
+
+    async def entries_until(self):
+        await self._wait()
+        return await super().entries_until()
+
+
+def test_received_reads_together() -> None:
+    source = SlowSource(0.05)
+    service = _service(source)
+
+    asyncio.run(service.received(service.filters(), date(2026, 1, 1), TODAY, "co"))
+
+    assert source.most == 3
+
+
+def test_received_gives_up_before_the_proxy_cuts() -> None:
+    service = PurchasesService(SlowSource(1.0), FakeLeadTimes(), today=lambda: TODAY, deadline=0.05)
+
+    with pytest.raises(DependencyUnavailableError, match="intenta de nuevo"):
+        asyncio.run(service.received(service.filters(), date(2026, 1, 1), TODAY, "proveedor"))
