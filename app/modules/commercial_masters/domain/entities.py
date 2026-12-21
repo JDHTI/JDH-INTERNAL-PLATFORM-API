@@ -94,6 +94,22 @@ class CommercialSupplier:
 
 
 @dataclass(frozen=True)
+class CommercialSupplierColumnFilters:
+    """The commercial supplier master's filters by column, typed in the table header
+    (2026-12-21).
+
+    ``None`` is no filter. ``code`` is the start of the code (the exact code comes first),
+    ``name`` every word in any order (accents ignored) and ``nit_prefix`` the start of one of
+    its NITs (normalized with :func:`nit_search_prefix`; a supplier with that exact NIT comes
+    first).
+    """
+
+    code: str | None = None
+    name: str | None = None
+    nit_prefix: str | None = None
+
+
+@dataclass(frozen=True)
 class LegalSupplier:
     """Legal supplier by branch."""
 

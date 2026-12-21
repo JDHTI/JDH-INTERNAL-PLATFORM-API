@@ -7,6 +7,7 @@ from __future__ import annotations
 from sqlalchemy import func, or_, select
 
 from app.modules.commercial_masters.domain.entities import (
+    CommercialSupplierColumnFilters,
     CustomerColumnFilters,
     nit_search_prefix,
 )
@@ -119,6 +120,59 @@ async def test_a_nit_prefix_without_digits_matches_no_customer() -> None:
     count, page = map(_text, database.statements)
     assert "WHERE false" in count and "WHERE false" in page
     assert "CASE WHEN" not in page
+
+
+async def test_the_commercial_supplier_column_filters_reach_the_sql() -> None:
+    database = _Database()
+    repo = SqlAlchemyCommercialMasterRepository(database)
+
+    await repo.list_commercial_suppliers(
+        None,
+        None,
+        1,
+        50,
+        columns=CommercialSupplierColumnFilters(
+            code="23", name="Familia Sancela", nit_prefix="800.116-2"
+        ),
+    )
+
+    count, page = map(_text, database.statements)
+    on_supplier = "commercial_supplier_nits.commercial_supplier_id = commercial_suppliers.id AND "
+    for query in (count, page):
+        assert "commercial_suppliers.code ILIKE '23' || '%' ESCAPE '/'" in query
+        name = _FOLD.format("commercial_suppliers.name")
+        assert f"{name} LIKE '%' || 'familia' || '%' ESCAPE '/'" in query
+        assert f"{name} LIKE '%' || 'sancela' || '%' ESCAPE '/'" in query
+        assert (
+            f"EXISTS (SELECT * \nFROM commercial_supplier_nits \nWHERE {on_supplier}"
+            "(commercial_supplier_nits.nit ILIKE '800116' || '%' ESCAPE '/'))"
+        ) in query
+    assert (
+        "ORDER BY CASE WHEN (lower(commercial_suppliers.code) = '23') THEN 0 ELSE 1 END, "
+        "CASE WHEN (EXISTS (SELECT * \nFROM commercial_supplier_nits \nWHERE "
+        f"{on_supplier}commercial_supplier_nits.nit = '800116')) THEN 0 ELSE 1 END, "
+        "commercial_suppliers.is_active DESC, commercial_suppliers.name, "
+        "commercial_suppliers.code"
+    ) in page
+
+
+async def test_the_commercial_supplier_search_by_q_keeps_its_sql() -> None:
+    database = _Database()
+    repo = SqlAlchemyCommercialMasterRepository(database)
+
+    await repo.list_commercial_suppliers("233", True, 1, 50)
+    await repo.list_commercial_suppliers(
+        None, None, 1, 50, columns=CommercialSupplierColumnFilters(nit_prefix="abc")
+    )
+
+    _, page, blank_count, _ = map(_text, database.statements)
+    assert (
+        "WHERE (commercial_suppliers.code = '233' OR (commercial_suppliers.name ILIKE "
+        "'%' || '233' || '%' ESCAPE '/')) AND commercial_suppliers.is_active IS true "
+        "ORDER BY commercial_suppliers.is_active DESC, commercial_suppliers.name, "
+        "commercial_suppliers.code"
+    ) in page
+    assert "WHERE false" in blank_count
 
 
 async def test_the_exact_nit_filter_and_the_order_stay_as_before() -> None:

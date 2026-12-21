@@ -13,6 +13,7 @@ from app.core.config import Environment, Settings
 from app.main import create_app
 from app.modules.commercial_masters.application.service import CommercialMasterService
 from app.modules.commercial_masters.domain.entities import (
+    CommercialSupplierColumnFilters,
     CustomerColumnFilters,
     ProductColumnFilters,
 )
@@ -76,6 +77,24 @@ def test_commercial_suppliers_are_listed_with_paging(api) -> None:
     assert repo.calls[-1] == ("suppliers", "familia", None, 2, 10)
     assert client.get(f"{BASE}/suppliers", params={"size": 1000}).status_code == 422
     assert client.get(f"{BASE}/suppliers", params={"page": 0}).status_code == 422
+
+
+def test_commercial_suppliers_take_the_column_filters_of_the_header(api) -> None:
+    client, repo = api
+
+    response = client.get(
+        f"{BASE}/suppliers",
+        params={"q": "x", "code": " 23 ", "name": "familia", "nit_prefix": "800.116"},
+    )
+
+    assert response.status_code == 200
+    assert repo.calls[-1] == ("suppliers", "x", None, 1, 50)
+    assert repo.supplier_columns == CommercialSupplierColumnFilters(
+        code="23", name="familia", nit_prefix="800.116"
+    )
+    assert client.get(f"{BASE}/suppliers", params={"nit_prefix": "9" * 21}).status_code == 422
+    for name in ("code", "name"):
+        assert client.get(f"{BASE}/suppliers", params={name: "x" * 101}).status_code == 422
 
 
 def test_unknown_commercial_supplier_is_404(api) -> None:

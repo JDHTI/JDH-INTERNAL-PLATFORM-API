@@ -8,7 +8,19 @@ from datetime import datetime
 from typing import Any
 from uuid import UUID, uuid4
 
-from sqlalchemy import Select, bindparam, delete, false, func, or_, select, update
+from sqlalchemy import (
+    ColumnElement,
+    Select,
+    bindparam,
+    case,
+    delete,
+    exists,
+    false,
+    func,
+    or_,
+    select,
+    update,
+)
 from sqlalchemy.dialects.postgresql import insert
 
 from app.infrastructure.database import Base, Database
@@ -22,6 +34,7 @@ from app.modules.commercial_masters.domain.employee_prices import EmployeePriceP
 from app.modules.commercial_masters.domain.entities import (
     BillingCenterOption,
     CommercialSupplier,
+    CommercialSupplierColumnFilters,
     CommercialSupplierNit,
     Customer,
     CustomerColumnFilters,
@@ -208,6 +221,16 @@ _NOT_A_SERVICE = or_(
     ProductModel.category.is_(None),
     func.upper(func.trim(ProductModel.category)).not_in(sorted(SERVICE_CATEGORIES)),
 )
+
+
+def _has_nit(condition: ColumnElement[bool]) -> ColumnElement[bool]:
+    """The commercial supplier has a NIT (``commercial_supplier_nits``) that meets the
+    condition."""
+
+    return exists().where(
+        CommercialSupplierNitModel.commercial_supplier_id == CommercialSupplierModel.id,
+        condition,
+    )
 
 
 def _with_supplier_name() -> Select[Any]:
@@ -406,10 +429,19 @@ class SqlAlchemyCommercialMasterRepository:
         return rows, int(total)
 
     async def list_commercial_suppliers(
-        self, query: str | None, is_active: bool | None, page: int, size: int
+        self,
+        query: str | None,
+        is_active: bool | None,
+        page: int,
+        size: int,
+        *,
+        columns: CommercialSupplierColumnFilters | None = None,
     ) -> Page[CommercialSupplier]:
-        """Page commercial suppliers by code/name and active flag."""
+        """Page commercial suppliers by code/name, active flag and the column filters. With
+        ``code`` the supplier of that exact code comes first, and with ``nit_prefix`` the ones
+        with that exact NIT."""
 
+        filters = columns or CommercialSupplierColumnFilters()
         conditions = []
         if query:
             conditions.append(
@@ -418,17 +450,36 @@ class SqlAlchemyCommercialMasterRepository:
                     CommercialSupplierModel.name.icontains(query, autoescape=True),
                 )
             )
+        if (
+            code := text_condition(CommercialSupplierModel.code, filters.code, "prefix")
+        ) is not None:
+            conditions.append(code)
+        if (
+            name := text_condition(CommercialSupplierModel.name, filters.name, "words")
+        ) is not None:
+            conditions.append(name)
+        nit_prefix = nit_search_prefix(filters.nit_prefix)
+        if filters.nit_prefix:
+            # Text without a digit is no NIT: nothing starts with it.
+            conditions.append(
+                _has_nit(prefix_condition(CommercialSupplierNitModel.nit, nit_prefix))
+                if nit_prefix
+                else false()
+            )
         if is_active is not None:
             conditions.append(CommercialSupplierModel.is_active.is_(is_active))
-        select_rows = (
-            select(CommercialSupplierModel)
-            .where(*conditions)
-            .order_by(
-                CommercialSupplierModel.is_active.desc(),
-                CommercialSupplierModel.name,
-                CommercialSupplierModel.code,
+        order = [
+            CommercialSupplierModel.is_active.desc(),
+            CommercialSupplierModel.name,
+            CommercialSupplierModel.code,
+        ]
+        if nit_prefix:
+            order.insert(
+                0, case((_has_nit(CommercialSupplierNitModel.nit == nit_prefix), 0), else_=1)
             )
-        )
+        if filters.code:
+            order.insert(0, exact_first(CommercialSupplierModel.code, filters.code.strip()))
+        select_rows = select(CommercialSupplierModel).where(*conditions).order_by(*order)
         count = select(func.count()).select_from(CommercialSupplierModel).where(*conditions)
         rows, total = await self._page(select_rows, count, page, size)
         return Page([_commercial_supplier(row) for row in rows], total, page, size)

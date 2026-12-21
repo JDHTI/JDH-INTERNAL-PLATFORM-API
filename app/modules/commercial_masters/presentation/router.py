@@ -38,6 +38,7 @@ from app.modules.commercial_masters.application.siesa_loads import (
 )
 from app.modules.commercial_masters.application.siesa_loads import Selection, SiesaLoadService
 from app.modules.commercial_masters.domain.entities import (
+    CommercialSupplierColumnFilters,
     CustomerColumnFilters,
     Product,
     ProductColumnFilters,
@@ -468,14 +469,39 @@ _SIZE = Query(default=50, ge=1, le=MAX_PAGE_SIZE)
 async def list_commercial_suppliers(
     q: str | None = _QUERY,
     is_active: bool | None = None,
+    code: str | None = Query(
+        default=None,
+        max_length=100,
+        description="Code that starts with this text; the exact code comes first",
+    ),
+    name: str | None = Query(
+        default=None, max_length=100, description="Every word in the name, any order"
+    ),
+    nit_prefix: str | None = Query(
+        default=None,
+        max_length=20,
+        description="One of its NITs starts with these digits (dots and a dashed check digit "
+        "dropped); a supplier with that exact NIT comes first",
+    ),
     page: int = _PAGE,
     size: int = _SIZE,
     _: Principal = _principal,
     service: CommercialMasterService = _service,
 ) -> PageResponse[CommercialSupplierResponse]:
-    """Search commercial suppliers (ERP supplier codes) by code or name."""
+    """Search commercial suppliers (ERP supplier codes) by code or name.
 
-    result = await service.list_commercial_suppliers(q, is_active, page, size)
+    The column filters of the table header (2026-12-21) are ``code`` (the code starts with the
+    text; the exact one comes first), ``name`` (every word, any order, accents ignored) and
+    ``nit_prefix`` (one of its NITs in ``commercial_supplier_nits`` starts with the digits).
+    Every filter is combined with the others (and); ``q`` keeps its meaning."""
+
+    result = await service.list_commercial_suppliers(
+        q,
+        is_active,
+        page,
+        size,
+        columns=CommercialSupplierColumnFilters(code=code, name=name, nit_prefix=nit_prefix),
+    )
     return PageResponse(
         items=[
             CommercialSupplierResponse.model_validate(item, from_attributes=True)

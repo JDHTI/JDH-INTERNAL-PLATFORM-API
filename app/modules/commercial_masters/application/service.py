@@ -13,6 +13,7 @@ from uuid import UUID
 from app.core.errors import ForbiddenError, InvalidInputError, NotFoundError
 from app.modules.commercial_masters.domain.entities import (
     CommercialSupplier,
+    CommercialSupplierColumnFilters,
     Customer,
     CustomerColumnFilters,
     CustomerFilterOptions,
@@ -197,12 +198,25 @@ class CommercialMasterService:
         self.max_upload_bytes = max_upload_bytes
 
     async def list_commercial_suppliers(
-        self, query: str | None, is_active: bool | None, page: int, size: int
+        self,
+        query: str | None,
+        is_active: bool | None,
+        page: int,
+        size: int,
+        *,
+        columns: CommercialSupplierColumnFilters | None = None,
     ) -> Page[CommercialSupplier]:
-        """Page commercial suppliers."""
+        """Page commercial suppliers by code or name, active flag and the filters of the table
+        header (code, name, NIT prefix)."""
 
         _bounds(page, size)
-        return await self.repository.list_commercial_suppliers(_term(query), is_active, page, size)
+        return await self.repository.list_commercial_suppliers(
+            _term(query),
+            is_active,
+            page,
+            size,
+            columns=_columns(columns, CommercialSupplierColumnFilters),
+        )
 
     async def get_commercial_supplier(self, code: str) -> CommercialSupplier:
         """One commercial supplier with its NITs, or not found."""

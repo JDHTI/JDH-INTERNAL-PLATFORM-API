@@ -13,6 +13,7 @@ from app.modules.commercial_masters.domain.employee_prices import (
 )
 from app.modules.commercial_masters.domain.entities import (
     CommercialSupplier,
+    CommercialSupplierColumnFilters,
     Customer,
     CustomerColumnFilters,
     CustomerFilterOptions,
@@ -99,7 +100,13 @@ class CommercialMasterRepository(Protocol):
     """Read side of the masters and the small edits they allow."""
 
     async def list_commercial_suppliers(
-        self, query: str | None, is_active: bool | None, page: int, size: int
+        self,
+        query: str | None,
+        is_active: bool | None,
+        page: int,
+        size: int,
+        *,
+        columns: CommercialSupplierColumnFilters | None = None,
     ) -> Page[CommercialSupplier]: ...
 
     async def get_commercial_supplier(self, code: str) -> CommercialSupplier | None: ...

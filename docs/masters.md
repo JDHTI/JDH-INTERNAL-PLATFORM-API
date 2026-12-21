@@ -56,10 +56,15 @@ Cada maestro general se filtra desde el encabezado de su tabla, una columna a la
 | | `branch_name` | `branch_name` | `words` |
 | | `establishment_name` | `establishment_name` | `words` |
 | | `salesperson` (ya existía) | `salesperson_name` | `words` |
+| `GET /commercial/suppliers` | `code` | `code` | `prefix`, exacto primero |
+| | `name` | `name` | `words` |
+| | `nit_prefix` | `commercial_supplier_nits.nit` (con `EXISTS`) | `prefix` normalizado, exacto primero |
 
 - **`nit_prefix`.** Se normaliza como el NIT que se escribe en `q` de clientes: sin puntos ni
   espacios, y sin el dígito de verificación cuando viene separado por guion (`800.116.299-1` →
   `800116299`). Un texto sin dígitos no es un NIT: no devuelve filas. `nit` (igual) no cambia.
+  En proveedores comerciales busca entre sus NIT sugeridos y confirmados; si se combina con
+  `code`, va primero el código exacto y después el NIT exacto.
 
 ## Vistas del DWH (`/masters`, administración de TI)
 
