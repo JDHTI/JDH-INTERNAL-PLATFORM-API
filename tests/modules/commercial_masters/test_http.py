@@ -12,6 +12,12 @@ from fastapi.testclient import TestClient
 from app.core.config import Environment, Settings
 from app.main import create_app
 from app.modules.commercial_masters.application.service import CommercialMasterService
+from app.modules.commercial_masters.domain.entities import (
+    CommercialSupplierColumnFilters,
+    CustomerColumnFilters,
+    LegalSupplierColumnFilters,
+    ProductColumnFilters,
+)
 from app.modules.commercial_masters.infrastructure.margins_file import SpreadsheetMarginReader
 from app.modules.identity.domain.principal import Principal
 from app.modules.identity.presentation.principal import get_current_principal
@@ -74,6 +80,24 @@ def test_commercial_suppliers_are_listed_with_paging(api) -> None:
     assert client.get(f"{BASE}/suppliers", params={"page": 0}).status_code == 422
 
 
+def test_commercial_suppliers_take_the_column_filters_of_the_header(api) -> None:
+    client, repo = api
+
+    response = client.get(
+        f"{BASE}/suppliers",
+        params={"q": "x", "code": " 23 ", "name": "familia", "nit_prefix": "800.116"},
+    )
+
+    assert response.status_code == 200
+    assert repo.calls[-1] == ("suppliers", "x", None, 1, 50)
+    assert repo.supplier_columns == CommercialSupplierColumnFilters(
+        code="23", name="familia", nit_prefix="800.116"
+    )
+    assert client.get(f"{BASE}/suppliers", params={"nit_prefix": "9" * 21}).status_code == 422
+    for name in ("code", "name"):
+        assert client.get(f"{BASE}/suppliers", params={name: "x" * 101}).status_code == 422
+
+
 def test_unknown_commercial_supplier_is_404(api) -> None:
     client, _ = api
 
@@ -97,6 +121,52 @@ def test_customers_accept_the_documented_filters(api) -> None:
     assert response.status_code == 200
     assert repo.calls[-1][:4] == ("customers", None, "800116299", "RESTAURANTES")
     assert repo.calls[-1][6] is True
+
+
+def test_customers_take_the_column_filters_of_the_header(api) -> None:
+    client, repo = api
+
+    response = client.get(
+        f"{BASE}/customers",
+        params={
+            "q": "texas",
+            "nit": "800116299",
+            "nit_prefix": " 800.116 ",
+            "legal_name": "salamanca",
+            "branch_name": "centro",
+            "establishment_name": "bbq",
+            "salesperson": "juan",
+        },
+    )
+
+    assert response.status_code == 200
+    assert repo.calls[-1][:3] == ("customers", "texas", "800116299")
+    assert repo.customer_filters == (None, "juan")
+    assert repo.customer_columns == CustomerColumnFilters(
+        nit_prefix="800.116", legal_name="salamanca", branch_name="centro", establishment_name="bbq"
+    )
+    assert client.get(f"{BASE}/customers", params={"nit_prefix": "9" * 21}).status_code == 422
+    for name in ("legal_name", "branch_name", "establishment_name"):
+        assert client.get(f"{BASE}/customers", params={name: "x" * 101}).status_code == 422
+
+
+def test_legal_suppliers_take_the_column_filters_of_the_header(api) -> None:
+    client, repo = api
+
+    response = client.get(
+        f"{BASE}/legal-suppliers",
+        params={"q": "x", "nit": "800116299", "nit_prefix": " 800.116 ", "legal_name": "pepsico"},
+    )
+
+    assert response.status_code == 200
+    assert repo.calls[-1] == ("legal", "x", "800116299", None, 1, 50)
+    assert repo.legal_columns == LegalSupplierColumnFilters(
+        nit_prefix="800.116", legal_name="pepsico"
+    )
+    too_long = {"nit_prefix": "9" * 21}
+    assert client.get(f"{BASE}/legal-suppliers", params=too_long).status_code == 422
+    too_long = {"legal_name": "x" * 101}
+    assert client.get(f"{BASE}/legal-suppliers", params=too_long).status_code == 422
 
 
 def test_active_and_margin_filters_of_legal_suppliers_and_products(api) -> None:
@@ -129,6 +199,32 @@ def test_products_filter_by_consumption_tax_supplier_and_category(api) -> None:
     assert repo.calls[-1][9] is False
     assert client.get(f"{BASE}/products").status_code == 200 and repo.calls[-1][9] is None
     assert client.get(f"{BASE}/products", params={"has_consumption_tax": "x"}).status_code == 422
+
+
+def test_products_take_the_column_filters_of_the_header(api) -> None:
+    client, repo = api
+
+    response = client.get(
+        f"{BASE}/products",
+        params={
+            "q": "x",
+            "sku": " 1177 ",
+            "description": "aceite  girasol",
+            "supplier_sku": "K12",
+            "barcode": "7702",
+            "category": "ASEO",
+        },
+    )
+
+    assert response.status_code == 200
+    assert repo.calls[-1][1] == "x" and repo.calls[-1][3] == ["ASEO"]
+    assert repo.product_columns == ProductColumnFilters(
+        sku="1177", description="aceite girasol", supplier_sku="K12", barcode="7702"
+    )
+    assert client.get(f"{BASE}/products").status_code == 200
+    assert repo.product_columns == ProductColumnFilters()
+    for name in ("sku", "description", "supplier_sku", "barcode"):
+        assert client.get(f"{BASE}/products", params={name: "9" * 101}).status_code == 422
 
 
 def test_a_product_carries_its_supplier_name_and_vat(api) -> None:

@@ -3,7 +3,8 @@
 from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
+from dataclasses import fields as dataclass_fields
 from datetime import UTC, datetime
 from decimal import ROUND_HALF_UP, Decimal
 from typing import Any, Protocol
@@ -12,12 +13,16 @@ from uuid import UUID
 from app.core.errors import ForbiddenError, InvalidInputError, NotFoundError
 from app.modules.commercial_masters.domain.entities import (
     CommercialSupplier,
+    CommercialSupplierColumnFilters,
     Customer,
+    CustomerColumnFilters,
     CustomerFilterOptions,
     CustomerRef,
     LegalSupplier,
+    LegalSupplierColumnFilters,
     Page,
     Product,
+    ProductColumnFilters,
     ProductFilterOptions,
     ProductRef,
     SupplierProductCode,
@@ -146,6 +151,15 @@ def _term(value: str | None) -> str | None:
     return " ".join(value.split()) or None if value else None
 
 
+def _columns[F](filters: F | None, empty: type[F]) -> F:
+    """The column filters of a listing (a dataclass of texts) cleaned like ``q``: trimmed with
+    the spaces collapsed; a blank one is no filter."""
+
+    chosen = empty() if filters is None else filters
+    cleaned = {item.name: _term(getattr(chosen, item.name)) for item in dataclass_fields(chosen)}
+    return replace(chosen, **cleaned)
+
+
 def _categories(value: str | Sequence[str] | None) -> list[str]:
     """The categories asked for (one or several), cleaned and without repeats."""
 
@@ -185,12 +199,25 @@ class CommercialMasterService:
         self.max_upload_bytes = max_upload_bytes
 
     async def list_commercial_suppliers(
-        self, query: str | None, is_active: bool | None, page: int, size: int
+        self,
+        query: str | None,
+        is_active: bool | None,
+        page: int,
+        size: int,
+        *,
+        columns: CommercialSupplierColumnFilters | None = None,
     ) -> Page[CommercialSupplier]:
-        """Page commercial suppliers."""
+        """Page commercial suppliers by code or name, active flag and the filters of the table
+        header (code, name, NIT prefix)."""
 
         _bounds(page, size)
-        return await self.repository.list_commercial_suppliers(_term(query), is_active, page, size)
+        return await self.repository.list_commercial_suppliers(
+            _term(query),
+            is_active,
+            page,
+            size,
+            columns=_columns(columns, CommercialSupplierColumnFilters),
+        )
 
     async def get_commercial_supplier(self, code: str) -> CommercialSupplier:
         """One commercial supplier with its NITs, or not found."""
@@ -253,12 +280,20 @@ class CommercialMasterService:
         is_active: bool | None,
         page: int,
         size: int,
+        *,
+        columns: LegalSupplierColumnFilters | None = None,
     ) -> Page[LegalSupplier]:
-        """Page legal suppliers by name or NIT."""
+        """Page legal suppliers by name or NIT and the filters of the table header (NIT prefix,
+        legal name)."""
 
         _bounds(page, size)
         return await self.repository.list_legal_suppliers(
-            _term(query), clean_nit(nit), is_active, page, size
+            _term(query),
+            clean_nit(nit),
+            is_active,
+            page,
+            size,
+            columns=_columns(columns, LegalSupplierColumnFilters),
         )
 
     async def list_customers(
@@ -274,9 +309,11 @@ class CommercialMasterService:
         *,
         billing_center_code: str | None = None,
         salesperson: str | None = None,
+        columns: CustomerColumnFilters | None = None,
     ) -> Page[Customer]:
         """Page customers by text, NIT, channel, business unit, group, C.O. de facturación
-        (its code) and salesperson (words of the name)."""
+        (its code), salesperson (words of the name) and the filters of the table header (NIT
+        prefix, legal name, branch name, establishment)."""
 
         _bounds(page, size)
         return await self.repository.list_customers(
@@ -290,6 +327,7 @@ class CommercialMasterService:
             size,
             billing_center_code=_term(billing_center_code),
             salesperson=_term(salesperson),
+            columns=_columns(columns, CustomerColumnFilters),
         )
 
     async def customer_options(self) -> CustomerFilterOptions:
@@ -309,11 +347,14 @@ class CommercialMasterService:
         has_margin: bool | None = None,
         *,
         has_consumption_tax: bool | None = None,
+        columns: ProductColumnFilters | None = None,
     ) -> Page[Product]:
         """Page products by text/SKU, brand, category, supplier, active flag and margin.
 
         ``has_consumption_tax`` keeps the products that pay the liquor consumption tax
         (``True``: Nacional or Costa above 0) or the ones that do not (``False``).
+        ``columns`` are the filters of the table header (SKU, description, supplier SKU,
+        barcode), combined with the others.
         """
 
         _bounds(page, size)
@@ -327,6 +368,7 @@ class CommercialMasterService:
             size,
             has_margin,
             has_consumption_tax=has_consumption_tax,
+            columns=_columns(columns, ProductColumnFilters),
         )
 
     async def product_options(self) -> ProductFilterOptions:

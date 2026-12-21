@@ -13,12 +13,16 @@ from app.modules.commercial_masters.domain.employee_prices import (
 )
 from app.modules.commercial_masters.domain.entities import (
     CommercialSupplier,
+    CommercialSupplierColumnFilters,
     Customer,
+    CustomerColumnFilters,
     CustomerFilterOptions,
     CustomerRef,
     LegalSupplier,
+    LegalSupplierColumnFilters,
     Page,
     Product,
+    ProductColumnFilters,
     ProductFilterOptions,
     ProductRef,
     SupplierProductCode,
@@ -97,7 +101,13 @@ class CommercialMasterRepository(Protocol):
     """Read side of the masters and the small edits they allow."""
 
     async def list_commercial_suppliers(
-        self, query: str | None, is_active: bool | None, page: int, size: int
+        self,
+        query: str | None,
+        is_active: bool | None,
+        page: int,
+        size: int,
+        *,
+        columns: CommercialSupplierColumnFilters | None = None,
     ) -> Page[CommercialSupplier]: ...
 
     async def get_commercial_supplier(self, code: str) -> CommercialSupplier | None: ...
@@ -117,6 +127,8 @@ class CommercialMasterRepository(Protocol):
         is_active: bool | None,
         page: int,
         size: int,
+        *,
+        columns: LegalSupplierColumnFilters | None = None,
     ) -> Page[LegalSupplier]: ...
 
     async def list_customers(
@@ -132,6 +144,7 @@ class CommercialMasterRepository(Protocol):
         *,
         billing_center_code: str | None = None,
         salesperson: str | None = None,
+        columns: CustomerColumnFilters | None = None,
     ) -> Page[Customer]: ...
 
     async def customer_options(self) -> CustomerFilterOptions: ...
@@ -148,6 +161,7 @@ class CommercialMasterRepository(Protocol):
         has_margin: bool | None = None,
         *,
         has_consumption_tax: bool | None = None,
+        columns: ProductColumnFilters | None = None,
     ) -> Page[Product]: ...
 
     async def product_options(self) -> ProductFilterOptions: ...

@@ -8,28 +8,50 @@ from datetime import datetime
 from typing import Any
 from uuid import UUID, uuid4
 
-from sqlalchemy import Select, bindparam, delete, func, or_, select, update
+from sqlalchemy import (
+    ColumnElement,
+    Select,
+    bindparam,
+    case,
+    delete,
+    exists,
+    false,
+    func,
+    or_,
+    select,
+    update,
+)
 from sqlalchemy.dialects.postgresql import insert
 
 from app.infrastructure.database import Base, Database
+from app.infrastructure.text_filters import (
+    exact_first,
+    prefix_condition,
+    text_condition,
+    words_condition,
+)
 from app.modules.commercial_masters.domain.employee_prices import EmployeePriceProduct
 from app.modules.commercial_masters.domain.entities import (
     BillingCenterOption,
     CommercialSupplier,
+    CommercialSupplierColumnFilters,
     CommercialSupplierNit,
     Customer,
+    CustomerColumnFilters,
     CustomerFilterOptions,
     CustomerRef,
     LegalSupplier,
+    LegalSupplierColumnFilters,
     Page,
     Product,
+    ProductColumnFilters,
     ProductFilterOptions,
     ProductMargins,
     ProductRef,
     ProductSupplierOption,
     SupplierProductCode,
     TargetMargin,
-    clean_nit,
+    nit_search_prefix,
 )
 from app.modules.commercial_masters.domain.margins import (
     MARGIN_FIELDS,
@@ -200,6 +222,16 @@ _NOT_A_SERVICE = or_(
     ProductModel.category.is_(None),
     func.upper(func.trim(ProductModel.category)).not_in(sorted(SERVICE_CATEGORIES)),
 )
+
+
+def _has_nit(condition: ColumnElement[bool]) -> ColumnElement[bool]:
+    """The commercial supplier has a NIT (``commercial_supplier_nits``) that meets the
+    condition."""
+
+    return exists().where(
+        CommercialSupplierNitModel.commercial_supplier_id == CommercialSupplierModel.id,
+        condition,
+    )
 
 
 def _with_supplier_name() -> Select[Any]:
@@ -398,10 +430,19 @@ class SqlAlchemyCommercialMasterRepository:
         return rows, int(total)
 
     async def list_commercial_suppliers(
-        self, query: str | None, is_active: bool | None, page: int, size: int
+        self,
+        query: str | None,
+        is_active: bool | None,
+        page: int,
+        size: int,
+        *,
+        columns: CommercialSupplierColumnFilters | None = None,
     ) -> Page[CommercialSupplier]:
-        """Page commercial suppliers by code/name and active flag."""
+        """Page commercial suppliers by code/name, active flag and the column filters. With
+        ``code`` the supplier of that exact code comes first, and with ``nit_prefix`` the ones
+        with that exact NIT."""
 
+        filters = columns or CommercialSupplierColumnFilters()
         conditions = []
         if query:
             conditions.append(
@@ -410,20 +451,66 @@ class SqlAlchemyCommercialMasterRepository:
                     CommercialSupplierModel.name.icontains(query, autoescape=True),
                 )
             )
+        if (
+            code := text_condition(CommercialSupplierModel.code, filters.code, "prefix")
+        ) is not None:
+            conditions.append(code)
+        if (
+            name := text_condition(CommercialSupplierModel.name, filters.name, "words")
+        ) is not None:
+            conditions.append(name)
+        nit_prefix = nit_search_prefix(filters.nit_prefix)
+        if filters.nit_prefix:
+            # Text without a digit is no NIT: nothing starts with it.
+            conditions.append(
+                _has_nit(prefix_condition(CommercialSupplierNitModel.nit, nit_prefix))
+                if nit_prefix
+                else false()
+            )
         if is_active is not None:
             conditions.append(CommercialSupplierModel.is_active.is_(is_active))
-        select_rows = (
-            select(CommercialSupplierModel)
-            .where(*conditions)
-            .order_by(
-                CommercialSupplierModel.is_active.desc(),
-                CommercialSupplierModel.name,
-                CommercialSupplierModel.code,
+        order = [
+            CommercialSupplierModel.is_active.desc(),
+            CommercialSupplierModel.name,
+            CommercialSupplierModel.code,
+        ]
+        if nit_prefix:
+            order.insert(
+                0, case((_has_nit(CommercialSupplierNitModel.nit == nit_prefix), 0), else_=1)
             )
-        )
+        if filters.code:
+            order.insert(0, exact_first(CommercialSupplierModel.code, filters.code.strip()))
+        select_rows = select(CommercialSupplierModel).where(*conditions).order_by(*order)
         count = select(func.count()).select_from(CommercialSupplierModel).where(*conditions)
         rows, total = await self._page(select_rows, count, page, size)
-        return Page([_commercial_supplier(row) for row in rows], total, page, size)
+        nits = await self._nits_of([row.id for row in rows])
+        return Page(
+            [_commercial_supplier(row, nits.get(row.id, ())) for row in rows], total, page, size
+        )
+
+    async def _nits_of(
+        self, supplier_ids: Sequence[UUID]
+    ) -> dict[UUID, list[CommercialSupplierNitModel]]:
+        """The NITs of these commercial suppliers, in one query (none when there are none)."""
+
+        if not supplier_ids:
+            return {}
+        async with self.database.session_factory() as session:
+            found = (
+                (
+                    await session.execute(
+                        select(CommercialSupplierNitModel).where(
+                            CommercialSupplierNitModel.commercial_supplier_id.in_(supplier_ids)
+                        )
+                    )
+                )
+                .scalars()
+                .all()
+            )
+        grouped: dict[UUID, list[CommercialSupplierNitModel]] = {}
+        for nit in found:
+            grouped.setdefault(nit.commercial_supplier_id, []).append(nit)
+        return grouped
 
     async def get_commercial_supplier(self, code: str) -> CommercialSupplier | None:
         """One commercial supplier with its NITs."""
@@ -506,26 +593,38 @@ class SqlAlchemyCommercialMasterRepository:
         is_active: bool | None,
         page: int,
         size: int,
+        *,
+        columns: LegalSupplierColumnFilters | None = None,
     ) -> Page[LegalSupplier]:
-        """Page legal suppliers."""
+        """Page legal suppliers by legal name, NIT, active flag and the column filters. With
+        ``nit_prefix`` the branches of that exact NIT come first."""
 
+        filters = columns or LegalSupplierColumnFilters()
         conditions = []
         if query:
             conditions.append(SupplierModel.legal_name.icontains(query, autoescape=True))
         if nit:
             conditions.append(SupplierModel.nit == nit)
+        nit_prefix = nit_search_prefix(filters.nit_prefix)
+        if filters.nit_prefix:
+            # Text without a digit is no NIT: nothing starts with it.
+            conditions.append(
+                prefix_condition(SupplierModel.nit, nit_prefix) if nit_prefix else false()
+            )
+        legal_name = text_condition(SupplierModel.legal_name, filters.legal_name, "words")
+        if legal_name is not None:
+            conditions.append(legal_name)
         if is_active is not None:
             conditions.append(SupplierModel.is_active.is_(is_active))
-        select_rows = (
-            select(SupplierModel)
-            .where(*conditions)
-            .order_by(
-                SupplierModel.is_active.desc(),
-                SupplierModel.legal_name,
-                SupplierModel.nit,
-                SupplierModel.branch_id,
-            )
-        )
+        order = [
+            SupplierModel.is_active.desc(),
+            SupplierModel.legal_name,
+            SupplierModel.nit,
+            SupplierModel.branch_id,
+        ]
+        if nit_prefix:
+            order.insert(0, exact_first(SupplierModel.nit, nit_prefix))
+        select_rows = select(SupplierModel).where(*conditions).order_by(*order)
         count = select(func.count()).select_from(SupplierModel).where(*conditions)
         rows, total = await self._page(select_rows, count, page, size)
         return Page([_legal_supplier(row) for row in rows], total, page, size)
@@ -543,35 +642,44 @@ class SqlAlchemyCommercialMasterRepository:
         *,
         billing_center_code: str | None = None,
         salesperson: str | None = None,
+        columns: CustomerColumnFilters | None = None,
     ) -> Page[Customer]:
-        """Page customers by text, NIT, channel, unit, group, C.O. de facturación (its code) and
-        salesperson (words of the name, in any order, accents ignored)."""
+        """Page customers by text, NIT, channel, unit, group, C.O. de facturación (its code),
+        salesperson (words of the name, in any order, accents ignored) and the column filters.
+        With ``nit_prefix``, the branches of that exact NIT come first."""
 
+        filters = columns or CustomerColumnFilters()
         conditions = []
         if query:
             if re.fullmatch(r"(?=.*\d)[\d\s.,\-]+", query):
                 # NITs in the warehouse have no check digit. Accept punctuation and
                 # an explicitly separated check digit without guessing bare digits.
-                base = re.sub(r"-\s*\d\s*$", "", query)
                 conditions.append(
-                    CustomerModel.nit.startswith(
-                        clean_nit(base) or clean_nit(query), autoescape=True
-                    )
+                    CustomerModel.nit.startswith(nit_search_prefix(query), autoescape=True)
                 )
             else:
                 # Names may omit a middle surname or arrive in another word order.
-                # Translate accents without requiring a PostgreSQL extension.
-                def plain(column):
-                    return func.translate(func.lower(column), "áéíóúüñ", "aeiouun")
-
-                for token in query.lower().translate(str.maketrans("áéíóúüñ", "aeiouun")).split():
-                    conditions.append(
-                        or_(
-                            plain(CustomerModel.legal_name).contains(token, autoescape=True),
-                            plain(CustomerModel.branch_name).contains(token, autoescape=True),
-                            plain(CustomerModel.business_group).contains(token, autoescape=True),
-                        )
-                    )
+                names = words_condition(
+                    query,
+                    CustomerModel.legal_name,
+                    CustomerModel.branch_name,
+                    CustomerModel.business_group,
+                )
+                if names is not None:
+                    conditions.append(names)
+        nit_prefix = nit_search_prefix(filters.nit_prefix)
+        if filters.nit_prefix:
+            # Text without a digit is no NIT: nothing starts with it.
+            conditions.append(
+                prefix_condition(CustomerModel.nit, nit_prefix) if nit_prefix else false()
+            )
+        for column, text in (
+            (CustomerModel.legal_name, filters.legal_name),
+            (CustomerModel.branch_name, filters.branch_name),
+            (CustomerModel.establishment_name, filters.establishment_name),
+        ):
+            if (condition := text_condition(column, text, "words")) is not None:
+                conditions.append(condition)
         if nit:
             conditions.append(CustomerModel.nit == nit)
         if channel:
@@ -582,24 +690,19 @@ class SqlAlchemyCommercialMasterRepository:
             conditions.append(CustomerModel.business_group == business_group)
         if billing_center_code:
             conditions.append(CustomerModel.billing_center_code == billing_center_code)
-        if salesperson:
-            seller = func.translate(
-                func.lower(CustomerModel.salesperson_name), "áéíóúüñ", "aeiouun"
-            )
-            for token in salesperson.lower().translate(str.maketrans("áéíóúüñ", "aeiouun")).split():
-                conditions.append(seller.contains(token, autoescape=True))
+        if (seller := words_condition(salesperson, CustomerModel.salesperson_name)) is not None:
+            conditions.append(seller)
         if is_active is not None:
             conditions.append(CustomerModel.is_active.is_(is_active))
-        select_rows = (
-            select(CustomerModel)
-            .where(*conditions)
-            .order_by(
-                CustomerModel.is_active.desc(),
-                CustomerModel.legal_name,
-                CustomerModel.nit,
-                CustomerModel.branch_id,
-            )
-        )
+        order = [
+            CustomerModel.is_active.desc(),
+            CustomerModel.legal_name,
+            CustomerModel.nit,
+            CustomerModel.branch_id,
+        ]
+        if nit_prefix:
+            order.insert(0, exact_first(CustomerModel.nit, nit_prefix))
+        select_rows = select(CustomerModel).where(*conditions).order_by(*order)
         count = select(func.count()).select_from(CustomerModel).where(*conditions)
         rows, total = await self._page(select_rows, count, page, size)
         return Page([_customer(row) for row in rows], total, page, size)
@@ -616,12 +719,24 @@ class SqlAlchemyCommercialMasterRepository:
         has_margin: bool | None = None,
         *,
         has_consumption_tax: bool | None = None,
+        columns: ProductColumnFilters | None = None,
     ) -> Page[Product]:
         """Page products by text/SKU, brand, categories (any of them), commercial supplier,
-        margin and liquor consumption tax, each with the name of its commercial supplier."""
+        margin, liquor consumption tax and the column filters, each with the name of its
+        commercial supplier. With the ``sku`` column filter, the product of that exact
+        reference comes first."""
 
+        filters = columns or ProductColumnFilters()
         # A service is not a product: the master never lists it (2026-12-18).
         conditions = [_NOT_A_SERVICE]
+        for column, text, mode in (
+            (ProductModel.sku, filters.sku, "prefix"),
+            (ProductModel.description, filters.description, "words"),
+            (ProductModel.supplier_sku, filters.supplier_sku, "prefix"),
+            (ProductModel.main_barcode, filters.barcode, "prefix"),
+        ):
+            if (condition := text_condition(column, text, mode)) is not None:
+                conditions.append(condition)
         if query:
             conditions.append(
                 or_(
@@ -646,12 +761,11 @@ class SqlAlchemyCommercialMasterRepository:
                 _PAYS_CONSUMPTION_TAX if has_consumption_tax else ~_PAYS_CONSUMPTION_TAX
             )
         offset, limit = _page_bounds(page, size)
+        order = [ProductModel.is_active.desc(), ProductModel.sku, ProductModel.id]
+        if filters.sku and filters.sku.strip():
+            order.insert(0, exact_first(ProductModel.sku, filters.sku.strip()))
         select_rows = (
-            _with_supplier_name()
-            .where(*conditions)
-            .order_by(ProductModel.is_active.desc(), ProductModel.sku, ProductModel.id)
-            .offset(offset)
-            .limit(limit)
+            _with_supplier_name().where(*conditions).order_by(*order).offset(offset).limit(limit)
         )
         count = select(func.count()).select_from(ProductModel).where(*conditions)
         async with self.database.session_factory() as session:

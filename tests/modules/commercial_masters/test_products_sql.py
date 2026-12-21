@@ -8,7 +8,10 @@ from uuid import uuid4
 
 from sqlalchemy.dialects import postgresql
 
-from app.modules.commercial_masters.domain.entities import ProductSupplierOption
+from app.modules.commercial_masters.domain.entities import (
+    ProductColumnFilters,
+    ProductSupplierOption,
+)
 from app.modules.commercial_masters.infrastructure.models import ProductModel
 from app.modules.commercial_masters.infrastructure.repository import (
     SqlAlchemyCommercialMasterRepository,
@@ -163,6 +166,75 @@ async def test_the_master_never_lists_a_service() -> None:
     for query in (count, page, categories):
         assert service in query
     assert "products.category IS NULL OR" in page
+
+
+async def test_the_column_filters_of_the_header_reach_the_sql() -> None:
+    database = _Database()
+    repo = SqlAlchemyCommercialMasterRepository(database)
+
+    await repo.list_products(
+        None,
+        None,
+        None,
+        None,
+        None,
+        1,
+        50,
+        columns=ProductColumnFilters(
+            sku="117", description="Aceite Girasol", supplier_sku="k12", barcode="770_"
+        ),
+    )
+
+    count, page = (_sql(statement).replace("%%", "%") for statement in database.statements)
+    folded = "translate(lower(products.description), 'áéíóúüñ', 'aeiouun')"
+    for query in (count, page):
+        assert "products.sku ILIKE '117' || '%' ESCAPE '/'" in query
+        assert f"{folded} LIKE '%' || 'aceite' || '%' ESCAPE '/'" in query
+        assert f"{folded} LIKE '%' || 'girasol' || '%' ESCAPE '/'" in query
+        assert "products.supplier_sku ILIKE 'k12' || '%' ESCAPE '/'" in query
+        # A wildcard typed in the filter is taken literally.
+        assert "products.main_barcode ILIKE '770/_' || '%' ESCAPE '/'" in query
+        # The column filters do not search the description with q's operator.
+        assert "products.description ILIKE" not in query
+    assert (
+        "ORDER BY CASE WHEN (lower(products.sku) = '117') THEN 0 ELSE 1 END, "
+        "products.is_active DESC, products.sku, products.id"
+    ) in page
+
+
+async def test_without_the_sku_filter_the_order_and_q_stay_as_before() -> None:
+    database = _Database()
+    repo = SqlAlchemyCommercialMasterRepository(database)
+
+    await repo.list_products("1000", "COLOMBINA", None, None, None, 1, 50)
+    await repo.list_products(
+        "1000", None, None, None, None, 1, 50, columns=ProductColumnFilters(description="aceite")
+    )
+
+    _, page, _, described = (
+        _sql(statement).replace("%%", "%") for statement in database.statements
+    )
+    assert (
+        "products.sku = '1000' OR (products.description ILIKE '%' || '1000' || '%' ESCAPE '/')"
+    ) in page
+    assert "products.brand = 'COLOMBINA'" in page
+    for query in (page, described):
+        assert "CASE WHEN" not in query
+        assert "ORDER BY products.is_active DESC, products.sku, products.id" in query
+    assert "products.sku = '1000' OR" in described and "'aceite'" in described
+
+
+async def test_blank_column_filters_add_nothing() -> None:
+    database = _Database()
+    repo = SqlAlchemyCommercialMasterRepository(database)
+
+    await repo.list_products(None, None, None, None, None, 1, 50)
+    await repo.list_products(
+        None, None, None, None, None, 1, 50, columns=ProductColumnFilters(sku="", description=" ")
+    )
+
+    plain, _, blank, _ = map(_sql, database.statements)
+    assert plain == blank
 
 
 def test_the_salsamentarias_margin_column_is_gone() -> None:

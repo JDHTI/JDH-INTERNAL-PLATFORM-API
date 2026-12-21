@@ -26,6 +26,52 @@ no se ofrecen otras vistas del DWH.
 - **Producción al publicar:** BI y Abastecimiento tienen «todos», así que Abastecimiento pasa a ver
   los cuatro (antes la UI le mostraba solo Productos). Comercial tiene `["productos"]`.
 
+## Filtros por columna (2026-12-21)
+
+Cada maestro general se filtra desde el encabezado de su tabla, una columna a la vez. Contrato:
+[`docs/contracts/masters-header-filters.md`](contracts/masters-header-filters.md).
+
+- **Modos.** `prefix`: el valor empieza por el texto. `words`: cada palabra del texto está en la
+  columna, en cualquier orden, sin importar tildes ni ñ. Ninguno distingue mayúsculas, y `%` y `_`
+  se toman como texto.
+- **Limpieza.** Como `q`: se recorta y se colapsan los espacios; vacío es «sin filtro». Máximo 100
+  caracteres (`nit_prefix`, 20); más da 422.
+- **Combinación.** Todos los filtros van con Y entre sí y con `q`, `is_active`, los desplegables y
+  los booleanos.
+- **Orden.** Con un filtro de código (`sku`, `code`, `nit_prefix`) la fila igual al texto va
+  primero; después, el orden de siempre del listado. Sin esos filtros el orden no cambia.
+- **`q` no cambia.** Lo usan el cotizador, los selectores compartidos y PQRSF; la pantalla del
+  maestro deja de enviarlo.
+- **Dónde está.** Las condiciones salen de `app/infrastructure/text_filters.py`, reutilizable en
+  otros módulos (`text_condition(columna, texto, modo)` y `exact_first(columna, texto)`).
+
+| Listado | Parámetro | Columna | Modo |
+| --- | --- | --- | --- |
+| `GET /commercial/products` | `sku` | `sku` | `prefix`, exacto primero |
+| | `description` | `description` | `words` |
+| | `supplier_sku` | `supplier_sku` | `prefix` |
+| | `barcode` | `main_barcode` | `prefix` |
+| `GET /commercial/customers` | `nit_prefix` | `nit` | `prefix` normalizado, exacto primero |
+| | `legal_name` | `legal_name` | `words` |
+| | `branch_name` | `branch_name` | `words` |
+| | `establishment_name` | `establishment_name` | `words` |
+| | `salesperson` (ya existía) | `salesperson_name` | `words` |
+| `GET /commercial/suppliers` | `code` | `code` | `prefix`, exacto primero |
+| | `name` | `name` | `words` |
+| | `nit_prefix` | `commercial_supplier_nits.nit` (con `EXISTS`) | `prefix` normalizado, exacto primero |
+| `GET /commercial/legal-suppliers` | `nit_prefix` | `nit` | `prefix` normalizado, exacto primero |
+| | `legal_name` | `legal_name` | `words` |
+
+- **`nit_prefix`.** Se normaliza como el NIT que se escribe en `q` de clientes: sin puntos ni
+  espacios, y sin el dígito de verificación cuando viene separado por guion (`800.116.299-1` →
+  `800116299`). Un texto sin dígitos no es un NIT: no devuelve filas. `nit` (igual) no cambia.
+  En proveedores comerciales busca entre sus NIT sugeridos y confirmados; si se combina con
+  `code`, va primero el código exacto y después el NIT exacto.
+- **NIT de los proveedores comerciales en el listado.** `GET /commercial/suppliers` trae los
+  `nits` de cada proveedor de la página, como el detalle: el principal primero, después por
+  productos vinculados. Se leen en una sola consulta para toda la página. Antes venían vacíos y
+  la columna NIT del maestro no mostraba nada.
+
 ## Vistas del DWH (`/masters`, administración de TI)
 
 La plataforma lee cada vista declarada **en vivo** del DWH. No copia los registros. Módulo:

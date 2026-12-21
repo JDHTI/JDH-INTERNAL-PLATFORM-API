@@ -30,6 +30,22 @@ def clean_nit(value: object) -> str | None:
     return digits or None
 
 
+_CHECK_DIGIT_SUFFIX = re.compile(r"-\s*\d\s*$")
+
+
+def nit_search_prefix(value: str | None) -> str | None:
+    """The digits of a NIT typed to search by its start, or ``None`` when it has none.
+
+    Dots and spaces are dropped, and so is a check digit separated by a dash
+    (``800.116.299-1`` → ``800116299``): the warehouse stores NITs without it. Bare digits are
+    kept as typed, without guessing a check digit.
+    """
+
+    if not value:
+        return None
+    return clean_nit(_CHECK_DIGIT_SUFFIX.sub("", value)) or clean_nit(value)
+
+
 _DV_WEIGHTS = (3, 7, 13, 17, 19, 23, 29, 37, 41, 43, 47, 53, 59, 67, 71)
 
 
@@ -78,6 +94,22 @@ class CommercialSupplier:
 
 
 @dataclass(frozen=True)
+class CommercialSupplierColumnFilters:
+    """The commercial supplier master's filters by column, typed in the table header
+    (2026-12-21).
+
+    ``None`` is no filter. ``code`` is the start of the code (the exact code comes first),
+    ``name`` every word in any order (accents ignored) and ``nit_prefix`` the start of one of
+    its NITs (normalized with :func:`nit_search_prefix`; a supplier with that exact NIT comes
+    first).
+    """
+
+    code: str | None = None
+    name: str | None = None
+    nit_prefix: str | None = None
+
+
+@dataclass(frozen=True)
 class LegalSupplier:
     """Legal supplier by branch."""
 
@@ -93,6 +125,19 @@ class LegalSupplier:
     state: str | None
     branch_state: str | None
     is_active: bool
+
+
+@dataclass(frozen=True)
+class LegalSupplierColumnFilters:
+    """The legal supplier master's filters by column, typed in the table header (2026-12-21).
+
+    ``None`` is no filter. ``nit_prefix`` is the start of the NIT (normalized with
+    :func:`nit_search_prefix`; the exact NIT comes first), ``legal_name`` every word in any
+    order (accents ignored).
+    """
+
+    nit_prefix: str | None = None
+    legal_name: str | None = None
 
 
 @dataclass(frozen=True)
@@ -116,6 +161,21 @@ class Customer:
     state: str | None
     branch_state: str | None
     is_active: bool
+
+
+@dataclass(frozen=True)
+class CustomerColumnFilters:
+    """The customer master's filters by column, typed in the table header (2026-12-21).
+
+    ``None`` is no filter. ``nit_prefix`` is the start of the NIT (normalized with
+    :func:`nit_search_prefix`; the exact NIT comes first); the names are every word in any
+    order, accents ignored. The salesperson column uses the ``salesperson`` filter.
+    """
+
+    nit_prefix: str | None = None
+    legal_name: str | None = None
+    branch_name: str | None = None
+    establishment_name: str | None = None
 
 
 @dataclass(frozen=True)
@@ -177,6 +237,21 @@ class Product:
     sales_vat_pct: Decimal | None = None
     # Name of the commercial supplier of ``commercial_supplier_code``; ``None`` when unknown.
     commercial_supplier_name: str | None = None
+
+
+@dataclass(frozen=True)
+class ProductColumnFilters:
+    """The product master's filters by column, typed in the table header (2026-12-21).
+
+    ``None`` is no filter. ``sku``, ``supplier_sku`` and ``barcode`` (``main_barcode``) are the
+    start of the value, ``description`` every word in any order (accents ignored). With
+    ``sku`` the product whose reference is that text comes first.
+    """
+
+    sku: str | None = None
+    description: str | None = None
+    supplier_sku: str | None = None
+    barcode: str | None = None
 
 
 @dataclass(frozen=True)

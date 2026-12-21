@@ -37,7 +37,13 @@ from app.modules.commercial_masters.application.siesa_loads import (
     MAX_PAGE_SIZE as SIESA_LOADS_MAX_PAGE,
 )
 from app.modules.commercial_masters.application.siesa_loads import Selection, SiesaLoadService
-from app.modules.commercial_masters.domain.entities import Product
+from app.modules.commercial_masters.domain.entities import (
+    CommercialSupplierColumnFilters,
+    CustomerColumnFilters,
+    LegalSupplierColumnFilters,
+    Product,
+    ProductColumnFilters,
+)
 from app.modules.commercial_masters.domain.increase_notice import (
     MAX_REFERENCES as MAX_ANALYSIS_REFERENCES,
 )
@@ -464,14 +470,39 @@ _SIZE = Query(default=50, ge=1, le=MAX_PAGE_SIZE)
 async def list_commercial_suppliers(
     q: str | None = _QUERY,
     is_active: bool | None = None,
+    code: str | None = Query(
+        default=None,
+        max_length=100,
+        description="Code that starts with this text; the exact code comes first",
+    ),
+    name: str | None = Query(
+        default=None, max_length=100, description="Every word in the name, any order"
+    ),
+    nit_prefix: str | None = Query(
+        default=None,
+        max_length=20,
+        description="One of its NITs starts with these digits (dots and a dashed check digit "
+        "dropped); a supplier with that exact NIT comes first",
+    ),
     page: int = _PAGE,
     size: int = _SIZE,
     _: Principal = _principal,
     service: CommercialMasterService = _service,
 ) -> PageResponse[CommercialSupplierResponse]:
-    """Search commercial suppliers (ERP supplier codes) by code or name."""
+    """Search commercial suppliers (ERP supplier codes) by code or name.
 
-    result = await service.list_commercial_suppliers(q, is_active, page, size)
+    The column filters of the table header (2026-12-21) are ``code`` (the code starts with the
+    text; the exact one comes first), ``name`` (every word, any order, accents ignored) and
+    ``nit_prefix`` (one of its NITs in ``commercial_supplier_nits`` starts with the digits).
+    Every filter is combined with the others (and); ``q`` keeps its meaning."""
+
+    result = await service.list_commercial_suppliers(
+        q,
+        is_active,
+        page,
+        size,
+        columns=CommercialSupplierColumnFilters(code=code, name=name, nit_prefix=nit_prefix),
+    )
     return PageResponse(
         items=[
             CommercialSupplierResponse.model_validate(item, from_attributes=True)
@@ -534,14 +565,35 @@ async def list_legal_suppliers(
     q: str | None = _QUERY,
     nit: str | None = Query(default=None, max_length=20),
     is_active: bool | None = None,
+    nit_prefix: str | None = Query(
+        default=None,
+        max_length=20,
+        description="NIT that starts with these digits (dots and a dashed check digit dropped); "
+        "the exact NIT comes first",
+    ),
+    legal_name: str | None = Query(
+        default=None, max_length=100, description="Every word in the legal name, any order"
+    ),
     page: int = _PAGE,
     size: int = _SIZE,
     _: Principal = _principal,
     service: CommercialMasterService = _service,
 ) -> PageResponse[LegalSupplierResponse]:
-    """Search legal suppliers by name or NIT; active ones come first."""
+    """Search legal suppliers by name or NIT; active ones come first.
 
-    result = await service.list_legal_suppliers(q, nit, is_active, page, size)
+    The column filters of the table header (2026-12-21) are ``nit_prefix`` (the NIT starts with
+    the digits; the branches of that exact NIT come first) and ``legal_name`` (every word, any
+    order, accents ignored). Every filter is combined with the others (and). ``q`` (text in the
+    legal name) and ``nit`` (the exact NIT) keep their meaning."""
+
+    result = await service.list_legal_suppliers(
+        q,
+        nit,
+        is_active,
+        page,
+        size,
+        columns=LegalSupplierColumnFilters(nit_prefix=nit_prefix, legal_name=legal_name),
+    )
     return PageResponse(
         items=[
             LegalSupplierResponse.model_validate(item, from_attributes=True)
@@ -569,6 +621,21 @@ async def list_customers(
     salesperson: str | None = Query(
         default=None, max_length=150, description="Words of the salesperson's name, any order"
     ),
+    nit_prefix: str | None = Query(
+        default=None,
+        max_length=20,
+        description="NIT that starts with these digits (dots and a dashed check digit dropped); "
+        "the exact NIT comes first",
+    ),
+    legal_name: str | None = Query(
+        default=None, max_length=100, description="Every word in the legal name, any order"
+    ),
+    branch_name: str | None = Query(
+        default=None, max_length=100, description="Every word in the branch name, any order"
+    ),
+    establishment_name: str | None = Query(
+        default=None, max_length=100, description="Every word in the establishment, any order"
+    ),
     is_active: bool | None = None,
     page: int = _PAGE,
     size: int = _SIZE,
@@ -576,7 +643,13 @@ async def list_customers(
     service: CommercialMasterService = _service,
 ) -> PageResponse[CustomerResponse]:
     """Search customers by name or NIT, channel, unit, group, C.O. de facturación, salesperson
-    and active flag; active ones first."""
+    and active flag; active ones first.
+
+    The column filters of the table header (2026-12-21) are ``nit_prefix`` (the NIT starts with
+    the digits; the branches of that exact NIT come first), and ``legal_name``,
+    ``branch_name``, ``establishment_name`` and ``salesperson`` (every word, any order, accents
+    ignored). Every filter is combined with the others (and). ``q`` and ``nit`` (the exact NIT)
+    keep their meaning."""
 
     result = await service.list_customers(
         q,
@@ -589,6 +662,12 @@ async def list_customers(
         size,
         billing_center_code=billing_center_code,
         salesperson=salesperson,
+        columns=CustomerColumnFilters(
+            nit_prefix=nit_prefix,
+            legal_name=legal_name,
+            branch_name=branch_name,
+            establishment_name=establishment_name,
+        ),
     )
     return PageResponse(
         items=[
@@ -620,6 +699,22 @@ async def list_products(
         description="Only products that pay (true) or do not pay (false) the liquor consumption "
         "tax: Nacional or Costa above 0",
     ),
+    sku: str | None = Query(
+        default=None,
+        max_length=100,
+        description="Reference (SKU) that starts with this text; the exact one comes first",
+    ),
+    description: str | None = Query(
+        default=None,
+        max_length=100,
+        description="Every word in the description, any order, case and accents ignored",
+    ),
+    supplier_sku: str | None = Query(
+        default=None, max_length=100, description="Supplier SKU that starts with this text"
+    ),
+    barcode: str | None = Query(
+        default=None, max_length=100, description="Main barcode (EAN) that starts with this text"
+    ),
     page: int = _PAGE,
     size: int = _SIZE,
     _: Principal = _principal,
@@ -631,8 +726,14 @@ async def list_products(
     ``/products/options``; ``category`` may repeat (any of them). Without ``has_margin`` every
     product comes, with or without a margin.
 
-    Active products come first, then the inactive ones. Without ``productos-margenes``
-    (2026-12-04) the margins and the liquor tax come empty and their filters are ignored.
+    The column filters of the table header (2026-12-21) are ``sku``, ``supplier_sku`` and
+    ``barcode`` (the value starts with the text) and ``description`` (every word, any order,
+    accents ignored). Every filter is combined with the others (and). ``q`` keeps its meaning:
+    the exact SKU or text in the description.
+
+    Active products come first, then the inactive ones; with ``sku``, the product of that exact
+    reference comes before them. Without ``productos-margenes`` (2026-12-04) the margins and
+    the liquor tax come empty and their filters are ignored.
     """
 
     if not sees_margins:
@@ -647,6 +748,9 @@ async def list_products(
         size,
         has_margin,
         has_consumption_tax=has_consumption_tax,
+        columns=ProductColumnFilters(
+            sku=sku, description=description, supplier_sku=supplier_sku, barcode=barcode
+        ),
     )
     return PageResponse(
         items=[_product(item, sees_margins) for item in result.items],
