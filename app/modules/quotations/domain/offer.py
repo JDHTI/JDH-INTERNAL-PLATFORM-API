@@ -52,12 +52,18 @@ def pesos(value: Decimal) -> Decimal:
 def offer_price(line: QuotationLine) -> Decimal | None:
     """The price the customer is offered: the new price, else the last one it paid.
 
-    A local product has no last price: only its new price.
+    A local product has no last price: only its new price. A new reference with neither
+    goes at its optimal price, else its minimum (:func:`fallback_price`, 2026-12-18): an
+    added product is never lost from the offer.
     """
 
     if line.is_local:
         return line.new_price
-    return line.new_price if line.new_price is not None else line.last_price
+    if line.new_price is not None:
+        return line.new_price
+    if line.last_price is not None:
+        return line.last_price
+    return fallback_price(line)
 
 
 def in_offer(line: QuotationLine, scope: str, *, quantities: bool = False) -> bool:
@@ -73,22 +79,27 @@ def in_offer(line: QuotationLine, scope: str, *, quantities: bool = False) -> bo
         return offer_price(line) is not None
     if quantities and line.quantity is not None and line.quantity > ZERO:
         return offer_price(line) is not None
-    return line.new_price is not None
+    if line.new_price is not None:
+        return True
+    # A new reference nobody priced goes at its optimal price (never lost, 2026-12-18).
+    return is_unpriced(line) and fallback_price(line) is not None
 
 
 def unpriced(lines: Sequence[QuotationLine]) -> list[QuotationLine]:
-    """Active SIESA references with no new price that the customer never bought: with no
-    price at all, the offer leaves them out (2026-12-18). Before the files are downloaded the
-    advisor gives them the optimal price or corrects them."""
+    """Active SIESA references with no new price that the customer never bought
+    (2026-12-18). Before the files are downloaded the advisor confirms they go at their
+    optimal price (:func:`fallback_price`) or corrects them; the offer carries them at that
+    price either way, and asking for the list saves it."""
 
-    return [
-        line
-        for line in lines
-        if line.is_active
-        and not line.is_local
-        and line.new_price is None
-        and line.last_price is None
-    ]
+    return [line for line in lines if is_unpriced(line)]
+
+
+def is_unpriced(line: QuotationLine) -> bool:
+    """An active SIESA reference with no new price that the customer never bought."""
+
+    return (
+        line.is_active and not line.is_local and line.new_price is None and line.last_price is None
+    )
 
 
 def fallback_price(line: QuotationLine) -> Decimal | None:
