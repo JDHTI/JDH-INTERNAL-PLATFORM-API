@@ -56,7 +56,9 @@ _principal = Depends(get_current_principal)
 _SINCE = Query(default=None, description="First day (YYYY-MM-DD)")
 _UNTIL = Query(default=None, description="Last day (YYYY-MM-DD)")
 _STATUS = Query(default=None, alias="status")
-_OPTIONAL = Query(default=None)
+# Never share one ``Query()`` between parameters: FastAPI writes the type of a parameter on its
+# ``Query`` object, so the one ``reason_id`` and ``kind`` shared validated the reason as a kind
+# and filtering the novelties by a reason answered 422 (2026-12-21).
 
 EntryStatus = Literal["ok", "novedad", "sin_cotizacion"]
 EntrySort = Literal["date", "difference", "difference_pct", "amount", "sku", "supplier"]
@@ -577,7 +579,7 @@ async def entries(
     ),
     co: str | None = Query(default=None, max_length=10),
     warehouse: str | None = Query(default=None, max_length=20),
-    reason_id: UUID | None = _OPTIONAL,
+    reason_id: UUID | None = None,
     sort: EntrySort = "date",
     order: Order = "desc",
     page: int = Query(default=1, ge=1),
@@ -710,8 +712,8 @@ async def novelties(
     supplier: str | None = Query(default=None, max_length=20),
     co: str | None = Query(default=None, max_length=10),
     warehouse: str | None = Query(default=None, max_length=20),
-    reason_id: UUID | None = _OPTIONAL,
-    kind: NoveltyKind | None = _OPTIONAL,
+    reason_id: UUID | None = None,
+    kind: NoveltyKind | None = None,
     q: str | None = Query(default=None, max_length=120),
     sort: NoveltySort = "date",
     order: Order = "desc",
