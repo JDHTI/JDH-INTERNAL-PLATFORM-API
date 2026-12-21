@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 import re
 from collections import Counter
 from collections.abc import Sequence
@@ -37,10 +38,13 @@ from app.modules.order_validation.domain.ports import (
     Calendar,
     InventorySource,
     ManagerPolicy,
+    NegotiationSource,
     OrderFileReader,
     SellerTeamSource,
     SettlementSource,
 )
+
+logger = logging.getLogger(__name__)
 
 MAX_PAGE_SIZE = 200
 MAX_NOTE_LENGTH = 500
@@ -176,6 +180,7 @@ class OrderValidationService:
         inventory: InventorySource | None = None,
         settlements: SettlementSource | None = None,
         seller_teams: SellerTeamSource | None = None,
+        negotiation: NegotiationSource | None = None,
     ) -> None:
         """Create the service.
 
@@ -197,6 +202,9 @@ class OrderValidationService:
                 Without it every supplier counts in full, as before.
             seller_teams (SellerTeamSource | None): The sales team of each salesperson, for the
                 team filter (2026-12-16). Without it the file has no teams.
+            negotiation (NegotiationSource | None): «Umbral de negociación» of Ajuste de
+                criterios (2026-12-21): a line that far under its target is ready at once.
+                Without it, or when it does not answer, lines need their whole target.
         """
 
         self.repository = repository
@@ -210,6 +218,18 @@ class OrderValidationService:
         self.inventory = inventory
         self.settlements = settlements
         self.seller_teams = seller_teams
+        self.negotiation = negotiation
+
+    async def _negotiation(self) -> Decimal:
+        """The negotiation threshold in force; 0 (the whole target) when it cannot be read."""
+
+        if self.negotiation is None:
+            return Decimal(0)
+        try:
+            return await self.negotiation.negotiation_threshold()
+        except Exception as exc:  # noqa: BLE001 - the validation goes on with the whole target
+            logger.warning("order validation: negotiation threshold not read: %s", exc)
+            return Decimal(0)
 
     async def _teams_of(self, orders: Sequence[OrderView], wanted: bool) -> dict[str, str]:
         """The team of each order of the file, by document. The teams are a filter: when the
@@ -281,6 +301,7 @@ class OrderValidationService:
         products = await self.agreements.products(skus)
         customers = await self.agreements.customers(nits)
         full = await self.settlements.full_support_suppliers() if self.settlements else None
+        negotiation = await self._negotiation()
         today = self.calendar.today()
         return [
             rules.decide(
@@ -291,6 +312,7 @@ class OrderValidationService:
                 today,
                 stock.get(key) if (key := rules.inventory_key(line)) else None,
                 full_support=full is None or (line.supplier_code or "") in full,
+                negotiation=negotiation,
             )
             for line in lines
         ]

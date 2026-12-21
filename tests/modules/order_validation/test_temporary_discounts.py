@@ -33,15 +33,40 @@ def decide(today: date, supports=(ACTIVITY,), **values) -> LineResult:
     return rules.decide(line(**values), list(supports), None, OPTIMAL, today)
 
 
-def test_an_activity_that_ended_before_the_validation_holds_the_discounted_line() -> None:
+# An activity that has not started yet on the validation day.
+LATER = agreement(
+    kind="actividad_temporal",
+    calc_method="pct_precio_lista",
+    supplier_value=D("0.10"),
+    product_sku="18294",
+    valid_from=date(2026, 12, 20),
+    valid_to=date(2026, 12, 31),
+)
+
+
+def test_an_activity_that_ended_leaves_a_normal_product_with_its_discount_marked() -> None:
+    """BI, 2026-12-21: once the activity ended the reference is a normal product. A discount in
+    the order is the customer's; the line is judged by its own margin and the discount is
+    marked as coming after an expired activity."""
+
+    discounted = line(order_date=ORDER_DAY, discount_pct=D("0.10"), margin_pct=D("0.20"))
+
+    result = rules.decide(discounted, [ACTIVITY], None, OPTIMAL, NEXT_DAY)
+
+    assert result.status == "listo_para_liberar"
+    assert result.reason == "cumple_margen_lista"
+    assert result.expired_activity is True
+    assert rules.discount_source(discounted, result) == "actividad_vencida"
+
+
+def test_an_ended_activity_is_not_a_support_out_of_date() -> None:
     result = decide(NEXT_DAY, discount_pct=D("0.10"))
 
+    # Below its margin it is pending as any product without a support, never «fuera de
+    # vigencia» nor «descuento mal montado».
     assert result.status == "pendiente_validacion"
-    assert result.reason == "descuento_mal_montado"
-    assert "rigió del 03/12/2026 al 14/12/2026" in result.detail
-    assert "10,00 % de descuento" in result.detail
-    # Nothing recomposes the line: it counts with the file's margin.
-    assert result.support_id is None
+    assert result.reason == "sin_acuerdo"
+    assert result.support_id is None and result.expired_activity is True
     assert result.effective_margin_pct == D("0.103785")
 
 
@@ -56,6 +81,7 @@ def test_an_expired_activity_without_a_discount_holds_nothing() -> None:
     result = decide(NEXT_DAY, margin_pct=D("0.20"))
 
     assert result.reason == "cumple_margen_lista"
+    assert rules.discount_source(line(margin_pct=D("0.20")), result) is None
 
 
 def test_a_discount_without_temporary_activities_is_the_customers() -> None:
@@ -99,15 +125,17 @@ def test_an_activity_of_another_reference_does_not_hold_the_line() -> None:
 
 
 def test_an_activity_not_started_yet_holds_the_discounted_line() -> None:
-    later = agreement(
-        kind="actividad_temporal",
-        supplier_value=D("0.10"),
-        product_sku="18294",
-        valid_from=date(2026, 12, 20),
-        valid_to=date(2026, 12, 31),
-    )
+    result = decide(NEXT_DAY, supports=(LATER,), discount_pct=D("0.10"))
 
-    result = decide(NEXT_DAY, supports=(later,), discount_pct=D("0.10"))
+    assert result.reason == "descuento_mal_montado"
+    assert "rige del 20/12/2026 al 31/12/2026" in result.detail
+    assert "10,00 % de descuento" in result.detail
+    # Nothing recomposes the line: it counts with the file's margin.
+    assert result.support_id is None and result.expired_activity is False
+
+
+def test_an_ended_activity_next_to_one_not_started_still_holds_the_discount() -> None:
+    result = decide(NEXT_DAY, supports=(ACTIVITY, LATER), discount_pct=D("0.10"))
 
     assert result.reason == "descuento_mal_montado"
     assert "rige del 20/12/2026 al 31/12/2026" in result.detail
@@ -116,15 +144,23 @@ def test_an_activity_not_started_yet_holds_the_discounted_line() -> None:
 def test_another_support_that_complies_does_not_release_a_badly_set_discount() -> None:
     tactical = agreement(supplier_value=D("0.30"), target_margin_pct=D("0.14"))
 
-    result = decide(NEXT_DAY, supports=(ACTIVITY, tactical), discount_pct=D("0.10"))
+    result = decide(NEXT_DAY, supports=(LATER, tactical), discount_pct=D("0.10"))
 
     assert result.reason == "descuento_mal_montado"
     assert rules.discount_source(line(discount_pct=D("0.10")), result) == "mal_montado"
 
 
+def test_another_support_releases_a_line_whose_activity_ended() -> None:
+    tactical = agreement(supplier_value=D("0.30"), target_margin_pct=D("0.14"))
+
+    result = decide(NEXT_DAY, supports=(ACTIVITY, tactical), discount_pct=D("0.10"))
+
+    assert result.reason == "cumple_con_apoyo" and result.support_id == tactical.id
+
+
 def test_the_order_margin_does_not_release_a_badly_set_discount() -> None:
     held = line(order_date=ORDER_DAY, discount_pct=D("0.10"), margin_pct=D("0.103785"))
-    result = rules.decide(held, [ACTIVITY], None, OPTIMAL, NEXT_DAY)
+    result = rules.decide(held, [LATER], None, OPTIMAL, NEXT_DAY)
 
     assert rules.release_basis([(held, result)], False, D("0.20")) is None
 

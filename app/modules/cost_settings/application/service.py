@@ -167,6 +167,12 @@ class CostSettingsService:
 
         return (await self.current()).quote_rules(center)
 
+    async def negotiation_threshold(self) -> Decimal:
+        """The negotiation threshold in force (0.01 is 1 point): the order validator releases a
+        line that far under its target at once, as the quoter (2026-12-21)."""
+
+        return (await self.current()).value(THRESHOLD)
+
     async def threshold_and_factors(self) -> tuple[Decimal, dict[str, Decimal]]:
         """The negotiation threshold and the cost factor of each list family in force."""
 

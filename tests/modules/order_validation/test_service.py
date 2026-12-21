@@ -77,6 +77,34 @@ async def test_a_support_counts_by_price_not_by_the_discount_field(
     assert order.margin_pct is not None and order.margin_pct > order.file_margin_pct
 
 
+async def test_the_negotiation_threshold_comes_from_ajuste_de_criterios(
+    service, source, manager
+) -> None:
+    """2026-12-21: two of the report's lines are at 10 % (the third at 5 %); with a 10,5 %
+    target they pass at once with 1 point of negotiation, and need the whole target when it
+    cannot be read."""
+
+    class Negotiation:
+        def __init__(self, value: Decimal | None) -> None:
+            self.value = value
+
+        async def negotiation_threshold(self) -> Decimal:
+            if self.value is None:
+                raise RuntimeError("cost settings down")
+            return self.value
+
+    for sku in ("18294", "28703", "1128"):
+        source.catalog[sku] = ProductInfo(sku, {"margin_list": D("0.105")})
+
+    service.negotiation = Negotiation(D("0.01"))
+    with_threshold = await service.upload(manager, "Pedidos Retenidos.xlsx", report())
+    service.negotiation = Negotiation(None)
+    without = await service.upload(manager, "Pedidos Retenidos.xlsx", report())
+
+    assert with_threshold.ready_line_count == 2 and with_threshold.ready_order_count == 1
+    assert without.ready_line_count == 0
+
+
 async def test_orders_group_lines_and_filter(service, source, manager) -> None:
     source.items.append(agreement(supplier_value=D("0.05"), target_margin_pct=D("0.14")))
     batch = await service.upload(manager, "p.xlsx", report())

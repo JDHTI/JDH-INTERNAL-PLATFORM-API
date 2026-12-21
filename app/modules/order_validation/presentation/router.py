@@ -62,7 +62,7 @@ ReleaseBasis = Literal["lineas", "margen", "umbral_item", "tolerancia", "manual"
 # Where the file's threshold acts (2026-12-16), one or the other.
 ThresholdScope = Literal["pedido", "item"]
 _TRY_SCOPE = Query(default=None, description="Try the threshold on the order or on each line")
-DiscountSource = Literal["actividad_temporal", "cliente", "mal_montado"]
+DiscountSource = Literal["actividad_temporal", "cliente", "mal_montado", "actividad_vencida"]
 AlertCode = Literal["margen_100", "bajo_objetivo", "falta_impuesto_licor", "costo_distinto"]
 # The Salsamentarias margin was removed on 2026-11-23 (those customers use Mayoristas).
 MarginBasis = Literal["lista", "mayoristas", "masivo_food", "market"]
@@ -161,8 +161,10 @@ class LineResponse(BaseModel):
     discount_source: DiscountSource | None = Field(
         default=None,
         description="Where the line's discount comes from: a temporary activity in force on the "
-        "validation day, the customer (the reference has no temporary activity in the master) or "
-        "badly set (its activity is not in force; the line is held). Null without a discount",
+        "validation day, the customer (the reference has no temporary activity in the master), "
+        "badly set (its activity has not started; the line is held) or actividad_vencida (its "
+        "activity ended before the validation: the line is a normal product and the discount is "
+        "only marked, 2026-12-21). Null without a discount",
     )
     inventory_cost: Decimal | None = Field(
         default=None,

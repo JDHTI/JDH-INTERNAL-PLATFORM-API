@@ -93,10 +93,27 @@ BADLY_SET_DISCOUNT = "descuento_mal_montado"
 DISCOUNT_ACTIVITY = "actividad_temporal"
 DISCOUNT_CUSTOMER = "cliente"
 DISCOUNT_BADLY_SET = "mal_montado"
+# A discount on a reference whose temporary activity ended before the validation (2026-12-21).
+DISCOUNT_EXPIRED_ACTIVITY = "actividad_vencida"
 
 
 def _temporary(agreement: Agreement) -> bool:
     return agreement.kind == TEMPORARY_ACTIVITY
+
+
+def expired_activity(
+    agreement: Agreement, line: OrderLine, customer: CustomerScope | None, today: date
+) -> bool:
+    """A temporary activity that would cover the line but ended before ``today``, the day of
+    the validation (BI, 2026-12-21). Once it ended the reference is a normal product: the
+    activity is neither a support out of date nor a reason to hold a discount."""
+
+    return (
+        _temporary(agreement)
+        and agreement.valid_to is not None
+        and agreement.valid_to < today
+        and scope_of(agreement, line, customer, today) == OUT_OF_DATE
+    )
 
 
 def _day(value: date | None) -> str:
@@ -111,7 +128,8 @@ def badly_set_discount(
     SIESA carries a temporary activity as a discount at the foot of the invoice. When the line
     carries a discount and its reference has temporary activities for it (``scopes``: each
     support with :func:`scope_of` on ``today``, the day of the validation), one must be in
-    force. If none is, the latest one tells why: it ended, or it has not started.
+    force. If none is, the latest one tells why: it has not started. An activity that ended
+    never reaches here (:func:`expired_activity`, 2026-12-21): the line is a normal product.
     """
 
     if not line.discount_pct or line.discount_pct <= ZERO:
@@ -132,8 +150,10 @@ def badly_set_discount(
 
 
 def discount_source(line: OrderLine, result: LineResult) -> str | None:
-    """Where a line's discount comes from: a temporary activity in force, the customer (no
-    activity in the master) or badly set (the activity is not in force). ``None`` without one."""
+    """Where a line's discount comes from: a temporary activity in force, badly set (an
+    activity that has not started), after an activity that ended (the line is a normal
+    product, the discount is only marked) or the customer (no activity in the master).
+    ``None`` without one."""
 
     if not line.discount_pct or line.discount_pct <= ZERO:
         return None
@@ -141,6 +161,8 @@ def discount_source(line: OrderLine, result: LineResult) -> str | None:
         return DISCOUNT_BADLY_SET
     if any(item.kind == TEMPORARY_ACTIVITY for item in result.checks):
         return DISCOUNT_ACTIVITY
+    if result.expired_activity:
+        return DISCOUNT_EXPIRED_ACTIVITY
     return DISCOUNT_CUSTOMER
 
 
@@ -651,6 +673,7 @@ def check(
     line: OrderLine,
     reference: Decimal | None,
     full_support: bool = True,
+    negotiation: Decimal = ZERO,
 ) -> AgreementCheck:
     """Check one applicable agreement against one line.
 
@@ -662,6 +685,8 @@ def check(
             otherwise only what reached the customer counts, by price
             (:func:`transferred_support`). Temporary activities count by the discount the line
             carries for every supplier (:func:`recognized_support`).
+        negotiation (Decimal): The negotiation threshold (Ajuste de criterios, 2026-12-21),
+            for a support whose target takes it (:func:`takes_negotiation`).
 
     Returns:
         AgreementCheck: ``cumple``, ``no_cumple`` or ``no_evaluable`` with the margins. A line
@@ -753,7 +778,15 @@ def check(
         recognized, why = transferred_support(agreement, share, margin, reference)
     effective = margin + recognized
     what = f"Margen con apoyo ({how}; {why})" if why else f"Margen con apoyo ({how})"
-    result = _compare(agreement, effective, required, what, "objetivo", _peso_slack(line, required))
+    result = _compare(
+        agreement,
+        effective,
+        required,
+        what,
+        "objetivo",
+        _peso_slack(line, required),
+        negotiation if takes_negotiation(agreement) else ZERO,
+    )
     if full > ZERO and recognized <= ZERO:
         if temporary and not line.discount_pct:
             # Only the discount the order carries counts, and this one carries none.
@@ -820,16 +853,45 @@ def _compare(
     what: str,
     target: str,
     slack: Decimal = ZERO,
+    negotiation: Decimal = ZERO,
 ) -> AgreementCheck:
-    complies = (effective + slack).quantize(QUANTUM) >= required.quantize(QUANTUM)
+    """``effective`` against ``required``. ``negotiation`` is the negotiation threshold a
+    target takes (:func:`takes_negotiation`); the detail says when only it reaches the target."""
+
+    alone = (effective + slack).quantize(QUANTUM) >= required.quantize(QUANTUM)
+    complies = alone or (effective + slack + negotiation).quantize(QUANTUM) >= required.quantize(
+        QUANTUM
+    )
     sign = "≥" if complies else "<"
+    shown = (
+        pct(effective) if alone or not complies else f"{pct(effective)} + {_umbral(negotiation)}"
+    )
     return _outcome(
         agreement,
         "cumple" if complies else "no_cumple",
-        f"{what} {pct(effective)} {sign} {target} {pct(required)}",
+        f"{what} {shown} {sign} {target} {pct(required)}",
         effective,
         required,
     )
+
+
+def _umbral(negotiation: Decimal) -> str:
+    """``umbral de negociación 1,00 punto``."""
+
+    unit = "punto" if negotiation == Decimal("0.01") else "puntos"
+    return f"umbral de negociación {points(negotiation)} {unit}"
+
+
+# JDH exceptions without money that fix a line's floor: no negotiation threshold under them.
+JDH_FLOOR_METHODS = ("margen_minimo", PRICE_FLOOR_METHOD)
+
+
+def takes_negotiation(agreement: Agreement) -> bool:
+    """Whether the target of a support takes the negotiation threshold (BI, 2026-12-21), as in
+    the quoter: the support's own target or the product's margin. JDH's authorized minimum and
+    a guaranteed margin are floors and take none."""
+
+    return agreement.supported_margin_pct is None and agreement.calc_method != GUARANTEED_METHOD
 
 
 def _gap(item: AgreementCheck) -> Decimal:
@@ -852,13 +914,15 @@ def decide(
     today: date,
     inventory: InventoryInfo | None = None,
     full_support: bool = True,
+    negotiation: Decimal = ZERO,
 ) -> LineResult:
     """Release decision for one line.
 
     A line is ready when an active agreement covering it on the order date is met, or when
-    its margin already reaches the product's margin for the channel. Anything else is left
-    pending for a person, with the reason. The margin threshold does not act on lines: it acts
-    on the margin of the whole order (``release_by_margin``). A product with liquor tax is
+    its margin already reaches the product's margin for the channel, both with the negotiation
+    threshold (2026-12-21) where the target takes it. Anything else is left pending for a
+    person, with the reason. The file's margin threshold does not act here: it acts on the
+    margin of the whole order or of each line (``release_by_margin``). A product with liquor tax is
     flagged, whatever the decision, only when the line does not carry the tax: the ``Vlr. imp.
     IMPTOLIC`` of the file is empty or 0, or the file has no such column.
 
@@ -876,6 +940,9 @@ def decide(
         full_support (bool): Whether the line's supplier settles its supports at full value
             (Ajuste de criterios, 2026-12-14); otherwise a support counts only for the discount
             the order carries (:func:`recognized_support`).
+        negotiation (Decimal): «Umbral de negociación» of Ajuste de criterios, as a fraction
+            (0.01 is 1 point): the product's margin and a support's own target take it, as in
+            the quoter (BI, 2026-12-21). JDH's floors and a guaranteed margin do not.
 
     Returns:
         LineResult: Status, reason, the margins of the deciding check and every check.
@@ -885,7 +952,13 @@ def decide(
     if product is not None and product.category and line.category is None:
         # The file has no category: the products master's says which category exception applies.
         line = replace(line, category=product.category)
-    result = _decide(line, agreements, customer, reference, basis, today, inventory, full_support)
+    # An activity that ended is not looked at (BI, 2026-12-21): the line is a normal product.
+    ended = [item for item in agreements if expired_activity(item, line, customer, today)]
+    if ended:
+        agreements = [item for item in agreements if item not in ended]
+    result = _decide(
+        line, agreements, customer, reference, basis, today, inventory, full_support, negotiation
+    )
     owed = product.liquor_tax if product and product.liquor_tax and product.liquor_tax > 0 else None
     carried = line.liquor_tax_value is not None and line.liquor_tax_value > 0
     tax = owed if owed is not None and not carried else None
@@ -897,6 +970,7 @@ def decide(
         inventory_cost=inventory.cost if inventory else None,
         inventory_stock=inventory.stock if inventory else None,
         inventory_date=inventory.snapshot_date if inventory else None,
+        expired_activity=bool(ended),
     )
     if tax is not None and result.status == vocabulary.READY:
         # A line that meets its margin but lacks the liquor tax is held back: the order cannot
@@ -928,6 +1002,7 @@ def _decide(
     today: date,
     inventory: InventoryInfo | None = None,
     full_support: bool = True,
+    negotiation: Decimal = ZERO,
 ) -> LineResult:
     if line.supplier_code is None or line.margin_pct is None or line.unit_price is None:
         missing = [
@@ -1011,7 +1086,7 @@ def _decide(
         for item, scope in scopes
         if scope == OUT_OF_DATE and item.calc_method != CATEGORY_METHOD
     ]
-    checks = tuple(check(item, line, reference, full_support) for item in applicable)
+    checks = tuple(check(item, line, reference, full_support, negotiation) for item in applicable)
     label = _BASIS_LABEL.get(basis or "", "margen del producto")
 
     if held is not None:
@@ -1038,11 +1113,19 @@ def _decide(
         best = _closest(active_ok)
         return _result(vocabulary.READY, "cumple_con_apoyo", best.detail, best, checks)
 
-    if reference is not None and line.margin_pct.quantize(QUANTUM) >= reference.quantize(QUANTUM):
+    # One point under the product's margin passes at once, as in the quoter (2026-12-21), unless
+    # a JDH exception without money fixes the line's floor (its minimum margin or price).
+    jdh_floor = any(item.calc_method in JDH_FLOOR_METHODS for item in effective_checks)
+    slack = ZERO if jdh_floor else negotiation
+    if reference is not None and (line.margin_pct + slack).quantize(QUANTUM) >= reference.quantize(
+        QUANTUM
+    ):
+        within = line.margin_pct.quantize(QUANTUM) < reference.quantize(QUANTUM)
+        shown = f"{pct(line.margin_pct)} + {_umbral(slack)}" if within else pct(line.margin_pct)
         return LineResult(
             status=vocabulary.READY,
             reason="cumple_margen_lista",
-            detail=f"Margen del pedido {pct(line.margin_pct)} ≥ {label} {pct(reference)}",
+            detail=f"Margen del pedido {shown} ≥ {label} {pct(reference)}",
             effective_margin_pct=_round(line.margin_pct),
             required_margin_pct=_round(reference),
             checks=checks,
