@@ -37,10 +37,40 @@ Cotizador.
   - Un cliente sin ventas en la ventana arranca vacío con el aviso «El cliente no tiene ventas en
     la ventana».
   - Máximo 3.000 referencias por cotización (configuración del servidor).
+  - Los servicios (categoría SERVICIOS, como fletes) no entran aunque se hayan vendido en la
+    ventana: solo se cotizan productos.
 - **Ejemplo:** una caja de 45 unidades vendida a 149.551 da un último precio de 3.323,36 por
   unidad.
 - **Desde:** Sin fecha registrada. La lectura solo de las sucursales propias rige desde el
-  2026-12-04.
+  2026-12-04; los servicios quedan fuera desde el 2026-12-18.
+
+## Empezar con un proveedor o una categoría {#cotizador-inicio-proveedor-categoria}
+
+- **Qué hace:** al crear la cotización, el asesor puede elegir un proveedor comercial o una
+  categoría, y la cotización arranca con todos sus productos activos que tienen existencia en
+  las bodegas desde las que se costea el cliente.
+- **Dónde aplica:** Cotizador › nueva cotización (selector de proveedor o categoría).
+- **Excepciones:**
+  - Uno solo: proveedor o categoría.
+  - Se suma al histórico si la cotización lo trae; sin histórico, arranca solo con esos
+    productos.
+  - Nunca entran servicios, productos inactivos ni productos sin existencia en esas bodegas.
+  - No restringe: después se agregan o quitan referencias como en cualquier cotización.
+  - Si los productos con existencia pasan de 3.000, o con el histórico pasan del máximo, no se
+    crea y se avisa.
+- **Desde:** 2026-12-18.
+
+## Unidad de empaque {#cotizador-unidad-empaque}
+
+- **Qué hace:** cada línea muestra la unidad de empaque del producto (unidades por caja).
+- **Dónde aplica:** Cotizador › líneas; maestro de productos.
+- **Cálculo:**
+  ```formula
+  unidad de empaque = factor de empaque de SIESA; si viene vacío o en 0, 1 (se vende por unidad)
+  ```
+- **Excepciones:**
+  - Un servicio no tiene unidad de empaque, y el maestro de productos no lista servicios.
+- **Desde:** 2026-12-18.
 
 ## Referencias agregadas y quitadas {#cotizador-referencias-agregadas}
 
@@ -53,8 +83,30 @@ Cotizador.
   - Una referencia quitada de la selección no vuelve con un refresco; agregarla de nuevo la
     recupera.
   - Hasta 500 referencias por vez al agregar.
+  - Antes de agregarlas, la ventana de agregar revisa su existencia en las bodegas desde las que
+    se costea la cotización y aparta las que no tienen en «Productos sin existencia»: el asesor
+    confirma si las agrega igual.
 - **Desde:** Sin fecha registrada. Quitar cualquier referencia en bloque rige desde el
-  2026-12-07.
+  2026-12-07; la revisión de existencia, desde el 2026-12-18.
+
+## Referencias nuevas sin precio {#cotizador-referencias-sin-precio}
+
+- **Qué hace:** una referencia activa que el cliente nunca compró y a la que no se le puso
+  precio no tiene precio de oferta, así que no saldría en la oferta. Antes de descargar el Excel
+  o el PDF, la plataforma las lista: el asesor continúa y toman el precio óptimo, o vuelve a
+  corregirlas.
+- **Dónde aplica:** Cotizador › descargar la oferta (Excel o PDF).
+- **Cálculo:**
+  ```formula
+  precio que toma = precio óptimo; si no tiene, precio mínimo; redondeado hacia arriba al peso
+  ```
+- **Excepciones:**
+  - Una referencia sin costo no tiene óptimo ni mínimo: no se le pone precio y el asesor debe
+    ponérselo a mano.
+  - Ponerles el precio es un cambio de precio como cualquier otro: la cotización vuelve a
+    borrador (o sigue en corrección), así que solo se hace donde se puede editar.
+  - Las del histórico sin precio nuevo no entran: ya salen al último precio.
+- **Desde:** 2026-12-18.
 
 ## Productos solo para cotización {#cotizador-productos-locales}
 
@@ -319,9 +371,13 @@ Cotizador.
     no la cambia, queda la que pidió el asesor.
   - Validan los miembros de BI con el cotizador, quienes validan Actualización de listas y los
     administradores.
+  - Al pedir la lista, BI recibe una notificación en la campana de la plataforma («Cotización por
+    validar») que abre la cotización en Actualización de listas › Cotizaciones. Si la
+    notificación falla, la solicitud queda igual.
 - **Desde:** 2026-11-19 (BI valida solo la lista; la oferta no pasa por validación). Desde el
   2026-12-10 solo una cotización aceptada pide la lista. La fecha de activación vencida se
-  corrige desde el 2026-11-20, y quien valida la escoge desde el 2026-12-16.
+  corrige desde el 2026-11-20, y quien valida la escoge desde el 2026-12-16. La notificación a
+  BI rige desde el 2026-12-18.
 
 ## Actualización o creación de la lista {#cotizador-actualizacion-o-creacion}
 
@@ -336,10 +392,12 @@ Cotizador.
     lista 1 y de la del cliente, que no exista en SIESA ni lo haya tomado otra creación ya
     validada. La plataforma ofrece los códigos de 3 caracteres libres.
   - La descripción de la lista nueva la propone el asesor y la puede cambiar quien valida; por
-    defecto es «COTIZADOR» más el nombre del cliente, en mayúsculas y sin tildes, hasta 40
-    caracteres.
+    defecto es el nombre del cliente, en mayúsculas y sin tildes, hasta 40 caracteres. Nunca
+    empieza por «COTIZADOR»: si la trae (el valor por defecto anterior), se quita, también en las
+    ya validadas que esperan la carga.
   - Asignar la lista nueva al cliente se hace a mano en SIESA.
-- **Desde:** Sin fecha registrada. Los códigos libres se ofrecen desde el 2026-11-19.
+- **Desde:** Sin fecha registrada. Los códigos libres se ofrecen desde el 2026-11-19. La
+  descripción sin «COTIZADOR» rige desde el 2026-12-18 (dañaba la carga del plano en SIESA).
 
 ## Borradores sin enviar {#cotizador-borradores-vencidos}
 
@@ -398,5 +456,9 @@ Cotizador.
     sobre la base, impuesto al licor = cantidad × impuesto por unidad; todo redondeado al peso. Un
     IVA desconocido cuenta como 0 %.
   - Los ajustes de la oferta solo se cambian en borrador o en corrección.
+  - El Excel siempre lleva la columna «Cantidad»: con cantidades, la cotizada; sin ellas, vacía,
+    para que el cliente la llene y la devuelva como pedido.
+  - Las referencias nuevas sin precio se revisan antes de descargar (ver
+    [Referencias nuevas sin precio](cotizador.md#cotizador-referencias-sin-precio)).
 - **Desde:** Sin fecha registrada. La vigencia de 15 días rige desde el 2026-11-20 (antes 30; las
-  ya guardadas conservan la suya).
+  ya guardadas conservan la suya). La columna «Cantidad» sin cantidades, desde el 2026-12-18.

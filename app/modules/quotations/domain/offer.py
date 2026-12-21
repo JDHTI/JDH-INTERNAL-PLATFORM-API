@@ -17,7 +17,7 @@ from __future__ import annotations
 from collections.abc import Sequence
 from dataclasses import dataclass, replace
 from datetime import date
-from decimal import ROUND_HALF_UP, Decimal
+from decimal import ROUND_HALF_UP, ROUND_UP, Decimal
 
 from app.modules.quotations.domain import vocabulary
 from app.modules.quotations.domain.entities import QuotationDetail, QuotationLine, SellerContact
@@ -74,6 +74,31 @@ def in_offer(line: QuotationLine, scope: str, *, quantities: bool = False) -> bo
     if quantities and line.quantity is not None and line.quantity > ZERO:
         return offer_price(line) is not None
     return line.new_price is not None
+
+
+def unpriced(lines: Sequence[QuotationLine]) -> list[QuotationLine]:
+    """Active SIESA references with no new price that the customer never bought: with no
+    price at all, the offer leaves them out (2026-12-18). Before the files are downloaded the
+    advisor gives them the optimal price or corrects them."""
+
+    return [
+        line
+        for line in lines
+        if line.is_active
+        and not line.is_local
+        and line.new_price is None
+        and line.last_price is None
+    ]
+
+
+def fallback_price(line: QuotationLine) -> Decimal | None:
+    """The price an unpriced reference takes: the optimal, else the minimum, in whole pesos
+    rounded up (never under it); ``None`` when it has neither (no cost)."""
+
+    price = line.optimal_price if line.optimal_price is not None else line.min_price
+    if price is None or price <= ZERO:
+        return None
+    return price.to_integral_value(rounding=ROUND_UP)
 
 
 def vat_points(line: QuotationLine) -> Decimal:

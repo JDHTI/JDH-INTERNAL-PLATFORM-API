@@ -38,8 +38,15 @@ Los módulos avisan a otras áreas con `NotificationService.notify(tipo, ...)` (
   Quien hizo la acción no lo recibe, y una persona en dos áreas lo recibe una sola vez.
 - **Ruteo.** TI podrá cambiar las áreas (tablas `notification_routes` y `notification_type_settings`).
   Sin una fila, aplica el valor por defecto del catálogo.
-- **Hoy hay un tipo:** `costos.alza-aprobada`, que se envía al aprobar un alza de proveedor
-  (`docs/costos.md`). Por defecto va a Comercial.
+- **Tipos de hoy:**
+  - `costos.alza-aprobada`, al aprobar un alza de proveedor (`docs/costos.md`). Por defecto va a
+    Comercial; desde el 2026-12-18 a todos sus miembros, porque todos leen «Cambios de precio».
+  - `cotizaciones.solicitud-lista` (2026-12-18), cuando un comercial envía a validación una
+    cotización para crear o actualizar su lista. Por defecto va a BI y abre la cotización en
+    Actualización de listas › Cotizaciones (o en el Cotizador, para quien solo lo tiene).
+  - `listas.solicitud-actualizacion` (2026-12-18), cuando se envía a validación una
+    actualización de lista (nunca las Listas principales). Por defecto va a BI.
+  - Si el aviso falla, la solicitud queda igual: solo se anota en el log.
 - **Tiempo real.** `WS /notifications/live` empuja `notification.created`, `notification.read` y
   `notification.dismissed` a las pestañas abiertas. `ambito=workspace|general` separa las dos
   campanas.

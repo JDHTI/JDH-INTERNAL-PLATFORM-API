@@ -25,6 +25,7 @@ from typing import Any
 from uuid import UUID
 
 from app.modules.commercial_masters.domain.margins import channel_field, margin_for
+from app.modules.commercial_masters.domain.products import is_service, pack_units
 from app.modules.order_validation.domain.entities import Agreement, CustomerScope, OrderLine
 from app.modules.order_validation.domain.rules import (
     AMOUNT_METHODS,
@@ -1101,8 +1102,11 @@ def build_line(
         ),
         # The SIESA unit id (``UNID``) the import file needs; the master copy keeps its name.
         unit=_first(source.unit if source else None, product.unit if product else None),
-        pack_factor=_first(
-            product.pack_factor if product else None, source.pack_factor if source else None
+        pack_factor=pack_units(
+            _first(
+                product.pack_factor if product else None, source.pack_factor if source else None
+            ),
+            category,
         ),
         supplier_code=supplier_code,
         supplier_name=supplier_name,
@@ -1294,11 +1298,13 @@ __all__ = [
     "customer_context",
     "exported",
     "is_local_sku",
+    "is_service",
     "local_line",
     "local_sku",
     "margin",
     "minimum_margin",
     "minimum_price",
+    "pack_units",
     "pick_support",
     "price_at_margin",
     "price_for_margin",
