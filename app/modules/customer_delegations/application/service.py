@@ -192,9 +192,13 @@ def _page_of(rows: Sequence, page: int, size: int) -> tuple[Sequence, int]:
     return rows[start : start + size], len(rows)
 
 
+# The log's ``detail`` (the UI builds each line from these keys): the state after the change
+# (or before it, when it ends) at the top, plus ``before`` and ``after``.
+
+
 def _classification_detail(item: Classification) -> dict[str, Any]:
     return {
-        "name": item.name,
+        "classification_name": item.name,
         "description": item.description,
         "access_level": item.access_level,
         "is_active": item.is_active,
@@ -203,7 +207,7 @@ def _classification_detail(item: Classification) -> dict[str, Any]:
 
 def _classified_detail(item: ClassifiedUser, classification: Classification) -> dict[str, Any]:
     return {
-        "classification": classification.name,
+        "classification_name": classification.name,
         "access_level": classification.access_level,
         "valid_from": item.valid_from.isoformat(),
         "valid_until": item.valid_until.isoformat() if item.valid_until else None,
@@ -211,13 +215,21 @@ def _classified_detail(item: ClassifiedUser, classification: Classification) -> 
     }
 
 
-def _delegation_detail(item: SellerDelegation) -> dict[str, Any]:
+def _delegation_detail(item: SellerDelegation, seller_name: str) -> dict[str, Any]:
     return {
         "seller_code": item.seller_code,
+        "seller_name": seller_name,
         "valid_from": item.valid_from.isoformat(),
         "valid_until": item.valid_until.isoformat(),
         "reason": item.reason,
     }
+
+
+def _flat(detail: dict[str, Any]) -> dict[str, Any]:
+    """The detail with the state after the change (or before, when it ends) at the top."""
+
+    state = detail.get("after") or detail.get("before") or {}
+    return {**state, **detail}
 
 
 class CustomerDelegationService:
@@ -301,7 +313,7 @@ class CustomerDelegationService:
         self, action: str, principal: Principal, user_id: UUID | None, detail: dict[str, Any]
     ) -> None:
         await self.audit.record_global_event(
-            action, principal, target_user_id=user_id, detail=detail
+            action, principal, target_user_id=user_id, detail=_flat(detail)
         )
 
     # ------------------------------------------------------------ helpers
@@ -312,6 +324,15 @@ class CustomerDelegationService:
 
     async def _roster(self) -> dict[str, RosterEntry]:
         return {entry.code: entry for entry in await self.roster.sellers()}
+
+    async def _seller_name(self, code: str) -> str:
+        """A salesperson's name for the log (the code when the warehouse does not answer)."""
+
+        try:
+            entry = (await self._roster()).get(code)
+        except Exception:  # noqa: BLE001 - the name is a convenience
+            entry = None
+        return entry.name if entry and entry.name else code
 
     async def _classification(self, classification_id: UUID) -> Classification:
         found = await self.repository.get_classification(classification_id)
@@ -593,7 +614,10 @@ class CustomerDelegationService:
                 "after": _classification_detail(updated),
             },
         )
-        return replace(updated, user_count=current.user_count)
+        # The store's single read does not count: the people in force come from the catalog.
+        counted = await self.repository.list_classifications(True, self.calendar.today())
+        count = next((item.user_count for item in counted if item.id == updated.id), 0)
+        return replace(updated, user_count=count)
 
     # ------------------------------------------------------------ classified people
 
@@ -812,7 +836,11 @@ class CustomerDelegationService:
                 SELLER_DELEGATION_ENDED,
                 principal,
                 user_id,
-                {"delegation_id": str(row.id), "before": _delegation_detail(row), "after": None},
+                {
+                    "delegation_id": str(row.id),
+                    "before": _delegation_detail(row, await self._seller_name(row.seller_code)),
+                    "after": None,
+                },
             )
 
     # ------------------------------------------------------------ delegations
@@ -913,7 +941,11 @@ class CustomerDelegationService:
                 SELLER_DELEGATED,
                 principal,
                 user_id,
-                {"delegation_id": str(row.id), "before": None, "after": _delegation_detail(row)},
+                {
+                    "delegation_id": str(row.id),
+                    "before": None,
+                    "after": _delegation_detail(row, await self._seller_name(row.seller_code)),
+                },
             )
         return await self._delegation_views(created, today)
 
@@ -970,14 +1002,15 @@ class CustomerDelegationService:
             valid_until=end,
             reason=_clean(reason) if reason_set else current.reason,
         )
+        name = await self._seller_name(current.seller_code)
         await self._event(
             SELLER_DELEGATION_CHANGED,
             principal,
             current.user_id,
             {
                 "delegation_id": str(delegation_id),
-                "before": _delegation_detail(current),
-                "after": _delegation_detail(updated),
+                "before": _delegation_detail(current, name),
+                "after": _delegation_detail(updated, name),
             },
         )
         return (await self._delegation_views([updated], self.calendar.today()))[0]
@@ -1005,7 +1038,7 @@ class CustomerDelegationService:
             current.user_id,
             {
                 "delegation_id": str(delegation_id),
-                "before": _delegation_detail(current),
+                "before": _delegation_detail(current, await self._seller_name(current.seller_code)),
                 "after": None,
             },
         )

@@ -154,7 +154,9 @@ def test_put_changes_only_a_classification_in_force(world, manager) -> None:
     )
     assert changed.classification.id == world.reemplazo.id
     assert changed.classified.valid_until == TODAY + 10 * DAY
-    assert world.area_repository.events[-1].detail["before"]["classification"] == ("Supernumerario")
+    assert world.area_repository.events[-1].detail["before"]["classification_name"] == (
+        "Supernumerario"
+    )
 
 
 def test_all_is_refused_to_who_already_sees_everything_or_leads_a_team(world, manager) -> None:
@@ -311,3 +313,35 @@ def test_me_and_the_log(world, manager) -> None:
     log = run(world.service.history(manager, person.user_id))
     assert [item.action for item in log.items] == [SELLER_DELEGATED, USER_CLASSIFIED]
     assert log.items[0].user_name == "supernumeraria@jdh.com.co"
+    # The keys the UI builds each line from.
+    delegated, classified = log.items[0].detail, log.items[1].detail
+    assert delegated["seller_code"] == "0052" and delegated["seller_name"] == "GOMEZ JUAN"
+    assert delegated["valid_from"] == "2026-12-21" and delegated["valid_until"] == "2026-12-22"
+    assert delegated["reason"] is None
+    assert delegated["before"] is None and delegated["after"]["seller_code"] == "0052"
+    assert classified["classification_name"] == "Supernumerario"
+    assert classified["note"] is None and classified["valid_until"] is None
+
+
+def test_a_change_logs_before_and_after(world, manager) -> None:
+    person = world.advisor("supernumeraria@jdh.com.co")
+    classify(world, manager, "supernumeraria@jdh.com.co", world.supernumerario)
+    [made] = run(world.service.delegate(manager, person.user_id, ["0052"], TODAY, TODAY, "vac"))
+
+    run(world.service.change_delegation(manager, made.delegation.id, valid_until=TODAY + DAY))
+
+    detail = world.area_repository.events[-1].detail
+    assert detail["before"]["valid_until"] == "2026-12-21"
+    assert detail["after"]["valid_until"] == "2026-12-22"
+    assert detail["valid_until"] == "2026-12-22" and detail["reason"] == "vac"
+
+
+def test_the_changed_classification_comes_with_its_people(world, manager) -> None:
+    world.advisor("supernumeraria@jdh.com.co")
+    classify(world, manager, "supernumeraria@jdh.com.co", world.supernumerario)
+
+    renamed = run(
+        world.service.update_classification(manager, world.supernumerario.id, name="Supernum")
+    )
+
+    assert renamed.user_count == 1
