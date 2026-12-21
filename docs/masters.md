@@ -67,6 +67,10 @@ Cada maestro general se filtra desde el encabezado de su tabla, una columna a la
   `800116299`). Un texto sin dígitos no es un NIT: no devuelve filas. `nit` (igual) no cambia.
   En proveedores comerciales busca entre sus NIT sugeridos y confirmados; si se combina con
   `code`, va primero el código exacto y después el NIT exacto.
+- **NIT de los proveedores comerciales en el listado.** `GET /commercial/suppliers` trae los
+  `nits` de cada proveedor de la página, como el detalle: el principal primero, después por
+  productos vinculados. Se leen en una sola consulta para toda la página. Antes venían vacíos y
+  la columna NIT del maestro no mostraba nada.
 
 ## Vistas del DWH (`/masters`, administración de TI)
 

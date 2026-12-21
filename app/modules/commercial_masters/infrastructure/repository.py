@@ -483,7 +483,34 @@ class SqlAlchemyCommercialMasterRepository:
         select_rows = select(CommercialSupplierModel).where(*conditions).order_by(*order)
         count = select(func.count()).select_from(CommercialSupplierModel).where(*conditions)
         rows, total = await self._page(select_rows, count, page, size)
-        return Page([_commercial_supplier(row) for row in rows], total, page, size)
+        nits = await self._nits_of([row.id for row in rows])
+        return Page(
+            [_commercial_supplier(row, nits.get(row.id, ())) for row in rows], total, page, size
+        )
+
+    async def _nits_of(
+        self, supplier_ids: Sequence[UUID]
+    ) -> dict[UUID, list[CommercialSupplierNitModel]]:
+        """The NITs of these commercial suppliers, in one query (none when there are none)."""
+
+        if not supplier_ids:
+            return {}
+        async with self.database.session_factory() as session:
+            found = (
+                (
+                    await session.execute(
+                        select(CommercialSupplierNitModel).where(
+                            CommercialSupplierNitModel.commercial_supplier_id.in_(supplier_ids)
+                        )
+                    )
+                )
+                .scalars()
+                .all()
+            )
+        grouped: dict[UUID, list[CommercialSupplierNitModel]] = {}
+        for nit in found:
+            grouped.setdefault(nit.commercial_supplier_id, []).append(nit)
+        return grouped
 
     async def get_commercial_supplier(self, code: str) -> CommercialSupplier | None:
         """One commercial supplier with its NITs."""

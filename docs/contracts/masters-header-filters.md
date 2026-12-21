@@ -64,6 +64,16 @@ Cuando viene un filtro de código (`sku`, `code` o `nit_prefix`), las filas cuya
 | `GET /api/v1/commercial/legal-suppliers` | `nit_prefix` | `nit` | `prefix` normalizado, exacto primero | `nit` (igual) queda como está. |
 | | `legal_name` | `legal_name` | `words` | |
 
+### Decisiones durante la implementación (2026-12-21)
+
+- `nit_prefix` sin dígitos (por ejemplo «abc») no es un NIT: devuelve cero filas, no se ignora.
+- En proveedores comerciales, `nit_prefix` también pone primero al proveedor con ese NIT exacto
+  (regla general de Orden). Si viene junto con `code`, va primero el código exacto.
+- `GET /commercial/suppliers` ahora trae `nits` en cada proveedor del listado: antes solo los
+  traía el detalle (`/suppliers/{code}`) y la columna NIT salía vacía. La forma de la respuesta no
+  cambia. Se leen en una sola consulta para los proveedores de la página, en el mismo orden que el
+  detalle: el principal primero, después por productos vinculados.
+
 ### Implementación esperada en la API
 
 - Un solo helper reutilizable para las condiciones de texto (modo `prefix` y `words`, con el escape y el plegado de tildes), fuera del dominio de `commercial_masters`, para poder replicarlo en otros módulos. El criterio de palabras que hoy está duplicado en `list_customers` pasa a usar ese helper sin cambiar su resultado.

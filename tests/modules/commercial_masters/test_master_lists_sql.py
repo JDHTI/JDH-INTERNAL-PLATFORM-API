@@ -4,6 +4,8 @@ are captured, as in ``test_products_sql``)."""
 
 from __future__ import annotations
 
+from uuid import uuid4
+
 from sqlalchemy import func, or_, select
 
 from app.modules.commercial_masters.domain.entities import (
@@ -12,7 +14,11 @@ from app.modules.commercial_masters.domain.entities import (
     LegalSupplierColumnFilters,
     nit_search_prefix,
 )
-from app.modules.commercial_masters.infrastructure.models import CustomerModel
+from app.modules.commercial_masters.infrastructure.models import (
+    CommercialSupplierModel,
+    CommercialSupplierNitModel,
+    CustomerModel,
+)
 from app.modules.commercial_masters.infrastructure.repository import (
     SqlAlchemyCommercialMasterRepository,
 )
@@ -155,6 +161,65 @@ async def test_the_commercial_supplier_column_filters_reach_the_sql() -> None:
         "commercial_suppliers.is_active DESC, commercial_suppliers.name, "
         "commercial_suppliers.code"
     ) in page
+
+
+def _supplier(code: str) -> CommercialSupplierModel:
+    return CommercialSupplierModel(
+        id=uuid4(),
+        code=code,
+        name=f"PROVEEDOR {code}",
+        is_active=True,
+        product_count=1,
+        active_product_count=1,
+    )
+
+
+def _nit(supplier: CommercialSupplierModel, nit: str, links: int, primary: bool):
+    return CommercialSupplierNitModel(
+        id=uuid4(),
+        commercial_supplier_id=supplier.id,
+        nit=nit,
+        product_links=links,
+        is_primary=primary,
+        confirmed=primary,
+    )
+
+
+async def test_the_listed_commercial_suppliers_carry_their_nits_in_one_query() -> None:
+    first, second, alone = _supplier("233"), _supplier("107"), _supplier("999")
+    database = _Database(
+        [object(), object(), object()],
+        [(first,), (second,), (alone,)],
+        [
+            (_nit(first, "800116299", 3, False),),
+            (_nit(second, "890903939", 9, False),),
+            (_nit(first, "900123456", 1, True),),
+        ],
+    )
+    repo = SqlAlchemyCommercialMasterRepository(database)
+
+    page = await repo.list_commercial_suppliers(None, None, 1, 50)
+
+    assert len(database.statements) == 3
+    nits_query = _text(database.statements[2])
+    assert nits_query.startswith("SELECT commercial_supplier_nits.id")
+    assert "commercial_supplier_nits.commercial_supplier_id IN (" in nits_query
+    assert all(str(row.id) in nits_query for row in (first, second, alone))
+    by_code = {item.code: item for item in page.items}
+    # The primary NIT first, then by linked products, as the detail gives them.
+    assert [n.nit for n in by_code["233"].nits] == ["900123456", "800116299"]
+    assert by_code["233"].nits[0].is_primary and by_code["233"].nits[0].confirmed
+    assert [n.nit for n in by_code["107"].nits] == ["890903939"]
+    assert by_code["999"].nits == []
+
+
+async def test_an_empty_page_of_commercial_suppliers_reads_no_nits() -> None:
+    database = _Database()
+    repo = SqlAlchemyCommercialMasterRepository(database)
+
+    page = await repo.list_commercial_suppliers("nadie", None, 1, 50)
+
+    assert page.items == [] and len(database.statements) == 2
 
 
 async def test_the_commercial_supplier_search_by_q_keeps_its_sql() -> None:
