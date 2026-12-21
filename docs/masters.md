@@ -59,6 +59,8 @@ Cada maestro general se filtra desde el encabezado de su tabla, una columna a la
 | `GET /commercial/suppliers` | `code` | `code` | `prefix`, exacto primero |
 | | `name` | `name` | `words` |
 | | `nit_prefix` | `commercial_supplier_nits.nit` (con `EXISTS`) | `prefix` normalizado, exacto primero |
+| `GET /commercial/legal-suppliers` | `nit_prefix` | `nit` | `prefix` normalizado, exacto primero |
+| | `legal_name` | `legal_name` | `words` |
 
 - **`nit_prefix`.** Se normaliza como el NIT que se escribe en `q` de clientes: sin puntos ni
   espacios, y sin el dígito de verificación cuando viene separado por guion (`800.116.299-1` →

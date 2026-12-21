@@ -9,6 +9,7 @@ from sqlalchemy import func, or_, select
 from app.modules.commercial_masters.domain.entities import (
     CommercialSupplierColumnFilters,
     CustomerColumnFilters,
+    LegalSupplierColumnFilters,
     nit_search_prefix,
 )
 from app.modules.commercial_masters.infrastructure.models import CustomerModel
@@ -171,6 +172,50 @@ async def test_the_commercial_supplier_search_by_q_keeps_its_sql() -> None:
         "'%' || '233' || '%' ESCAPE '/')) AND commercial_suppliers.is_active IS true "
         "ORDER BY commercial_suppliers.is_active DESC, commercial_suppliers.name, "
         "commercial_suppliers.code"
+    ) in page
+    assert "WHERE false" in blank_count
+
+
+async def test_the_legal_supplier_column_filters_reach_the_sql() -> None:
+    database = _Database()
+    repo = SqlAlchemyCommercialMasterRepository(database)
+
+    await repo.list_legal_suppliers(
+        None,
+        None,
+        None,
+        1,
+        50,
+        columns=LegalSupplierColumnFilters(nit_prefix="890.903-9", legal_name="Compañía nacional"),
+    )
+
+    count, page = map(_text, database.statements)
+    legal = _FOLD.format("suppliers.legal_name")
+    for query in (count, page):
+        assert "suppliers.nit ILIKE '890903' || '%' ESCAPE '/'" in query
+        assert f"{legal} LIKE '%' || 'compania' || '%' ESCAPE '/'" in query
+        assert f"{legal} LIKE '%' || 'nacional' || '%' ESCAPE '/'" in query
+    assert (
+        "ORDER BY CASE WHEN (lower(suppliers.nit) = '890903') THEN 0 ELSE 1 END, "
+        "suppliers.is_active DESC, suppliers.legal_name, suppliers.nit, suppliers.branch_id"
+    ) in page
+
+
+async def test_the_legal_supplier_q_nit_and_order_stay_as_before() -> None:
+    database = _Database()
+    repo = SqlAlchemyCommercialMasterRepository(database)
+
+    await repo.list_legal_suppliers("pepsi", "800116299", True, 1, 50)
+    await repo.list_legal_suppliers(
+        None, None, None, 1, 50, columns=LegalSupplierColumnFilters(nit_prefix="ninguno")
+    )
+
+    _, page, blank_count, _ = map(_text, database.statements)
+    assert (
+        "WHERE (suppliers.legal_name ILIKE '%' || 'pepsi' || '%' ESCAPE '/') "
+        "AND suppliers.nit = '800116299' AND suppliers.is_active IS true "
+        "ORDER BY suppliers.is_active DESC, suppliers.legal_name, suppliers.nit, "
+        "suppliers.branch_id"
     ) in page
     assert "WHERE false" in blank_count
 

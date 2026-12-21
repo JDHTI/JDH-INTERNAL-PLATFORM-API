@@ -19,6 +19,7 @@ from app.modules.commercial_masters.domain.entities import (
     CustomerFilterOptions,
     CustomerRef,
     LegalSupplier,
+    LegalSupplierColumnFilters,
     Page,
     Product,
     ProductColumnFilters,
@@ -126,6 +127,8 @@ class CommercialMasterRepository(Protocol):
         is_active: bool | None,
         page: int,
         size: int,
+        *,
+        columns: LegalSupplierColumnFilters | None = None,
     ) -> Page[LegalSupplier]: ...
 
     async def list_customers(

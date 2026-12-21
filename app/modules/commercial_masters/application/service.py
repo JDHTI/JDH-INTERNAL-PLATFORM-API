@@ -19,6 +19,7 @@ from app.modules.commercial_masters.domain.entities import (
     CustomerFilterOptions,
     CustomerRef,
     LegalSupplier,
+    LegalSupplierColumnFilters,
     Page,
     Product,
     ProductColumnFilters,
@@ -279,12 +280,20 @@ class CommercialMasterService:
         is_active: bool | None,
         page: int,
         size: int,
+        *,
+        columns: LegalSupplierColumnFilters | None = None,
     ) -> Page[LegalSupplier]:
-        """Page legal suppliers by name or NIT."""
+        """Page legal suppliers by name or NIT and the filters of the table header (NIT prefix,
+        legal name)."""
 
         _bounds(page, size)
         return await self.repository.list_legal_suppliers(
-            _term(query), clean_nit(nit), is_active, page, size
+            _term(query),
+            clean_nit(nit),
+            is_active,
+            page,
+            size,
+            columns=_columns(columns, LegalSupplierColumnFilters),
         )
 
     async def list_customers(

@@ -15,6 +15,7 @@ from app.modules.commercial_masters.application.service import CommercialMasterS
 from app.modules.commercial_masters.domain.entities import (
     CommercialSupplierColumnFilters,
     CustomerColumnFilters,
+    LegalSupplierColumnFilters,
     ProductColumnFilters,
 )
 from app.modules.commercial_masters.infrastructure.margins_file import SpreadsheetMarginReader
@@ -147,6 +148,25 @@ def test_customers_take_the_column_filters_of_the_header(api) -> None:
     assert client.get(f"{BASE}/customers", params={"nit_prefix": "9" * 21}).status_code == 422
     for name in ("legal_name", "branch_name", "establishment_name"):
         assert client.get(f"{BASE}/customers", params={name: "x" * 101}).status_code == 422
+
+
+def test_legal_suppliers_take_the_column_filters_of_the_header(api) -> None:
+    client, repo = api
+
+    response = client.get(
+        f"{BASE}/legal-suppliers",
+        params={"q": "x", "nit": "800116299", "nit_prefix": " 800.116 ", "legal_name": "pepsico"},
+    )
+
+    assert response.status_code == 200
+    assert repo.calls[-1] == ("legal", "x", "800116299", None, 1, 50)
+    assert repo.legal_columns == LegalSupplierColumnFilters(
+        nit_prefix="800.116", legal_name="pepsico"
+    )
+    too_long = {"nit_prefix": "9" * 21}
+    assert client.get(f"{BASE}/legal-suppliers", params=too_long).status_code == 422
+    too_long = {"legal_name": "x" * 101}
+    assert client.get(f"{BASE}/legal-suppliers", params=too_long).status_code == 422
 
 
 def test_active_and_margin_filters_of_legal_suppliers_and_products(api) -> None:

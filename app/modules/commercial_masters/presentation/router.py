@@ -40,6 +40,7 @@ from app.modules.commercial_masters.application.siesa_loads import Selection, Si
 from app.modules.commercial_masters.domain.entities import (
     CommercialSupplierColumnFilters,
     CustomerColumnFilters,
+    LegalSupplierColumnFilters,
     Product,
     ProductColumnFilters,
 )
@@ -564,14 +565,35 @@ async def list_legal_suppliers(
     q: str | None = _QUERY,
     nit: str | None = Query(default=None, max_length=20),
     is_active: bool | None = None,
+    nit_prefix: str | None = Query(
+        default=None,
+        max_length=20,
+        description="NIT that starts with these digits (dots and a dashed check digit dropped); "
+        "the exact NIT comes first",
+    ),
+    legal_name: str | None = Query(
+        default=None, max_length=100, description="Every word in the legal name, any order"
+    ),
     page: int = _PAGE,
     size: int = _SIZE,
     _: Principal = _principal,
     service: CommercialMasterService = _service,
 ) -> PageResponse[LegalSupplierResponse]:
-    """Search legal suppliers by name or NIT; active ones come first."""
+    """Search legal suppliers by name or NIT; active ones come first.
 
-    result = await service.list_legal_suppliers(q, nit, is_active, page, size)
+    The column filters of the table header (2026-12-21) are ``nit_prefix`` (the NIT starts with
+    the digits; the branches of that exact NIT come first) and ``legal_name`` (every word, any
+    order, accents ignored). Every filter is combined with the others (and). ``q`` (text in the
+    legal name) and ``nit`` (the exact NIT) keep their meaning."""
+
+    result = await service.list_legal_suppliers(
+        q,
+        nit,
+        is_active,
+        page,
+        size,
+        columns=LegalSupplierColumnFilters(nit_prefix=nit_prefix, legal_name=legal_name),
+    )
     return PageResponse(
         items=[
             LegalSupplierResponse.model_validate(item, from_attributes=True)

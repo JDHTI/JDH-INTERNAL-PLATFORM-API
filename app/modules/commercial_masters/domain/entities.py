@@ -128,6 +128,19 @@ class LegalSupplier:
 
 
 @dataclass(frozen=True)
+class LegalSupplierColumnFilters:
+    """The legal supplier master's filters by column, typed in the table header (2026-12-21).
+
+    ``None`` is no filter. ``nit_prefix`` is the start of the NIT (normalized with
+    :func:`nit_search_prefix`; the exact NIT comes first), ``legal_name`` every word in any
+    order (accents ignored).
+    """
+
+    nit_prefix: str | None = None
+    legal_name: str | None = None
+
+
+@dataclass(frozen=True)
 class Customer:
     """Client by branch."""
 

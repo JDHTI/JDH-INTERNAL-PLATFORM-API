@@ -18,6 +18,7 @@ from app.modules.commercial_masters.domain.entities import (
     CommercialSupplierColumnFilters,
     CustomerColumnFilters,
     CustomerFilterOptions,
+    LegalSupplierColumnFilters,
     Page,
     Product,
     ProductColumnFilters,
@@ -87,8 +88,9 @@ class Repo:
         self.supplier_columns = columns
         return Page([self.supplier], 1, page, size)
 
-    async def list_legal_suppliers(self, query, nit, is_active, page, size):
+    async def list_legal_suppliers(self, query, nit, is_active, page, size, *, columns=None):
         self.calls.append(("legal", query, nit, is_active, page, size))
+        self.legal_columns = columns
         return Page([], 0, page, size)
 
     async def list_products(
@@ -283,6 +285,26 @@ async def test_the_commercial_supplier_column_filters_are_cleaned_like_q(service
     await service.list_commercial_suppliers("233", True, 1, 50)
     assert repo.calls[-1] == ("suppliers", "233", True, 1, 50)
     assert repo.supplier_columns == CommercialSupplierColumnFilters()
+
+
+async def test_the_legal_supplier_column_filters_are_cleaned_like_q(service, repo) -> None:
+    await service.list_legal_suppliers(
+        "x",
+        "800.116.299",
+        None,
+        1,
+        50,
+        columns=LegalSupplierColumnFilters(
+            nit_prefix=" 800 116 ", legal_name=" pepsico   alimentos "
+        ),
+    )
+
+    assert repo.calls[-1] == ("legal", "x", "800116299", None, 1, 50)
+    assert repo.legal_columns == LegalSupplierColumnFilters(
+        nit_prefix="800 116", legal_name="pepsico alimentos"
+    )
+    await service.list_legal_suppliers(None, None, None, 1, 50)
+    assert repo.legal_columns == LegalSupplierColumnFilters()
 
 
 async def test_the_customer_column_filters_are_cleaned_like_q(service, repo) -> None:

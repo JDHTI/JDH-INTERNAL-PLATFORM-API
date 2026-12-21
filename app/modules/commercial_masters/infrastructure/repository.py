@@ -41,6 +41,7 @@ from app.modules.commercial_masters.domain.entities import (
     CustomerFilterOptions,
     CustomerRef,
     LegalSupplier,
+    LegalSupplierColumnFilters,
     Page,
     Product,
     ProductColumnFilters,
@@ -565,26 +566,38 @@ class SqlAlchemyCommercialMasterRepository:
         is_active: bool | None,
         page: int,
         size: int,
+        *,
+        columns: LegalSupplierColumnFilters | None = None,
     ) -> Page[LegalSupplier]:
-        """Page legal suppliers."""
+        """Page legal suppliers by legal name, NIT, active flag and the column filters. With
+        ``nit_prefix`` the branches of that exact NIT come first."""
 
+        filters = columns or LegalSupplierColumnFilters()
         conditions = []
         if query:
             conditions.append(SupplierModel.legal_name.icontains(query, autoescape=True))
         if nit:
             conditions.append(SupplierModel.nit == nit)
+        nit_prefix = nit_search_prefix(filters.nit_prefix)
+        if filters.nit_prefix:
+            # Text without a digit is no NIT: nothing starts with it.
+            conditions.append(
+                prefix_condition(SupplierModel.nit, nit_prefix) if nit_prefix else false()
+            )
+        legal_name = text_condition(SupplierModel.legal_name, filters.legal_name, "words")
+        if legal_name is not None:
+            conditions.append(legal_name)
         if is_active is not None:
             conditions.append(SupplierModel.is_active.is_(is_active))
-        select_rows = (
-            select(SupplierModel)
-            .where(*conditions)
-            .order_by(
-                SupplierModel.is_active.desc(),
-                SupplierModel.legal_name,
-                SupplierModel.nit,
-                SupplierModel.branch_id,
-            )
-        )
+        order = [
+            SupplierModel.is_active.desc(),
+            SupplierModel.legal_name,
+            SupplierModel.nit,
+            SupplierModel.branch_id,
+        ]
+        if nit_prefix:
+            order.insert(0, exact_first(SupplierModel.nit, nit_prefix))
+        select_rows = select(SupplierModel).where(*conditions).order_by(*order)
         count = select(func.count()).select_from(SupplierModel).where(*conditions)
         rows, total = await self._page(select_rows, count, page, size)
         return Page([_legal_supplier(row) for row in rows], total, page, size)
