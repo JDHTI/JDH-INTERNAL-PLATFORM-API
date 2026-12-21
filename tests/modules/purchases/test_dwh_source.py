@@ -45,6 +45,7 @@ PENDING_ROW = {
 GROUP_ROW = {
     "key": "233",
     "name": "FAMILIA SANCELA",
+    "is_total": False,
     "entries": Decimal(100),
     "returns": Decimal(5),
     "net": Decimal(95),
@@ -54,24 +55,31 @@ GROUP_ROW = {
     "suppliers": 1,
     "lead": Decimal("4.5"),
 }
+TOTAL_ROW = {**GROUP_ROW, "key": None, "name": "FAMILIA SANCELA", "is_total": True}
 
 
 class FakeConnection:
-    def __init__(self, fail: bool = False) -> None:
+    def __init__(self, fail: bool = False, last: date | None = date(2026, 12, 5)) -> None:
         self.calls: list[tuple[str, tuple]] = []
         self.fail = fail
+        self.last = last
+        self.release: asyncio.Event | None = None
 
     async def fetch(self, query, *args, timeout=None, settings=None):
         if self.fail:
             raise DataProviderUnavailable("down")
         self.calls.append((query, args))
+        if self.release is not None:
+            await self.release.wait()
         if "ordenes_compra_pendientes" in query:
             return [PENDING_ROW]
         if "max(fecha)" in query:
-            return [{"last": date(2026, 12, 5)}]
+            if self.last is None and "current_date - " in query:
+                return [{"last": None}]  # no entries in the recent days
+            return [{"last": self.last or date(2025, 3, 1)}]
         if "centros_operacion" in query:
             return [{"codigo": "001", "descripcion": "ANTIOQUIA"}]
-        return [GROUP_ROW]
+        return [GROUP_ROW, TOTAL_ROW]
 
 
 class Clock:
@@ -110,17 +118,21 @@ def test_the_entries_query_binds_the_filters_and_counts_ea_and_de() -> None:
     source = WarehousePurchaseReportSource(connection)
     filters = PurchaseFilters(co="001", category="ASEO", supplier="233", nit="890900161")
 
-    rows = asyncio.run(source.entry_groups(filters, date(2026, 1, 1), date(2026, 11, 30), "mes"))
+    rows, total = asyncio.run(source.entries(filters, date(2026, 1, 1), date(2026, 11, 30), "mes"))
 
+    assert len(connection.calls) == 1  # the rows and their total in one read
     query, args = connection.calls[0]
     assert query.startswith("/* plataforma:compras */")
     assert "to_char(e.fecha, 'YYYY-MM') as key" in query
+    assert "group by grouping sets ((to_char(e.fecha, 'YYYY-MM')), ())" in query
     assert "e.documento like 'EA-%' or e.documento like 'DE-%'" in query
     assert args == (date(2026, 1, 1), date(2026, 11, 30), "001", "ASEO", "233", "890900161")
     assert "e.co_docto = $3" in query and "p.cod_proveedor = $5" in query
+    assert len(rows) == 1
     row = rows[0]
     assert (row.key, row.net, row.returns, row.references) == ("233", Decimal(95), Decimal(5), 4)
     assert row.real_lead_days == Decimal("4.5")
+    assert (total.key, total.name, total.net) == (None, "Total", Decimal(95))
 
 
 def test_the_entries_of_a_warehouse_and_an_order() -> None:
@@ -128,11 +140,68 @@ def test_the_entries_of_a_warehouse_and_an_order() -> None:
     source = WarehousePurchaseReportSource(connection)
     filters = PurchaseFilters(warehouse="MDE1", document="ODC-64102")
 
-    asyncio.run(source.entry_totals(filters, date(2026, 11, 1), date(2026, 11, 30)))
+    asyncio.run(source.entries(filters, date(2026, 11, 1), date(2026, 11, 30), "proveedor"))
 
     query, args = connection.calls[0]
     assert "e.bodega = $3" in query and "e.docto_orden = $4" in query
     assert args[2:] == ("MDE1", "ODC-64102")
+
+
+def test_the_entries_are_kept_longer_than_the_rest() -> None:
+    connection = FakeConnection()
+    clock = Clock()
+    source = WarehousePurchaseReportSource(
+        connection, clock=clock, cache_seconds=600, entries_cache_seconds=3600
+    )
+    days = (PurchaseFilters(), date(2026, 1, 1), date(2026, 12, 21), "proveedor")
+
+    asyncio.run(source.entries(*days))
+    clock.now = 3000
+    asyncio.run(source.entries(*days))
+    assert len(connection.calls) == 1
+
+    clock.now = 3601
+    asyncio.run(source.entries(*days))
+    assert len(connection.calls) == 2
+
+
+def test_the_last_day_is_read_on_the_recent_days_and_then_on_all() -> None:
+    connection = FakeConnection()
+    assert asyncio.run(WarehousePurchaseReportSource(connection).entries_until()) == date(
+        2026, 12, 5
+    )
+    assert len(connection.calls) == 1
+    assert "between current_date - 120 and current_date" in connection.calls[0][0]
+
+    old = FakeConnection(last=None)
+    assert asyncio.run(WarehousePurchaseReportSource(old).entries_until()) == date(2025, 3, 1)
+    assert len(old.calls) == 2
+
+
+def test_a_read_in_flight_is_shared_and_outlives_the_request_that_gave_up() -> None:
+    connection = FakeConnection()
+    source = WarehousePurchaseReportSource(connection)
+    days = (PurchaseFilters(), date(2026, 1, 1), date(2026, 12, 21), "proveedor")
+
+    async def scenario():
+        connection.release = asyncio.Event()
+        first = asyncio.ensure_future(source.entries(*days))
+        second = asyncio.ensure_future(source.entries(*days))
+        await asyncio.sleep(0)
+        await asyncio.sleep(0)
+        first.cancel()  # the request that started the read gives up
+        await asyncio.sleep(0)
+        connection.release.set()
+        rows, _ = await second
+        connection.release = None
+        again, _ = await source.entries(*days)  # from the cache
+        return first.cancelled(), rows, again
+
+    cancelled, rows, again = asyncio.run(scenario())
+
+    assert cancelled
+    assert len(connection.calls) == 1
+    assert rows == again and rows[0].key == "233"
 
 
 def test_the_labels_of_centers_and_nothing_for_suppliers() -> None:

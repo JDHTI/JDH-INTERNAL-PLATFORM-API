@@ -25,14 +25,10 @@ class PurchaseSource(Protocol):
         """The entry lines of some days with the days their order took."""
         ...
 
-    async def entry_groups(
+    async def entries(
         self, filters: PurchaseFilters, since: date, until: date, by: str
-    ) -> list[EntryGroup]:
-        """The entries and returns of some days by a dimension."""
-        ...
-
-    async def entry_totals(self, filters: PurchaseFilters, since: date, until: date) -> EntryGroup:
-        """The entries and returns of some days, all together."""
+    ) -> tuple[list[EntryGroup], EntryGroup]:
+        """The entries and returns of some days by a dimension, and all together."""
         ...
 
     async def entries_until(self) -> date | None:

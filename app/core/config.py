@@ -303,6 +303,9 @@ class Settings(BaseSettings):
     INVENTORY_MAX_WINDOW_DAYS: int = 365
     # Days of inventory from which a reference counts as overstock, unless the screen asks.
     INVENTORY_DEFAULT_OVERSTOCK_DAYS: int = 60
+    # Compras ingresadas keeps its answers longer: the entries change once a day, with the
+    # morning load of the DWH.
+    PURCHASES_ENTRIES_CACHE_SECONDS: float = 3600.0
 
     # Ventas y márgenes. The daily job copies the sales by day from the start (a year back, for
     # comparisons), the month in course, the one before and a few missing months per run.
@@ -918,6 +921,9 @@ class Settings(BaseSettings):
                 "default_window_days": self.INVENTORY_DEFAULT_WINDOW_DAYS,
                 "max_window_days": self.INVENTORY_MAX_WINDOW_DAYS,
                 "default_overstock_days": self.INVENTORY_DEFAULT_OVERSTOCK_DAYS,
+            },
+            "purchases": {
+                "entries_cache_seconds": self.PURCHASES_ENTRIES_CACHE_SECONDS,
             },
             "sales": {
                 "start_date": self.SALES_START_DATE,

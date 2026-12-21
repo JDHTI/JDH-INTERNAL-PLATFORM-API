@@ -3,12 +3,13 @@ lines) and the entries grouped in the warehouse."""
 
 from __future__ import annotations
 
+import asyncio
 from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass, replace
 from datetime import date, datetime, timedelta
 from decimal import Decimal
 
-from app.core.errors import InvalidInputError
+from app.core.errors import DependencyUnavailableError, InvalidInputError
 from app.modules.purchases.domain.entities import (
     AGE_BUCKETS,
     BY_CO,
@@ -36,6 +37,8 @@ from app.modules.supplier_service_level.domain.entities import normalize_co, nor
 MAX_PAGE_SIZE = 200
 REAL_LEAD_DAYS = 90
 MAX_MONTHS = 24
+# Seconds a summary of the purchases received may take in all, under the proxy's 30 s.
+DEADLINE_SECONDS = 25.0
 _STARTS = {label: first for label, first, _ in AGE_BUCKETS}
 
 
@@ -133,6 +136,7 @@ class PurchasesService:
         today: Callable[[], date],
         real_lead_days: int = REAL_LEAD_DAYS,
         max_months: int = MAX_MONTHS,
+        deadline: float = DEADLINE_SECONDS,
     ) -> None:
         """Create the service.
 
@@ -142,6 +146,7 @@ class PurchasesService:
             today (Callable[[], date]): Today in Bogotá.
             real_lead_days (int): Days of entries the real lead time is measured on.
             max_months (int): The longest range of the purchases received.
+            deadline (float): Seconds a summary of the purchases received may take in all.
         """
 
         self.source = source
@@ -149,6 +154,7 @@ class PurchasesService:
         self.today = today
         self.real_lead_days = real_lead_days
         self.max_months = max_months
+        self.deadline = deadline
 
     def filters(
         self,
@@ -373,21 +379,31 @@ class PurchasesService:
         self, filters: PurchaseFilters, since: date, until: date, by: str
     ) -> EntrySummary:
         """The purchases received of some days by a dimension (months in order, the rest by net
-        value) and the total.
+        value) and the total. The reads run together and the answer gives up after ``deadline``
+        seconds, before the proxy cuts it; the reads keep going and fill the cache for the retry.
 
         Raises:
             InvalidInputError: An unknown dimension.
+            DependencyUnavailableError: The warehouse failed or took longer than ``deadline``.
         """
 
         if by not in ENTRY_DIMENSIONS:
             raise InvalidInputError(f"Desglose desconocido: {by}")
-        rows = await self.source.entry_groups(filters, since, until, by)
-        labels = await self.source.labels(by)
+        try:
+            async with asyncio.timeout(self.deadline):
+                (rows, total), labels, data_until = await asyncio.gather(
+                    self.source.entries(filters, since, until, by),
+                    self.source.labels(by),
+                    self.source.entries_until(),
+                )
+        except TimeoutError as exc:
+            raise DependencyUnavailableError(
+                "El DWH está tardando en responder las compras; intenta de nuevo en un momento"
+            ) from exc
         if labels:
             rows = [replace(row, name=labels.get(row.key or "", row.name)) for row in rows]
         if by in (BY_MONTH, BY_CO, BY_WAREHOUSE):
             rows = sorted(rows, key=lambda row: row.key or "")
         else:
             rows = sorted(rows, key=lambda row: (row.key is None, -row.net, row.key or ""))
-        total = await self.source.entry_totals(filters, since, until)
-        return EntrySummary(since, until, await self.source.entries_until(), by, rows, total)
+        return EntrySummary(since, until, data_until, by, rows, total)

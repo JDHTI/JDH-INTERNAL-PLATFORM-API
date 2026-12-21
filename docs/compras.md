@@ -116,6 +116,14 @@ Los CSV van separados por `;`, con coma decimal y en UTF-8 con BOM, para que Exc
 ## Lectura
 
 - Se usa la misma conexión de solo lectura y la misma configuración que Inventarios: `INVENTORY_DWH_TIMEOUT_SECONDS` (25 s) e `INVENTORY_CACHE_SECONDS` (600 s).
+- Compras ingresadas guarda sus respuestas `PURCHASES_ENTRIES_CACHE_SECONDS` (3 600 s): las entradas solo cambian con la carga de la mañana del DWH.
 - Corren a lo sumo dos consultas a la vez.
 - Las consultas van marcadas `/* plataforma:compras */`.
 - Si el DWH no responde, la API devuelve 503.
+
+### Compras ingresadas y el corte de 30 s del proxy
+
+- El desglose y su total salen de una sola lectura (`grouping sets`). El año en curso por proveedor tarda unos 2,5 s en el DWH (2026-12-21).
+- Esa lectura, los nombres de C.O. o bodegas y el último día con entradas corren a la vez. El último día se busca primero en los 120 días recientes, por el índice de fecha.
+- La respuesta completa tiene un límite de `INVENTORY_DWH_TIMEOUT_SECONDS` (25 s). Si el DWH tarda más, la API responde 503 con «intenta de nuevo en un momento», antes de que el proxy corte la petición a los 30 s.
+- La lectura no se cancela con la petición: sigue hasta terminar y deja la respuesta en caché, así que el reintento suele salir de inmediato. Dos peticiones iguales al mismo tiempo comparten una sola lectura.

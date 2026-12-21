@@ -1600,9 +1600,11 @@ class V1Container(containers.DeclarativeContainer):
             schema=settings.provided.DWH_SCHEMA,
             timeout=config.inventory.dwh_timeout,
             cache_seconds=config.inventory.cache_seconds,
+            entries_cache_seconds=config.purchases.entries_cache_seconds,
         ),
         lead_times=providers.Factory(SqlAgreedLeadTimes, database=database),
         today=pqrsf_calendar.provided.today,
+        deadline=config.inventory.dwh_timeout,
     )
     # --- Liquidación de apoyos (BI): what each supplier owes for a month of sales ---
     support_settlement_service = providers.Factory(

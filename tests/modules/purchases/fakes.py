@@ -87,16 +87,15 @@ class FakePurchaseSource:
         self.asked.append(("leads", since, until))
         return list(self.leads)
 
-    async def entry_groups(self, filters: PurchaseFilters, since: date, until: date, by: str):
+    async def entries(self, filters: PurchaseFilters, since: date, until: date, by: str):
         self.asked.append(("groups", filters, since, until, by))
+        total = entry("30", None, "Total")
         if by == "mes":
-            return [entry("20", "2026-02"), entry("10", "2026-01")]
+            return [entry("20", "2026-02"), entry("10", "2026-01")], total
         if by == "co":
-            return [entry("5", "003"), entry("30", "001")]
-        return [entry("5", None), entry("10", "8", "TEAM FOODS"), entry("15", "233", "FAMILIA")]
-
-    async def entry_totals(self, filters, since, until):
-        return entry("30", None, "Total")
+            return [entry("5", "003"), entry("30", "001")], total
+        rows = [entry("5", None), entry("10", "8", "TEAM FOODS"), entry("15", "233", "FAMILIA")]
+        return rows, total
 
     async def entries_until(self) -> date | None:
         return date(2026, 12, 5)
