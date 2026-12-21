@@ -93,10 +93,27 @@ BADLY_SET_DISCOUNT = "descuento_mal_montado"
 DISCOUNT_ACTIVITY = "actividad_temporal"
 DISCOUNT_CUSTOMER = "cliente"
 DISCOUNT_BADLY_SET = "mal_montado"
+# A discount on a reference whose temporary activity ended before the validation (2026-12-21).
+DISCOUNT_EXPIRED_ACTIVITY = "actividad_vencida"
 
 
 def _temporary(agreement: Agreement) -> bool:
     return agreement.kind == TEMPORARY_ACTIVITY
+
+
+def expired_activity(
+    agreement: Agreement, line: OrderLine, customer: CustomerScope | None, today: date
+) -> bool:
+    """A temporary activity that would cover the line but ended before ``today``, the day of
+    the validation (BI, 2026-12-21). Once it ended the reference is a normal product: the
+    activity is neither a support out of date nor a reason to hold a discount."""
+
+    return (
+        _temporary(agreement)
+        and agreement.valid_to is not None
+        and agreement.valid_to < today
+        and scope_of(agreement, line, customer, today) == OUT_OF_DATE
+    )
 
 
 def _day(value: date | None) -> str:
@@ -111,7 +128,8 @@ def badly_set_discount(
     SIESA carries a temporary activity as a discount at the foot of the invoice. When the line
     carries a discount and its reference has temporary activities for it (``scopes``: each
     support with :func:`scope_of` on ``today``, the day of the validation), one must be in
-    force. If none is, the latest one tells why: it ended, or it has not started.
+    force. If none is, the latest one tells why: it has not started. An activity that ended
+    never reaches here (:func:`expired_activity`, 2026-12-21): the line is a normal product.
     """
 
     if not line.discount_pct or line.discount_pct <= ZERO:
@@ -132,8 +150,10 @@ def badly_set_discount(
 
 
 def discount_source(line: OrderLine, result: LineResult) -> str | None:
-    """Where a line's discount comes from: a temporary activity in force, the customer (no
-    activity in the master) or badly set (the activity is not in force). ``None`` without one."""
+    """Where a line's discount comes from: a temporary activity in force, badly set (an
+    activity that has not started), after an activity that ended (the line is a normal
+    product, the discount is only marked) or the customer (no activity in the master).
+    ``None`` without one."""
 
     if not line.discount_pct or line.discount_pct <= ZERO:
         return None
@@ -141,6 +161,8 @@ def discount_source(line: OrderLine, result: LineResult) -> str | None:
         return DISCOUNT_BADLY_SET
     if any(item.kind == TEMPORARY_ACTIVITY for item in result.checks):
         return DISCOUNT_ACTIVITY
+    if result.expired_activity:
+        return DISCOUNT_EXPIRED_ACTIVITY
     return DISCOUNT_CUSTOMER
 
 
@@ -885,6 +907,10 @@ def decide(
     if product is not None and product.category and line.category is None:
         # The file has no category: the products master's says which category exception applies.
         line = replace(line, category=product.category)
+    # An activity that ended is not looked at (BI, 2026-12-21): the line is a normal product.
+    ended = [item for item in agreements if expired_activity(item, line, customer, today)]
+    if ended:
+        agreements = [item for item in agreements if item not in ended]
     result = _decide(line, agreements, customer, reference, basis, today, inventory, full_support)
     owed = product.liquor_tax if product and product.liquor_tax and product.liquor_tax > 0 else None
     carried = line.liquor_tax_value is not None and line.liquor_tax_value > 0
@@ -897,6 +923,7 @@ def decide(
         inventory_cost=inventory.cost if inventory else None,
         inventory_stock=inventory.stock if inventory else None,
         inventory_date=inventory.snapshot_date if inventory else None,
+        expired_activity=bool(ended),
     )
     if tax is not None and result.status == vocabulary.READY:
         # A line that meets its margin but lacks the liquor tax is held back: the order cannot

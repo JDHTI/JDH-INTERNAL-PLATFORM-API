@@ -76,12 +76,20 @@ def catalog(policy: OrderPolicy) -> tuple[Section, ...]:
                 Rule(
                     "descuento_mal_montado",
                     "Retenido por descuento mal montado",
-                    "Si la línea trae descuento y la referencia tiene actividades temporales en el "
-                    "maestro, pero ninguna está vigente el día de la validación (la última venció "
-                    "o todavía no empieza), la línea queda pendiente aunque otro apoyo la haga "
-                    "cumplir, y el pedido no se libera por su margen; solo una persona puede "
-                    "aprobarlo.",
+                    "Si la línea trae descuento y la referencia tiene una actividad temporal en el "
+                    "maestro que todavía no empieza el día de la validación (y ninguna vigente), "
+                    "la línea queda pendiente aunque otro apoyo la haga cumplir, y el pedido no "
+                    "se libera por su margen; solo una persona puede aprobarlo.",
                     HOLDS,
+                ),
+                Rule(
+                    "actividad_vencida",
+                    "Actividad temporal vencida",
+                    "Si la actividad temporal de la referencia terminó antes del día de la "
+                    "validación, la referencia es un producto normal: la actividad no se mira y "
+                    "la línea se decide con su margen y sus otros apoyos. Si trae descuento, es "
+                    "del cliente y se resalta como «Actividad vencida».",
+                    INFORMS,
                 ),
                 Rule(
                     "descuento_cliente",

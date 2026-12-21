@@ -77,6 +77,7 @@ def _result_columns(result: LineResult) -> dict[str, object]:
         "inventory_cost": result.inventory_cost,
         "inventory_stock": result.inventory_stock,
         "inventory_date": result.inventory_date,
+        "expired_activity": result.expired_activity,
     }
 
 
@@ -99,6 +100,7 @@ def _stored(model: OrderValidationLineModel) -> StoredLine:
         inventory_cost=model.inventory_cost,
         inventory_stock=model.inventory_stock,
         inventory_date=model.inventory_date,
+        expired_activity=bool(model.expired_activity),
     )
     return StoredLine(id=model.id, line=line, result=result)
 

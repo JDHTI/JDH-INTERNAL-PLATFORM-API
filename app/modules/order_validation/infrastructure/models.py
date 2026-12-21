@@ -145,4 +145,6 @@ class OrderValidationLineModel(Base):
     inventory_cost: Mapped[Decimal | None] = mapped_column(Numeric(18, 4))
     inventory_stock: Mapped[Decimal | None] = mapped_column(Numeric(18, 4))
     inventory_date: Mapped[date | None] = mapped_column(Date)
+    # A temporary activity for the line ended before the validation (migration 0135).
+    expired_activity: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default="false")
     checks: Mapped[list[dict[str, Any]]] = mapped_column(JSONB, nullable=False, server_default="[]")

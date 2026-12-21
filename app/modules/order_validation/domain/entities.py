@@ -219,6 +219,9 @@ class LineResult:
     inventory_cost: Decimal | None = None
     inventory_stock: Decimal | None = None
     inventory_date: date | None = None
+    # The reference had a temporary activity for the line that ended before the validation
+    # (BI, 2026-12-21): the line was judged as a normal product; a discount is only marked.
+    expired_activity: bool = False
 
 
 @dataclass(frozen=True)

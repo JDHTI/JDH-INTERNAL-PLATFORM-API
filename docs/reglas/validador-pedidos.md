@@ -241,29 +241,48 @@ liberación automática) o **informa** (solo muestra un dato).
 
 ## Retenido por descuento mal montado {#validador-descuento-mal-montado}
 
-- **Qué hace:** si la línea trae descuento y la referencia tiene actividades temporales en el
-  maestro, pero ninguna está vigente el día en que se valida el archivo, la línea queda pendiente
-  con «Retenido por descuento mal montado». Efecto: retiene.
+- **Qué hace:** si la línea trae descuento y la referencia tiene una actividad temporal en el
+  maestro que todavía no empieza el día en que se valida el archivo (y ninguna vigente), la línea
+  queda pendiente con «Retenido por descuento mal montado». Efecto: retiene.
 - **Dónde aplica:** Validador de pedidos › detalle del pedido (motivo de la línea y chip «Descuento
   mal montado» junto al descuento).
 - **Cálculo:**
   ```formula
   retiene si: descuento de la línea > 0
-              y la referencia tiene actividades temporales que cubren la línea
+              y la referencia tiene actividades temporales que cubren la línea y aún no empiezan
               y ninguna está vigente el día de la validación
   ```
 - **Excepciones:**
-  - Se mira la última actividad de la referencia: si venció, el detalle dice cuándo rigió; si
-    todavía no empieza, desde cuándo rige.
+  - El detalle dice desde cuándo rige la próxima actividad de la referencia.
   - Retiene aunque otro apoyo (por ejemplo, un táctico del cliente) haga cumplir la línea. Ningún
     apoyo recompone la línea: cuenta con el margen del archivo.
   - El margen del pedido no la rescata, ni con umbral ni con tolerancia. Solo una persona puede
     liberar el pedido, con aprobación manual.
-  - Sin descuento en la línea, una actividad vencida no retiene nada: la línea se decide como
-    cualquier otra.
+  - Una actividad que ya terminó no retiene: ver
+    [Actividad temporal vencida](validador-pedidos.md#validador-actividad-vencida).
+- **Ejemplo:** la actividad de Unilever sobre la referencia 1001 rige del 20/12/2026 al
+  31/12/2026. Un pedido con 10 % de descuento validado el 15 queda retenido.
+- **Desde:** 2026-12-15. Decisión de BI. Desde el 2026-12-21 solo retiene una actividad que aún no
+  empieza.
+
+## Actividad temporal vencida {#validador-actividad-vencida}
+
+- **Qué hace:** si la actividad temporal de la referencia terminó antes del día en que se valida
+  el archivo, la referencia se trata como un producto normal: la actividad no se mira, ni como
+  apoyo fuera de vigencia ni para retener el descuento. Si la línea trae descuento es porque el
+  cliente lo tiene; la línea se decide con su margen (y sus otros apoyos) y el descuento se
+  resalta con la chip «Actividad vencida». Efecto: informa.
+- **Dónde aplica:** Validador de pedidos › detalle del pedido (chip «Actividad vencida» junto al
+  descuento).
+- **Excepciones:**
+  - Si otra actividad de la referencia está vigente, cuenta esa; si otra todavía no empieza, la
+    línea con descuento queda retenida por descuento mal montado.
+  - Sin descuento en la línea no se resalta nada.
+  - Los archivos validados antes del 2026-12-21 muestran la chip después de revalidarlos.
 - **Ejemplo:** la actividad de Unilever sobre la referencia 1001 rigió del 03/12/2026 al
-  14/12/2026. Un pedido del 14 con 10 % de descuento, validado el 15, queda retenido.
-- **Desde:** 2026-12-15. Decisión de BI.
+  14/12/2026. Un pedido del 14 con 10 % de descuento y margen 20 %, validado el 15, sale listo
+  contra el margen óptimo de 19 %, con la chip «Actividad vencida».
+- **Desde:** 2026-12-21. Decisión de BI: un pedido no se retiene por una actividad que ya venció.
 
 ## Descuento al cliente {#validador-descuento-cliente}
 
@@ -275,7 +294,8 @@ liberación automática) o **informa** (solo muestra un dato).
 - **Excepciones:**
   - El margen del archivo ya viene después del descuento: SIESA margina sobre el precio neto. Así
     que no se vuelve a descontar.
-  - Si un descuento sale de una actividad temporal vigente, la chip dice «Actividad temporal».
+  - Si un descuento sale de una actividad temporal vigente, la chip dice «Actividad temporal»; si
+    la actividad ya venció, «Actividad vencida».
 - **Ejemplo:** referencia a $74.924 con 10 % de descuento y costo de $60.433: el precio neto es
   $67.431 y el margen del archivo, 10,38 %. Sin el descuento sería 19,34 %.
 - **Desde:** 2026-12-15. Decisión de BI.
