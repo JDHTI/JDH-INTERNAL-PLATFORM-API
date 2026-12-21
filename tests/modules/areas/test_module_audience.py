@@ -43,12 +43,17 @@ async def test_the_readers_of_a_module_with_the_first_one_they_can_open(
     audience = await areas.module_audience("comercial", MODULES)
 
     assert audience.slug == "comercial" and audience.name == "Comercial"
-    # ``productos-alzas`` is excluded from Comercial: even its leader opens «Cambios de precio».
+    # ``productos-alzas`` is excluded from Comercial: even its leader opens «Cambios de precio»,
+    # which every member reads since 2026-12-18, the advisor without the key included.
     assert dict(audience.members) == {
         people["gerente"].user_id: CHANGES,
         people["lider"].user_id: CHANGES,
         people["director"].user_id: CHANGES,
+        people["asesor"].user_id: CHANGES,
     }
+    # A module a role must be granted still leaves the advisor out.
+    granted = await areas.module_audience("comercial", ("presupuesto-comercial",))
+    assert people["asesor"].user_id not in dict(granted.members)
 
 
 async def test_inactive_people_and_switched_off_modules_count_for_nobody(

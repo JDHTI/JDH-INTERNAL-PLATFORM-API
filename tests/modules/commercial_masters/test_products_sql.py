@@ -151,5 +151,19 @@ async def test_product_options_are_distinct_suppliers_by_name_and_sorted_categor
     assert options.categories == ["ALIMENTOS", "ASEO"]
 
 
+async def test_the_master_never_lists_a_service() -> None:
+    database = _Database()
+    repo = SqlAlchemyCommercialMasterRepository(database)
+
+    await repo.list_products("flete", None, None, None, None, 1, 50)
+    await repo.product_options()
+
+    count, page, _, categories = map(_sql, database.statements)
+    service = "upper(trim(products.category)) NOT IN ('SERVICIOS')"
+    for query in (count, page, categories):
+        assert service in query
+    assert "products.category IS NULL OR" in page
+
+
 def test_the_salsamentarias_margin_column_is_gone() -> None:
     assert "margin_salsamentarias" not in ProductModel.__table__.columns

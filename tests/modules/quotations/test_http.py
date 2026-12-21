@@ -13,8 +13,8 @@ from openpyxl import load_workbook
 from app.core.config import Environment, Settings
 from app.main import create_app
 from app.modules.identity.presentation.principal import get_current_principal
-from app.modules.quotations.domain.entities import ItemInfo
-from tests.modules.quotations.conftest import APPROVER, MANAGER, NIT
+from app.modules.quotations.domain.entities import ItemInfo, StockRow
+from tests.modules.quotations.conftest import APPROVER, MANAGER, NIT, cost, product
 from tests.modules.quotations.test_cost_centers import national_customer
 from tests.modules.supplier_supports.conftest import person
 
@@ -642,3 +642,62 @@ def test_list_template_contract(client) -> None:
     quotation = client.post(BASE, json={"customer_nit": NIT}).json()
     other = client.get(f"{BASE}/{quotation['id']}/list-template.xlsx")
     assert other.status_code == 422
+
+
+def test_stock_check_unpriced_and_optimal_price(client, warehouse, masters) -> None:
+    warehouse.cost_rows["26278"] = cost("26278", inventory="1000")
+    masters.catalog["26278"] = product("26278", description="Ginebra")
+    quotation = client.post(BASE, json={"customer_nit": NIT, "window_months": 12}).json()
+    warehouse.stock_rows = [StockRow("26278", "MDE1", "PRINCIPAL", "001", Decimal(4), Decimal(4))]
+
+    checked = client.post(
+        f"{BASE}/{quotation['id']}/stock-check", json={"skus": ["26278", "27000"]}
+    )
+    assert checked.status_code == 200
+    items = {item["sku"]: item for item in checked.json()["items"]}
+    assert items["26278"]["in_stock"] is True and Decimal(items["26278"]["on_hand"]) == 4
+    assert items["27000"]["in_stock"] is False and items["27000"]["warehouses"] == 0
+    assert (
+        client.post(f"{BASE}/{quotation['id']}/stock-check", json={"skus": []}).status_code == 422
+    )
+
+    added = client.post(
+        f"{BASE}/{quotation['id']}/lines", json={"version": quotation["version"], "skus": ["26278"]}
+    ).json()
+    pending = client.get(f"{BASE}/{quotation['id']}/unpriced").json()
+    assert pending["version"] == added["version"]
+    (item,) = pending["items"]
+    assert item["sku"] == "26278" and item["price_to_apply"] is not None
+
+    applied = client.post(
+        f"{BASE}/{quotation['id']}/apply-optimal", json={"version": pending["version"]}
+    )
+    assert applied.status_code == 200 and applied.json()["skipped"] == []
+    line = next(line for line in applied.json()["lines"] if line["sku"] == "26278")
+    assert Decimal(line["new_price"]) == Decimal(item["price_to_apply"])
+    assert client.get(f"{BASE}/{quotation['id']}/unpriced").json()["items"] == []
+    # The notice is only for a list update.
+    assert client.get(f"{BASE}/{quotation['id']}/list-notice.xlsx").status_code == 422
+
+
+def test_a_quotation_starts_with_a_supplier(client, masters, warehouse) -> None:
+    masters.listing = {"26278": ("359", "LICORES")}
+    warehouse.stock_rows = [StockRow("26278", "MDE1", "PRINCIPAL", "001", Decimal(4), Decimal(4))]
+
+    created = client.post(
+        BASE,
+        json={"customer_nit": NIT, "window_months": 12, "initial_supplier_code": "359"},
+    )
+
+    assert created.status_code == 201
+    assert {line["sku"] for line in created.json()["lines"]} == {"2537", "26278"}
+    both = client.post(
+        BASE,
+        json={
+            "customer_nit": NIT,
+            "window_months": 12,
+            "initial_supplier_code": "359",
+            "initial_category": "ASEO",
+        },
+    )
+    assert both.status_code == 422

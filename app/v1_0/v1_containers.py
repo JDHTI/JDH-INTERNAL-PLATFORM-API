@@ -240,6 +240,7 @@ from app.modules.quotations.infrastructure.lines_workbook import QuotationLinesW
 from app.modules.quotations.infrastructure.liquor_repository import (
     SqlAlchemyLiquorTaxRepository,
 )
+from app.modules.quotations.infrastructure.list_notice_workbook import ListNoticeWorkbook
 from app.modules.quotations.infrastructure.list_template_file import ListTemplateFile
 from app.modules.quotations.infrastructure.masters import SqlAlchemyQuotationMasterSource
 from app.modules.quotations.infrastructure.offer_workbook import CustomerOfferWorkbook
@@ -1118,6 +1119,7 @@ class V1Container(containers.DeclarativeContainer):
     )
     quotation_offer_writer = providers.Singleton(CustomerOfferWorkbook)
     quotation_lines_writer = providers.Singleton(QuotationLinesWorkbook)
+    quotation_notice_writer = providers.Singleton(ListNoticeWorkbook)
     quotation_template_reader = providers.Singleton(ListTemplateFile)
     quotation_repository = providers.Factory(SqlAlchemyQuotationRepository, database=database)
     quotation_warehouse_source = providers.Factory(
@@ -1227,6 +1229,9 @@ class V1Container(containers.DeclarativeContainer):
         main_managers=main_list_manager_policy,
         main_approvers=main_list_approver_policy,
         directors=commercial_director_policy,
+        # BI hears of every quotation and list update sent to validation (2026-12-18).
+        notifier=notification_service,
+        notice_writer=quotation_notice_writer,
         # The call center's leader sees the quotations of every member of the area.
         team=providers.Factory(
             AreaTeam,

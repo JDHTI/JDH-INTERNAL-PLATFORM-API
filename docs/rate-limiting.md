@@ -533,6 +533,7 @@ Agregar una `Rule` en `app/core/rate_policy.py` y regenerar la tabla de abajo co
 | `DELETE` | `/v1/quotations/{quotation_id}` | `relaxed` |  |
 | `GET` | `/v1/quotations/{quotation_id}` | `read` |  |
 | `POST` | `/v1/quotations/{quotation_id}/answer` | `relaxed` |  |
+| `POST` | `/v1/quotations/{quotation_id}/apply-optimal` | `relaxed` |  |
 | `PATCH` | `/v1/quotations/{quotation_id}/billing-center` | `relaxed` |  |
 | `POST` | `/v1/quotations/{quotation_id}/confirm` | `relaxed` |  |
 | `POST` | `/v1/quotations/{quotation_id}/correct` | `relaxed` |  |
@@ -547,6 +548,7 @@ Agregar una `Rule` en `app/core/rate_policy.py` y regenerar la tabla de abajo co
 | `GET` | `/v1/quotations/{quotation_id}/lines.xlsx` | `read` |  |
 | `POST` | `/v1/quotations/{quotation_id}/lines/remove` | `relaxed` |  |
 | `DELETE` | `/v1/quotations/{quotation_id}/lines/{sku}` | `relaxed` |  |
+| `GET` | `/v1/quotations/{quotation_id}/list-notice.xlsx` | `read` |  |
 | `POST` | `/v1/quotations/{quotation_id}/list-template` | `relaxed` |  |
 | `GET` | `/v1/quotations/{quotation_id}/list-template.xlsx` | `read` |  |
 | `POST` | `/v1/quotations/{quotation_id}/local-lines` | `relaxed` |  |
@@ -556,7 +558,9 @@ Agregar una `Rule` en `app/core/rate_policy.py` y regenerar la tabla de abajo co
 | `POST` | `/v1/quotations/{quotation_id}/return` | `relaxed` |  |
 | `POST` | `/v1/quotations/{quotation_id}/send` | `relaxed` |  |
 | `GET` | `/v1/quotations/{quotation_id}/stock-breakdown` | `read` |  |
+| `POST` | `/v1/quotations/{quotation_id}/stock-check` | `relaxed` |  |
 | `POST` | `/v1/quotations/{quotation_id}/support-requests` | `relaxed` |  |
+| `GET` | `/v1/quotations/{quotation_id}/unpriced` | `read` |  |
 | `POST` | `/v1/quotations/{quotation_id}/uploaded` | `relaxed` |  |
 | `POST` | `/v1/quotations/{quotation_id}/validate` | `relaxed` |  |
 | `GET` | `/v1/roles` | `read` |  |
