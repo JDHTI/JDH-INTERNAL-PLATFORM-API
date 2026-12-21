@@ -374,9 +374,10 @@ liberación automática) o **informa** (solo muestra un dato).
   1. falta proveedor, precio o margen           → pendiente: Datos incompletos
   2. margen 100 %                               → lista con existencias; si no, pendiente
   3. costo de la bodega entre 0 y 1             → lista: precio libre
-  4. descuento sin actividad temporal vigente   → pendiente: Retenido por descuento mal montado
+  4. descuento con actividad que aún no empieza → pendiente: Retenido por descuento mal montado
   5. un apoyo activo se cumple                  → lista: Cumple con el apoyo pactado
-  6. margen de la línea ≥ margen de referencia  → lista: Cumple el margen del producto
+  6. margen de la línea + umbral de negociación ≥ margen de referencia
+                                                → lista: Cumple el margen del producto
   7. se cumpliría con un apoyo en revisión      → pendiente: Apoyo pendiente de revisión
   8. hay apoyo y no se cumple                   → pendiente: No cumple las condiciones del apoyo
   9. hay apoyo y no se puede evaluar            → pendiente: Apoyo no evaluable por pedido
@@ -392,7 +393,19 @@ liberación automática) o **informa** (solo muestra un dato).
   - Los márgenes se comparan con seis decimales, para que un margen igual al objetivo no falle
     por redondeo.
   - Después de esto, una línea lista a la que le falta el impuesto al licor pasa a pendiente.
-- **Desde:** Sin fecha registrada.
+  - **Umbral de negociación (desde 2026-12-21):** el margen del producto y el objetivo propio de
+    un apoyo se cumplen con el margen de la línea (con su apoyo) más el
+    [umbral de negociación](ajuste-criterios.md#ajuste-umbral-negociacion), como en el Cotizador.
+    No baja los pisos fijos: la Excepción margen mínimo autorizado JDH, el % Margen Garantizado,
+    la excepción de margen mínimo, el precio mínimo autorizado ni la excepción por categoría.
+    Con una de esas excepciones sin dinero, tampoco el margen del producto lo usa. El detalle dice
+    «+ umbral de negociación 1,00 punto» cuando solo con él se alcanza el objetivo.
+- **Parámetro:** {{parametro:umbral_negociacion}} (Ajuste de criterios). Si no se puede leer,
+  la línea necesita su objetivo completo.
+- **Ejemplo:** margen óptimo 17 % y umbral de 1 punto: una línea al 16,8 % queda lista; al
+  15,99 %, pendiente.
+- **Desde:** Sin fecha registrada. El umbral de negociación, desde el 2026-12-21 (decisión de BI:
+  si cada línea cumple con el umbral, el pedido se libera de inmediato).
 
 ## Costo del pedido distinto del costo de la bodega {#validador-costo-distinto}
 

@@ -163,7 +163,11 @@ def catalog(policy: OrderPolicy) -> tuple[Section, ...]:
                     "cumple_margen_lista",
                     "Cumple el margen del producto",
                     "Sin apoyo que se cumpla, la línea queda lista si su margen ya alcanza el "
-                    "margen del producto para el canal.",
+                    "margen del producto para el canal. Desde el 2026-12-21 el margen del producto "
+                    "y el objetivo propio de un apoyo se cumplen con el umbral de negociación de "
+                    "Ajuste de criterios (1 punto: con 17 %, desde 16 %), como en el Cotizador; "
+                    "los mínimos JDH, el % Margen Garantizado y la excepción por categoría no lo "
+                    "usan.",
                     RELEASES,
                 ),
                 Rule(

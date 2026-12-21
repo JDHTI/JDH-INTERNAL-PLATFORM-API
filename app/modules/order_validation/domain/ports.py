@@ -61,6 +61,14 @@ class SettlementSource(Protocol):
         ...
 
 
+class NegotiationSource(Protocol):
+    """«Umbral de negociación» of Ajuste de criterios (2026-12-21)."""
+
+    async def negotiation_threshold(self) -> Decimal:
+        """Points under its target a line may be and still pass, as a fraction (0.01 = 1)."""
+        ...
+
+
 class SellerTeamSource(Protocol):
     """The sales team of each salesperson, from the reps master (the warehouse, read-only)."""
 

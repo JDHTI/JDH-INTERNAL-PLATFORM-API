@@ -1072,6 +1072,8 @@ class V1Container(containers.DeclarativeContainer):
         # The suppliers that settle their supports at full value (Ajuste de criterios).
         settlements=cost_settings_service,
         seller_teams=order_validation_seller_teams,
+        # «Umbral de negociación» releases a line at once (2026-12-21).
+        negotiation=cost_settings_service,
     )
     # --- Quoter (Comercial → Cotizador): live DWH reads plus the supports of the validator ---
     quotation_manager_policy = providers.Factory(

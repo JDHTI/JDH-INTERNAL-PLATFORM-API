@@ -515,9 +515,10 @@ cambia cuando hay un apoyo.
   - El archivo de pedidos no trae costo: el validador lleva cada apoyo a una parte del costo y la
     aplica al margen del pedido, así la unidad del apoyo (caja o unidad) nunca choca con la del
     pedido.
-  - En el validador la línea debe llegar al margen exigido completo, sin umbral de negociación:
-    la Excepción margen mínimo autorizado JDH si el apoyo la trae; si no, el margen del propio
-    apoyo (el garantizado en un % Margen Garantizado); si no, el margen óptimo del producto.
+  - En el validador la línea debe llegar al margen exigido: la Excepción margen mínimo autorizado
+    JDH si el apoyo la trae, o el garantizado en un % Margen Garantizado, completos; si no, el
+    margen del propio apoyo o el margen óptimo del producto, menos el umbral de negociación (desde
+    el 2026-12-21, como en el Cotizador).
   - En el validador, salvo para los proveedores que liquidan a valor completo
     ({{proveedores_liquidacion_completa}}), solo cuenta lo que le llegó al cliente según el precio
     del pedido frente al precio negociado del apoyo. Las actividades temporales cuentan con el

@@ -83,7 +83,8 @@ fórmulas completas están en [Costos y márgenes](costos-y-margenes.md),
 - **Qué hace:** fija cuántos puntos por debajo del margen objetivo puede quedar un precio y seguir
   cumpliendo, sin alerta.
 - **Dónde aplica:** Cotizador › margen mínimo, precio mínimo, cumplimiento y alerta bajo objetivo;
-  Actualización de listas y Listas principales › margen mínimo y precio mínimo.
+  Actualización de listas y Listas principales › margen mínimo y precio mínimo; Validador de
+  pedidos › cumplimiento de cada línea (desde el 2026-12-21).
 - **Cálculo:**
   ```formula
   margen mínimo = margen objetivo − umbral de negociación
@@ -92,8 +93,9 @@ fórmulas completas están en [Costos y márgenes](costos-y-margenes.md),
   - Cada cotización guarda el umbral con el que se armó y lo cambia al refrescarse.
   - Con una Excepción margen mínimo autorizado JDH o un % Margen Garantizado, el mínimo de la línea
     es el del apoyo y este umbral no cuenta.
-  - El Validador de pedidos no lo usa: tiene su propio umbral en la configuración del servidor (4
-    puntos), que no está aquí.
+  - En el Validador de pedidos una línea cuyo margen con apoyo más este umbral alcanza su
+    objetivo queda lista de inmediato (desde el 2026-12-21). Los 4 puntos de «línea muy por debajo
+    de su objetivo» y el umbral de cada archivo son otras reglas y no cambian.
 - **Parámetro:** {{parametro:umbral_negociacion}} (Ajuste de criterios). Mientras BI no lo fija,
   vale lo que diga la configuración del servidor (1 punto); acepta de 0 a 10 puntos.
 - **Ejemplo:** con margen objetivo de 20 % y un umbral de 1 punto, el margen mínimo es 19 %.
