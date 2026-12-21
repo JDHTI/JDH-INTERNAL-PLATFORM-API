@@ -122,6 +122,21 @@ def test_a_buyer_opens_the_novelties_but_not_the_entries(client, world) -> None:
     assert client.get(f"{BASE}/reasons").status_code == 200
 
 
+def test_the_novelties_filter_by_a_reason_and_by_a_kind(client, world) -> None:
+    reason = world.repository.reason("NEGOCIACION ESPECIAL")
+
+    by_reason = client.get(f"{BASE}/novelties", params={"reason_id": str(reason.id)})
+    both = client.get(
+        f"{BASE}/novelties", params={"reason_id": str(reason.id), "kind": "diferencia"}
+    )
+    entries = client.get(f"{BASE}/entries", params={"reason_id": str(reason.id)})
+
+    assert by_reason.status_code == 200, by_reason.text
+    assert both.status_code == 200, both.text
+    assert entries.status_code == 200, entries.text
+    assert client.get(f"{BASE}/novelties", params={"kind": "otra"}).status_code == 422
+
+
 def test_a_reader_sees_the_entries_but_cannot_give_reasons(client, world) -> None:
     world.caller = world.member("lector@jdh.com.co", [("analisis-entradas", "read")])
     reason = world.repository.reason("NEGOCIACION ESPECIAL")
