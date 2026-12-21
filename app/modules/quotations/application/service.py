@@ -815,10 +815,31 @@ class QuotationService:
 
     # ------------------------------------------------------------ sales scope
 
-    async def _scope(self, principal: Principal) -> SalesScope | None:
-        """The caller's sales scope; ``None`` when no resolver is wired (everything)."""
+    async def _scope(
+        self, principal: Principal, kind: str = vocabulary.QUOTATION
+    ) -> SalesScope | None:
+        """The caller's sales scope; ``None`` when no resolver is wired (everything).
 
-        return await self.sales.scope_for(principal) if self.sales is not None else None
+        A list update takes the scope's ``list_scope`` when it has one (Delegación de clientes,
+        2026-12-21): a classification ``all`` gives every customer only in the quoter.
+        """
+
+        if self.sales is None:
+            return None
+        scope = await self.sales.scope_for(principal)
+        if kind == vocabulary.LIST_UPDATE and getattr(scope, "list_scope", None) is not None:
+            return scope.list_scope  # type: ignore[union-attr]
+        return scope
+
+    @staticmethod
+    def _base_codes(scope: SalesScope | None) -> tuple[str, ...]:
+        """The person's own codes and their team's, never the delegated ones: a delegated
+        salesperson never gives a coordinator's powers (2026-12-21)."""
+
+        if scope is None or scope.codes is None:
+            return ()
+        delegated = set(getattr(scope, "delegated_codes", ()) or ())
+        return tuple(code for code in scope.codes if code not in delegated)
 
     @staticmethod
     def _restricted(scope: SalesScope | None) -> bool:
@@ -841,11 +862,12 @@ class QuotationService:
             return ()
         return tuple(sorted(set(scope.seller_codes) - self.policy.internal_accounts))
 
-    @staticmethod
-    def _coordinates(scope: SalesScope | None) -> bool:
-        """A coordinator: linked to SIESA supervisor codes, so the scope is their sellers'."""
+    @classmethod
+    def _coordinates(cls, scope: SalesScope | None) -> bool:
+        """A coordinator: linked to SIESA supervisor codes, so the scope is their sellers'
+        (never the delegated ones)."""
 
-        return scope is not None and scope.scope == TEAM_SCOPE and bool(scope.codes)
+        return scope is not None and scope.scope == TEAM_SCOPE and bool(cls._base_codes(scope))
 
     def _team_made(self, scope: SalesScope | None, quotation: Quotation) -> bool:
         """A customer quotation one of the coordinator's sellers created (2026-12-10), a
@@ -854,7 +876,7 @@ class QuotationService:
         return (
             quotation.kind == vocabulary.QUOTATION
             and self._coordinates(scope)
-            and bool(set(quotation.creator_seller_codes) & set(scope.codes or ()))  # type: ignore[union-attr]
+            and bool(set(quotation.creator_seller_codes) & set(self._base_codes(scope)))
         )
 
     @staticmethod
@@ -896,7 +918,10 @@ class QuotationService:
             if self._team_made(scope, quotation) or (
                 (self._coordinates(scope) or principal.view is not None)
                 and scope is not None
-                and scope.allows(quotation.salesperson_code)
+                and (
+                    scope.is_all
+                    or (quotation.salesperson_code or "").strip() in self._base_codes(scope)
+                )
             ):
                 return
             if self._made_in_view(principal, scope, quotation):
@@ -936,7 +961,7 @@ class QuotationService:
             # A list update of a restricted person starts from their own customers
             # (2026-12-04); the rest search every customer.
             mine = (
-                self._seller_scope(await self._scope(principal))
+                self._seller_scope(await self._scope(principal, kind))
                 if kind == vocabulary.LIST_UPDATE
                 else None
             )
@@ -1686,7 +1711,7 @@ class QuotationService:
             return [info for info in found if info is not None]
         lists = await self.warehouse.price_lists(text[:80])
         mine = (
-            self._seller_scope(await self._scope(principal))
+            self._seller_scope(await self._scope(principal, kind))
             if kind == vocabulary.LIST_UPDATE
             else None
         )
@@ -2000,7 +2025,7 @@ class QuotationService:
             raise InvalidInputError("Tipo de actualización desconocido: lista o principal")
         await self._require_manager(principal, kind)
         mine = (
-            self._seller_scope(await self._scope(principal))
+            self._seller_scope(await self._scope(principal, kind))
             if kind == vocabulary.LIST_UPDATE
             else None
         )
@@ -2430,7 +2455,7 @@ class QuotationService:
                 # made as them show up (2026-12-18).
                 scope = await self._scope(principal)
                 if self._coordinates(scope) or (principal.view is not None and scope is not None):
-                    visible_to = (principal.access_user_id, tuple(scope.codes or ()))  # type: ignore[union-attr]
+                    visible_to = (principal.access_user_id, self._base_codes(scope))
         return await self.repository.list(
             created_by_id=(
                 principal.access_user_id

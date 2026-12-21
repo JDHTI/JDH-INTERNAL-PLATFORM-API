@@ -99,6 +99,7 @@ from app.modules.costs.infrastructure.increase_repository import SqlAlchemyIncre
 from app.modules.costs.infrastructure.ledger import CommercialIncreaseLedger
 from app.modules.costs.infrastructure.repository import SqlAlchemyNoveltyRepository
 from app.modules.costs.infrastructure.supplier_items import WarehouseSupplierItems
+from app.modules.customer_delegations.application.scope import DelegatedSalesScope
 from app.modules.customer_delegations.application.service import CustomerDelegationService
 from app.modules.customer_delegations.infrastructure.repository import (
     SqlAlchemyDelegationRepository,
@@ -757,6 +758,25 @@ class V1Container(containers.DeclarativeContainer):
     customer_delegation_repository = providers.Factory(
         SqlAlchemyDelegationRepository, database=database
     )
+    # The sales scope with the delegations. Only the quoter (with its list updates) and the
+    # supports take it; the commercial budget keeps ``sales_scope_service``, so a delegate
+    # never sees nor fills the budget of the salesperson they cover.
+    delegated_sales_scope = providers.Factory(
+        DelegatedSalesScope,
+        base=sales_scope_service,
+        delegations=customer_delegation_repository,
+        calendar=pqrsf_calendar,
+        roster=sales_roster,
+    )
+    # The supports: a classification «all» counts only in the quoter.
+    supports_sales_scope = providers.Factory(
+        DelegatedSalesScope,
+        base=sales_scope_service,
+        delegations=customer_delegation_repository,
+        calendar=pqrsf_calendar,
+        roster=sales_roster,
+        all_level=False,
+    )
     customer_delegation_service = providers.Factory(
         CustomerDelegationService,
         repository=customer_delegation_repository,
@@ -925,7 +945,9 @@ class V1Container(containers.DeclarativeContainer):
         masters=master_lookup,
         managers=supplier_support_manager_policy,
         calendar=pqrsf_calendar,
-        sales=sales_scope_service,
+        # With the delegations (2026-12-21): a delegate reads the supports of the customers
+        # they cover.
+        sales=supports_sales_scope,
         # The general «Mínimo apoyado por proveedor» of the Ajuste de criterios (2026-12-10).
         minimum=cost_settings_service,
         scope_options=providers.Factory(SqlAlchemyScopeOptions, database=database),
@@ -1250,7 +1272,8 @@ class V1Container(containers.DeclarativeContainer):
         QuotationService,
         sales_backfill=quotation_sales_backfill,
         support_requests=internal_support_request_links,
-        sales=sales_scope_service,
+        # With the delegations (2026-12-21): classified people and delegated salespeople.
+        sales=delegated_sales_scope,
         repository=quotation_repository,
         warehouse=quotation_warehouse_source,
         masters=quotation_master_source,
