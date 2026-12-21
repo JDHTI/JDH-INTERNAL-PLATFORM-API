@@ -513,6 +513,26 @@ siguen con su comportamiento anterior (cantidades y oferta editables, devolver a
   Con `mine=true` ve solo las suyas.
 - **Validar:** el call center no valida. La validación sigue en BI.
 
+**Delegación de clientes** (2026-12-21, ver [delegacion-clientes.md](delegacion-clientes.md)):
+- **Quién cotiza por delegación:** una persona clasificada con vendedores asignados vigentes
+  cotiza a sus clientes como si fueran suyos (solo sus sucursales). Con una clasificación `all`
+  cotiza a cualquier cliente, como el call center; en la actualización de listas, solo la cartera
+  propia y los vendedores asignados, nunca las listas generales.
+- **Qué guarda:** la cotización o la actualización lleva `delegated_seller_codes`, los vendedores
+  delegados de sus sucursales. La oferta sigue saliendo a nombre del vendedor del cliente.
+- **Quién la ve y la edita:** el reemplazo mientras la delegación sigue; el titular (alguno de
+  sus códigos en la columna, también con `mine=true`) y su coordinador siempre. Al terminar la
+  delegación el reemplazo solo la lee: los cambios responden 403 «La delegación terminó: la
+  cotización pasó a {titular}». BI valida igual.
+- **Un vendedor delegado nunca da poderes de coordinador:** `_coordinates`, `_team_made` y el
+  `visible_to` del listado usan los códigos propios y del equipo (`base_codes`).
+- **Contrato:** `GET /permissions` trae `delegated_sellers` (`{code, name, valid_until}`);
+  `/customers` y `/business-groups` aceptan `scope=delegated` (solo los clientes de los
+  vendedores asignados hoy); el resumen trae `salesperson_code` y `salesperson_name`; la
+  cotización completa trae `delegated_from` (`{code, name}[]` o `null`) y `read_only_reason`
+  (el texto de la delegación terminada, o `null`). El 403 «no está en tu cartera» dice qué
+  delegación terminó y cuándo, si ese es el motivo.
+
 **Coordinadores y directores de Comercial** (2026-11-23):
 - **Coordinador:** un coordinador del maestro comercial (`consumo.supervisores`, rol
   `Coordinador` o `Coordinador y Director`). No necesita un permiso aparte: el maestro le da el

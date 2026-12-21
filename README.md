@@ -96,6 +96,10 @@ Si alguno de los puertos publicados ya está ocupado, cambia los valores
 - Vista comercial (BI y administradores) en `/api/v1/commercial-view`: actuar como un vendedor,
   coordinador o director del maestro comercial, con sus permisos y clientes; el autor sigue
   siendo el usuario real. Ver [`docs/vista-comercial.md`](docs/vista-comercial.md).
+- Delegación de clientes (BI y Comercial) en `/api/v1/customer-delegations`: clasificación de
+  usuarios (supernumerarios, reemplazos, asesoras del call center) y vendedores asignados con
+  vigencia, para que cubran el cotizador y la actualización de listas sin mover el código del
+  titular. Ver [`docs/delegacion-clientes.md`](docs/delegacion-clientes.md).
 - Cambios de precio (Comercial, en Maestros › Productos) vive en `/api/v1/commercial/price-changes`:
   las alzas del histórico **sin costos**, con la variación %, el estado y los precios óptimos
   sugeridos por canal. Las vistas con costos de las alzas son solo de BI y Abastecimiento. Ver

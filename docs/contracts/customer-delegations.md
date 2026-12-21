@@ -87,6 +87,10 @@ Semillas: «Supernumerario» (`assigned`), «Reemplazo» (`assigned`) y «Asesor
 - **Datos existentes.** No hay nada que llenar.
 - **Downgrade.** Borra la columna y las tres tablas.
 - **Bitácora.** Cada acción se guarda en `permission_events` con antes y después: `classification_created`, `classification_updated`, `user_classified`, `user_classification_ended`, `seller_delegated`, `seller_delegation_changed`, `seller_delegation_ended`.
+- **Llaves de `DelegationEvent.detail`.** Arriba va el estado después del cambio (o antes, cuando termina), y además `before` y `after` con las mismas llaves:
+  - delegaciones: `seller_code`, `seller_name`, `valid_from`, `valid_until`, `reason` (y `delegation_id`);
+  - personas clasificadas: `classification_name`, `access_level`, `valid_from`, `valid_until`, `note` (al quitarla, también `ended_delegations`);
+  - clasificaciones: `classification_name`, `description`, `access_level`, `is_active` (y `classification_id`).
 
 ## 3. Cómo entra la delegación en el sello
 
@@ -126,9 +130,10 @@ La oferta al cliente sigue saliendo a nombre del vendedor del cliente.
 | `GET /me` | autenticado | → `MyDelegation` |
 | `GET /classifications?include_inactive=bool` | read | → `Classification[]` |
 | `POST /classifications` | manage | `{name, description?, access_level}` → `Classification`. 409 si el nombre ya existe |
-| `PATCH /classifications/{id}` | manage | `{name?, description?, is_active?}` → `Classification`. El `access_level` no se cambia: 409 si se intenta |
+| `PATCH /classifications/{id}` | manage | `{name?, description?, is_active?}` → `Classification` con su `user_count`. El `access_level` no se cambia: 409 si se intenta |
 | `GET /users?classification_id=&q=&status=vigente\|vencido\|todos&page=&size=` | read | → `Page[ClassifiedUser]` |
-| `PUT /users/{user_id}` | manage | `{classification_id, valid_from, valid_until?, note?}` → `ClassifiedUser`. Crea o cambia la clasificación |
+| `POST /users` | manage | `{email, classification_id, valid_from, valid_until?, note?}` → `ClassifiedUser` (201). Clasifica a una persona elegida por su correo corporativo |
+| `PUT /users/{user_id}` | manage | `{classification_id, valid_from, valid_until?, note?}` → `ClassifiedUser`. Solo cambia la clasificación vigente de una persona ya clasificada |
 | `DELETE /users/{user_id}` | manage | → 204. Cierra la clasificación y termina todas sus delegaciones vigentes |
 | `GET /users/{user_id}/delegations?include_ended=bool` | read | → `SellerDelegation[]` |
 | `POST /users/{user_id}/delegations` | manage | `{seller_codes: string[] (1..50), valid_from, valid_until, reason?}` → `SellerDelegation[]` |
@@ -139,7 +144,8 @@ La oferta al cliente sigue saliendo a nombre del vendedor del cliente.
 
 ### Errores, con `detail` en español
 
-- `PUT /users/{user_id}`: 404 si el usuario no existe; 409 si está inactivo; 422 si la clasificación es `all` y la persona ya ve todo por su rol o su área, o si es coordinador con equipo; 422 si `valid_until < valid_from`.
+- `POST /users`: 404 si el correo no tiene usuario; 409 si la persona ya tiene una clasificación vigente (esa se edita con el `PUT`); y los mismos 409 y 422 del `PUT`.
+- `PUT /users/{user_id}`: 404 si el usuario no existe o no tiene una clasificación vigente; 409 si está inactivo; 422 si la clasificación es `all` y la persona ya ve todo por su rol o su área, o si es coordinador con equipo; 422 si `valid_until < valid_from`.
 - `POST /users/{user_id}/delegations`: 422 si la persona no tiene una clasificación vigente o si `valid_until < valid_from`; 404 si un código no es un vendedor activo; 409 si ya tiene ese vendedor en fechas que se cruzan o si el código es suyo.
 - Las delegaciones de vendedores se permiten con cualquier clasificación vigente: con `all` sirven para actualización de listas.
 
@@ -148,7 +154,8 @@ La oferta al cliente sigue saliendo a nombre del vendedor del cliente.
 - `GET /quotations/permissions`: agrega `delegated_sellers: DelegatedSeller[]`. `sales_scope` conserva sus cuatro valores.
 - `GET /quotations/customers` y `GET /quotations/business-groups`: aceptan `scope=delegated`, que devuelve solo los clientes de los vendedores delegados.
 - `GET /quotations` (resumen): agrega `salesperson_code` y `salesperson_name` del cliente.
-- Cotización completa: agrega `delegated_from: {code, name}[] | null`.
+- Cotización completa: agrega `delegated_from: {code, name}[] | null` y `read_only_reason: string | null`, que trae «La delegación terminó: la cotización pasó a {titular}» (o «la actualización pasó a…») cuando es de solo lectura para quien la pide porque su delegación terminó, y `null` en cualquier otro caso.
+- `GET /quotations/customers` trae `salesperson_code` y `salesperson_name` de cada cliente en todas las combinaciones, también `scope=all&kind=lista` (el selector «Por cliente»).
 - `GET /salespeople/me`: agrega `delegated_codes`.
 - Actualización de listas: `/price-lists?kind=lista`, el 403 de lista general y el 422 `elige_lista` cuentan las sucursales de los vendedores delegados igual que las propias.
 - El 403 «fuera de tu cartera» dice que la delegación terminó, y cuándo, si ese es el motivo.
@@ -225,6 +232,12 @@ export type DelegationEvent = {
 };
 
 export type Page<T> = { items: T[]; total: number; page: number; size: number };
+
+// Cotización completa (agregados)
+export type QuotationDelegationFields = {
+  delegated_from: { code: string; name: string }[] | null;
+  read_only_reason: string | null;
+};
 ```
 
 ## 7. Permisos
