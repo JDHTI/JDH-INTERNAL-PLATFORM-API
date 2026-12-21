@@ -12,6 +12,9 @@ from app.modules.commercial_budget.infrastructure import models as commercial_bu
 from app.modules.commercial_masters.infrastructure import models as commercial_masters_models
 from app.modules.cost_settings.infrastructure import models as cost_settings_models
 from app.modules.costs.infrastructure import models as costs_models
+from app.modules.customer_delegations.infrastructure import (
+    models as customer_delegations_models,
+)
 from app.modules.directory.infrastructure import models as directory_models
 from app.modules.documents.infrastructure import models as documents_models
 from app.modules.dwh_monitoring.infrastructure import models as dwh_monitoring_models
@@ -48,6 +51,7 @@ __all__ = [
     "commercial_masters_models",
     "cost_settings_models",
     "costs_models",
+    "customer_delegations_models",
     "directory_models",
     "documents_models",
     "dwh_monitoring_models",

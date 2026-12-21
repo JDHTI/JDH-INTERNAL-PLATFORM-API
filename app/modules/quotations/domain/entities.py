@@ -773,6 +773,10 @@ class Quotation:
     # The creator's own seller codes when it was created (2026-12-10): the coordinator of
     # any of them sees and edits it, a temporary customer's included.
     creator_seller_codes: tuple[str, ...] = ()
+    # Made by delegation (2026-12-21): the delegated seller codes of the customer's branches it
+    # was made with. Their holder and the holder's coordinator see and edit it; once none is
+    # delegated to its creator any more, the creator only reads it. Empty otherwise.
+    delegated_seller_codes: tuple[str, ...] = ()
 
     @property
     def is_temporary_customer(self) -> bool:
