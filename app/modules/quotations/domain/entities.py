@@ -117,6 +117,9 @@ class CustomerContext:
     seller_scope: tuple[str, ...] | None = None
     # The branches that decided the context (the restricted person's own ones).
     scope_branches: tuple[str, ...] = ()
+    # The salesperson codes of those branches (Delegación de clientes, 2026-12-21): the
+    # delegated ones among them make the quotation one made by delegation.
+    scope_sellers: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)

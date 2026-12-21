@@ -225,6 +225,7 @@ class QuotationRepository(Protocol):
         visible_to: tuple[UUID, Sequence[str]] | None = None,
         kind: str = "cotizacion",
         created_by_ids: Collection[UUID] | None = None,
+        delegated_to: Sequence[str] | None = None,
     ) -> QuotationPage: ...
 
     async def save(

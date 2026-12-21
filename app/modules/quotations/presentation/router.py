@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from datetime import date, datetime, timedelta
 from decimal import Decimal
 from typing import Annotated, Any, Literal
@@ -91,6 +91,21 @@ class SellerResponse(BaseModel):
     email: str | None
 
 
+class DelegatedSellerResponse(BaseModel):
+    """A salesperson delegated to the caller and their last day (2026-12-21)."""
+
+    code: str
+    name: str
+    valid_until: date
+
+
+class DelegatedFromResponse(BaseModel):
+    """A salesperson a quotation was made for by delegation (2026-12-21)."""
+
+    code: str
+    name: str
+
+
 class PermissionsResponse(BaseModel):
     """What the caller may do, and the salesperson linked to their e-mail."""
 
@@ -113,6 +128,9 @@ class PermissionsResponse(BaseModel):
     team_scope: Literal["all", "assigned"] | None = None
     seller_linked: bool
     seller: SellerResponse | None
+    # The salespeople delegated to the caller today (Delegación de clientes, 2026-12-21):
+    # ``scope=delegated`` gives their customers.
+    delegated_sellers: list[DelegatedSellerResponse] = []
 
 
 class RuleResponse(BaseModel):
@@ -745,6 +763,10 @@ class SummaryResponse(BaseModel):
     group_customers: int | None = None
     # Quoted to one branch of the customer (2026-11-24); ``null`` is the NIT as a whole.
     customer_branch_id: str | None = None
+    # The customer's salesperson (2026-12-21): the list shows it when the caller sees others'
+    # quotations or has delegated salespeople.
+    salesperson_code: str | None = None
+    salesperson_name: str | None = None
     # When SIESA activates the prices (set at /confirm). In «Por cargar», one already past
     # means the files come out with today's date (SIESA does not load a past one).
     activation_date: date | None = None
@@ -801,6 +823,12 @@ class QuotationResponse(SummaryResponse):
     stock_source: str | None
     salesperson_code: str | None
     salesperson_name: str | None
+    # Made by delegation (2026-12-21): the salespeople whose customers it was made for; null
+    # otherwise. The creator, the holder and BI see it.
+    delegated_from: list[DelegatedFromResponse] | None = None
+    # Why the caller only reads it: «La delegación terminó: la cotización pasó a {titular}»
+    # when their delegation ended (2026-12-21); null in any other case.
+    read_only_reason: str | None = None
     built_at: datetime
     cost_cut_date: date | None
     new_list_name: str | None
@@ -1047,6 +1075,8 @@ def _summary_values(quotation: Quotation) -> dict[str, object]:
         "business_group": quotation.business_group,
         "group_customers": quotation.group_customers,
         "customer_branch_id": quotation.customer_branch_id,
+        "salesperson_code": quotation.salesperson_code,
+        "salesperson_name": quotation.salesperson_name,
         "kind": quotation.kind,
         "source": quotation.source,
         "price_list_name": quotation.price_list_name,
@@ -1093,10 +1123,21 @@ def _warehouse_groups(quotation: Quotation) -> list[WarehouseGroupResponse]:
     ]
 
 
+def _delegated_codes(quotation: Quotation) -> list[tuple[str, str]]:
+    """The salespeople a quotation was made for by delegation, named from the quotation alone
+    (the customer's salesperson; any other keeps its code)."""
+
+    return [
+        (code, quotation.salesperson_name or code if code == quotation.salesperson_code else code)
+        for code in quotation.delegated_seller_codes
+    ]
+
+
 def _detail(
     detail: QuotationDetail,
     requests: Mapping[str, Any] | None = None,
     can_edit: bool = True,
+    delegated_from: Sequence[tuple[str, str]] | None = None,
 ) -> QuotationResponse:
     quotation = detail.quotation
     return QuotationResponse(
@@ -1128,8 +1169,13 @@ def _detail(
             quotation.price_family, quotation.price_family
         ),
         stock_source=quotation.stock_source,
-        salesperson_code=quotation.salesperson_code,
-        salesperson_name=quotation.salesperson_name,
+        delegated_from=[
+            DelegatedFromResponse(code=code, name=name)
+            for code, name in (
+                delegated_from if delegated_from is not None else _delegated_codes(quotation)
+            )
+        ]
+        or None,
         built_at=quotation.built_at,
         cost_cut_date=quotation.cost_cut_date,
         new_list_name=quotation.new_list_name,
@@ -1167,11 +1213,17 @@ async def _respond(
     """The quotation with the internal support request of each line, and whether the caller
     may change it."""
 
-    return _detail(
+    can_edit = await service.can_edit(principal, detail.quotation)
+    response = _detail(
         detail,
         await service.support_requests_for(detail),
-        can_edit=await service.can_edit(principal, detail.quotation),
+        can_edit=can_edit,
+        delegated_from=await service.delegated_from(detail.quotation),
     )
+    response.read_only_reason = await service.read_only_reason(
+        principal, detail.quotation, editable=can_edit
+    )
+    return response
 
 
 @router.get("/permissions", response_model=PermissionsResponse, summary="What the caller may do")
@@ -1198,6 +1250,10 @@ async def permissions(
         seller=SellerResponse(code=seller.code, name=seller.name, email=seller.email)
         if seller
         else None,
+        delegated_sellers=[
+            DelegatedSellerResponse(code=item.code, name=item.name, valid_until=item.valid_until)
+            for item in result.delegated_sellers
+        ],
     )
 
 
@@ -1275,7 +1331,7 @@ async def quotation_manual(_: Principal = _principal) -> list[ManualSectionRespo
 )
 @inject
 async def customers(
-    scope: Literal["mine", "all"] = Query(default="mine"),
+    scope: Literal["mine", "all", "delegated"] = Query(default="mine"),
     q: str | None = Query(default=None, max_length=100),
     page: int = Query(default=1, ge=1),
     size: int = Query(default=20, ge=1, le=MAX_PAGE_SIZE),
@@ -1285,7 +1341,8 @@ async def customers(
 ) -> CustomerPageResponse:
     """The caller's portfolio (``mine``: customers of the salespeople whose e-mail is theirs)
     or every customer, merged by NIT and active first. For a list update (``kind=lista``)
-    every customer."""
+    every customer. ``delegated`` (2026-12-21): only the customers of the salespeople
+    delegated to the caller today."""
 
     result, linked = await service.customers(principal, scope, q, page, size, kind)
     return CustomerPageResponse(
@@ -1348,7 +1405,7 @@ async def customer_branches(
 )
 @inject
 async def business_groups(
-    scope: Literal["mine", "all"] = Query(default="mine"),
+    scope: Literal["mine", "all", "delegated"] = Query(default="mine"),
     q: str | None = Query(default=None, max_length=100),
     page: int = Query(default=1, ge=1),
     size: int = Query(default=20, ge=1, le=MAX_PAGE_SIZE),
