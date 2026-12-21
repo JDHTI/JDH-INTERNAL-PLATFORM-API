@@ -37,7 +37,7 @@ from app.modules.commercial_masters.application.siesa_loads import (
     MAX_PAGE_SIZE as SIESA_LOADS_MAX_PAGE,
 )
 from app.modules.commercial_masters.application.siesa_loads import Selection, SiesaLoadService
-from app.modules.commercial_masters.domain.entities import Product
+from app.modules.commercial_masters.domain.entities import Product, ProductColumnFilters
 from app.modules.commercial_masters.domain.increase_notice import (
     MAX_REFERENCES as MAX_ANALYSIS_REFERENCES,
 )
@@ -620,6 +620,22 @@ async def list_products(
         description="Only products that pay (true) or do not pay (false) the liquor consumption "
         "tax: Nacional or Costa above 0",
     ),
+    sku: str | None = Query(
+        default=None,
+        max_length=100,
+        description="Reference (SKU) that starts with this text; the exact one comes first",
+    ),
+    description: str | None = Query(
+        default=None,
+        max_length=100,
+        description="Every word in the description, any order, case and accents ignored",
+    ),
+    supplier_sku: str | None = Query(
+        default=None, max_length=100, description="Supplier SKU that starts with this text"
+    ),
+    barcode: str | None = Query(
+        default=None, max_length=100, description="Main barcode (EAN) that starts with this text"
+    ),
     page: int = _PAGE,
     size: int = _SIZE,
     _: Principal = _principal,
@@ -631,8 +647,14 @@ async def list_products(
     ``/products/options``; ``category`` may repeat (any of them). Without ``has_margin`` every
     product comes, with or without a margin.
 
-    Active products come first, then the inactive ones. Without ``productos-margenes``
-    (2026-12-04) the margins and the liquor tax come empty and their filters are ignored.
+    The column filters of the table header (2026-12-21) are ``sku``, ``supplier_sku`` and
+    ``barcode`` (the value starts with the text) and ``description`` (every word, any order,
+    accents ignored). Every filter is combined with the others (and). ``q`` keeps its meaning:
+    the exact SKU or text in the description.
+
+    Active products come first, then the inactive ones; with ``sku``, the product of that exact
+    reference comes before them. Without ``productos-margenes`` (2026-12-04) the margins and
+    the liquor tax come empty and their filters are ignored.
     """
 
     if not sees_margins:
@@ -647,6 +669,9 @@ async def list_products(
         size,
         has_margin,
         has_consumption_tax=has_consumption_tax,
+        columns=ProductColumnFilters(
+            sku=sku, description=description, supplier_sku=supplier_sku, barcode=barcode
+        ),
     )
     return PageResponse(
         items=[_product(item, sees_margins) for item in result.items],

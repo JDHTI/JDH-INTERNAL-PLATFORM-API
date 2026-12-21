@@ -12,6 +12,7 @@ from sqlalchemy import Select, bindparam, delete, func, or_, select, update
 from sqlalchemy.dialects.postgresql import insert
 
 from app.infrastructure.database import Base, Database
+from app.infrastructure.text_filters import exact_first, text_condition
 from app.modules.commercial_masters.domain.employee_prices import EmployeePriceProduct
 from app.modules.commercial_masters.domain.entities import (
     BillingCenterOption,
@@ -23,6 +24,7 @@ from app.modules.commercial_masters.domain.entities import (
     LegalSupplier,
     Page,
     Product,
+    ProductColumnFilters,
     ProductFilterOptions,
     ProductMargins,
     ProductRef,
@@ -616,12 +618,24 @@ class SqlAlchemyCommercialMasterRepository:
         has_margin: bool | None = None,
         *,
         has_consumption_tax: bool | None = None,
+        columns: ProductColumnFilters | None = None,
     ) -> Page[Product]:
         """Page products by text/SKU, brand, categories (any of them), commercial supplier,
-        margin and liquor consumption tax, each with the name of its commercial supplier."""
+        margin, liquor consumption tax and the column filters, each with the name of its
+        commercial supplier. With the ``sku`` column filter, the product of that exact
+        reference comes first."""
 
+        filters = columns or ProductColumnFilters()
         # A service is not a product: the master never lists it (2026-12-18).
         conditions = [_NOT_A_SERVICE]
+        for column, text, mode in (
+            (ProductModel.sku, filters.sku, "prefix"),
+            (ProductModel.description, filters.description, "words"),
+            (ProductModel.supplier_sku, filters.supplier_sku, "prefix"),
+            (ProductModel.main_barcode, filters.barcode, "prefix"),
+        ):
+            if (condition := text_condition(column, text, mode)) is not None:
+                conditions.append(condition)
         if query:
             conditions.append(
                 or_(
@@ -646,12 +660,11 @@ class SqlAlchemyCommercialMasterRepository:
                 _PAYS_CONSUMPTION_TAX if has_consumption_tax else ~_PAYS_CONSUMPTION_TAX
             )
         offset, limit = _page_bounds(page, size)
+        order = [ProductModel.is_active.desc(), ProductModel.sku, ProductModel.id]
+        if filters.sku and filters.sku.strip():
+            order.insert(0, exact_first(ProductModel.sku, filters.sku.strip()))
         select_rows = (
-            _with_supplier_name()
-            .where(*conditions)
-            .order_by(ProductModel.is_active.desc(), ProductModel.sku, ProductModel.id)
-            .offset(offset)
-            .limit(limit)
+            _with_supplier_name().where(*conditions).order_by(*order).offset(offset).limit(limit)
         )
         count = select(func.count()).select_from(ProductModel).where(*conditions)
         async with self.database.session_factory() as session:

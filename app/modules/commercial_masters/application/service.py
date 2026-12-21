@@ -3,7 +3,8 @@
 from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
+from dataclasses import fields as dataclass_fields
 from datetime import UTC, datetime
 from decimal import ROUND_HALF_UP, Decimal
 from typing import Any, Protocol
@@ -18,6 +19,7 @@ from app.modules.commercial_masters.domain.entities import (
     LegalSupplier,
     Page,
     Product,
+    ProductColumnFilters,
     ProductFilterOptions,
     ProductRef,
     SupplierProductCode,
@@ -144,6 +146,15 @@ def _same_tax(left: Decimal | str | None, right: Decimal | str | None) -> bool:
 
 def _term(value: str | None) -> str | None:
     return " ".join(value.split()) or None if value else None
+
+
+def _columns[F](filters: F | None, empty: type[F]) -> F:
+    """The column filters of a listing (a dataclass of texts) cleaned like ``q``: trimmed with
+    the spaces collapsed; a blank one is no filter."""
+
+    chosen = empty() if filters is None else filters
+    cleaned = {item.name: _term(getattr(chosen, item.name)) for item in dataclass_fields(chosen)}
+    return replace(chosen, **cleaned)
 
 
 def _categories(value: str | Sequence[str] | None) -> list[str]:
@@ -309,11 +320,14 @@ class CommercialMasterService:
         has_margin: bool | None = None,
         *,
         has_consumption_tax: bool | None = None,
+        columns: ProductColumnFilters | None = None,
     ) -> Page[Product]:
         """Page products by text/SKU, brand, category, supplier, active flag and margin.
 
         ``has_consumption_tax`` keeps the products that pay the liquor consumption tax
         (``True``: Nacional or Costa above 0) or the ones that do not (``False``).
+        ``columns`` are the filters of the table header (SKU, description, supplier SKU,
+        barcode), combined with the others.
         """
 
         _bounds(page, size)
@@ -327,6 +341,7 @@ class CommercialMasterService:
             size,
             has_margin,
             has_consumption_tax=has_consumption_tax,
+            columns=_columns(columns, ProductColumnFilters),
         )
 
     async def product_options(self) -> ProductFilterOptions:

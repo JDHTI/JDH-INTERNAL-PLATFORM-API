@@ -180,6 +180,21 @@ class Product:
 
 
 @dataclass(frozen=True)
+class ProductColumnFilters:
+    """The product master's filters by column, typed in the table header (2026-12-21).
+
+    ``None`` is no filter. ``sku``, ``supplier_sku`` and ``barcode`` (``main_barcode``) are the
+    start of the value, ``description`` every word in any order (accents ignored). With
+    ``sku`` the product whose reference is that text comes first.
+    """
+
+    sku: str | None = None
+    description: str | None = None
+    supplier_sku: str | None = None
+    barcode: str | None = None
+
+
+@dataclass(frozen=True)
 class ProductSupplierOption:
     """A commercial supplier present in the products, for the product master's dropdown."""
 

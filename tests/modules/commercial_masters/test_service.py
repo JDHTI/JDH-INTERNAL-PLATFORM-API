@@ -18,6 +18,7 @@ from app.modules.commercial_masters.domain.entities import (
     CustomerFilterOptions,
     Page,
     Product,
+    ProductColumnFilters,
     ProductFilterOptions,
     ProductMargins,
     ProductSupplierOption,
@@ -98,7 +99,9 @@ class Repo:
         has_margin=None,
         *,
         has_consumption_tax=None,
+        columns=None,
     ):
+        self.product_columns = columns
         self.calls.append(
             (
                 "products",
@@ -218,6 +221,27 @@ async def test_several_categories_reach_the_repository(service, repo) -> None:
 
     assert repo.calls[0][3] == ["ASEO", "LICORES"]
     assert repo.calls[1][3] == []
+
+
+async def test_the_product_column_filters_are_cleaned_like_q(service, repo) -> None:
+    await service.list_products(
+        None,
+        None,
+        None,
+        None,
+        None,
+        1,
+        50,
+        columns=ProductColumnFilters(
+            sku=" 1177 ", description=" aceite   girasol ", supplier_sku="  ", barcode=None
+        ),
+    )
+    assert repo.product_columns == ProductColumnFilters(
+        sku="1177", description="aceite girasol", supplier_sku=None, barcode=None
+    )
+
+    await service.list_products(None, None, None, None, None, 1, 50)
+    assert repo.product_columns == ProductColumnFilters()
 
 
 async def test_the_customer_co_and_salesperson_filters_reach_the_repository(service, repo) -> None:

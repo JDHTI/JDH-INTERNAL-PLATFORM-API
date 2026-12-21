@@ -19,6 +19,7 @@ from app.modules.commercial_masters.domain.entities import (
     LegalSupplier,
     Page,
     Product,
+    ProductColumnFilters,
     ProductFilterOptions,
     ProductRef,
     SupplierProductCode,
@@ -148,6 +149,7 @@ class CommercialMasterRepository(Protocol):
         has_margin: bool | None = None,
         *,
         has_consumption_tax: bool | None = None,
+        columns: ProductColumnFilters | None = None,
     ) -> Page[Product]: ...
 
     async def product_options(self) -> ProductFilterOptions: ...

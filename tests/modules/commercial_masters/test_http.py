@@ -12,6 +12,7 @@ from fastapi.testclient import TestClient
 from app.core.config import Environment, Settings
 from app.main import create_app
 from app.modules.commercial_masters.application.service import CommercialMasterService
+from app.modules.commercial_masters.domain.entities import ProductColumnFilters
 from app.modules.commercial_masters.infrastructure.margins_file import SpreadsheetMarginReader
 from app.modules.identity.domain.principal import Principal
 from app.modules.identity.presentation.principal import get_current_principal
@@ -129,6 +130,32 @@ def test_products_filter_by_consumption_tax_supplier_and_category(api) -> None:
     assert repo.calls[-1][9] is False
     assert client.get(f"{BASE}/products").status_code == 200 and repo.calls[-1][9] is None
     assert client.get(f"{BASE}/products", params={"has_consumption_tax": "x"}).status_code == 422
+
+
+def test_products_take_the_column_filters_of_the_header(api) -> None:
+    client, repo = api
+
+    response = client.get(
+        f"{BASE}/products",
+        params={
+            "q": "x",
+            "sku": " 1177 ",
+            "description": "aceite  girasol",
+            "supplier_sku": "K12",
+            "barcode": "7702",
+            "category": "ASEO",
+        },
+    )
+
+    assert response.status_code == 200
+    assert repo.calls[-1][1] == "x" and repo.calls[-1][3] == ["ASEO"]
+    assert repo.product_columns == ProductColumnFilters(
+        sku="1177", description="aceite girasol", supplier_sku="K12", barcode="7702"
+    )
+    assert client.get(f"{BASE}/products").status_code == 200
+    assert repo.product_columns == ProductColumnFilters()
+    for name in ("sku", "description", "supplier_sku", "barcode"):
+        assert client.get(f"{BASE}/products", params={name: "9" * 101}).status_code == 422
 
 
 def test_a_product_carries_its_supplier_name_and_vat(api) -> None:

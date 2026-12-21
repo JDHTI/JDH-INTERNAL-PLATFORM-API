@@ -26,6 +26,32 @@ no se ofrecen otras vistas del DWH.
 - **Producción al publicar:** BI y Abastecimiento tienen «todos», así que Abastecimiento pasa a ver
   los cuatro (antes la UI le mostraba solo Productos). Comercial tiene `["productos"]`.
 
+## Filtros por columna (2026-12-21)
+
+Cada maestro general se filtra desde el encabezado de su tabla, una columna a la vez. Contrato:
+[`docs/contracts/masters-header-filters.md`](contracts/masters-header-filters.md).
+
+- **Modos.** `prefix`: el valor empieza por el texto. `words`: cada palabra del texto está en la
+  columna, en cualquier orden, sin importar tildes ni ñ. Ninguno distingue mayúsculas, y `%` y `_`
+  se toman como texto.
+- **Limpieza.** Como `q`: se recorta y se colapsan los espacios; vacío es «sin filtro». Máximo 100
+  caracteres (`nit_prefix`, 20); más da 422.
+- **Combinación.** Todos los filtros van con Y entre sí y con `q`, `is_active`, los desplegables y
+  los booleanos.
+- **Orden.** Con un filtro de código (`sku`, `code`, `nit_prefix`) la fila igual al texto va
+  primero; después, el orden de siempre del listado. Sin esos filtros el orden no cambia.
+- **`q` no cambia.** Lo usan el cotizador, los selectores compartidos y PQRSF; la pantalla del
+  maestro deja de enviarlo.
+- **Dónde está.** Las condiciones salen de `app/infrastructure/text_filters.py`, reutilizable en
+  otros módulos (`text_condition(columna, texto, modo)` y `exact_first(columna, texto)`).
+
+| Listado | Parámetro | Columna | Modo |
+| --- | --- | --- | --- |
+| `GET /commercial/products` | `sku` | `sku` | `prefix`, exacto primero |
+| | `description` | `description` | `words` |
+| | `supplier_sku` | `supplier_sku` | `prefix` |
+| | `barcode` | `main_barcode` | `prefix` |
+
 ## Vistas del DWH (`/masters`, administración de TI)
 
 La plataforma lee cada vista declarada **en vivo** del DWH. No copia los registros. Módulo:
