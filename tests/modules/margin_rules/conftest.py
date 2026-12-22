@@ -94,6 +94,10 @@ class FakeMarginRepository:
         self.history.append(change)
         return exception
 
+    async def save_exceptions(self, rows):
+        for exception, change in rows:
+            await self.save_exception(exception, change)
+
     async def product_rows(self):
         return list(self.products)
 

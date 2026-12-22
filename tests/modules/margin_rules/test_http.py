@@ -129,3 +129,17 @@ def test_unknown_supplier_and_bad_input(client):
         f"{BASE}/exceptions", json={"scope": "categoria", "value": "JUGUETES", "margin": 20}
     )
     assert bad.status_code == 422
+
+
+def test_many_references_simulate_and_then_apply(client, reader_client):
+    body = {"supplier_code": "233", "skus": ["1", "2", "999"], "channel": "food", "margin": "12"}
+
+    preview = client.post(f"{BASE}/exceptions/skus", json=body)
+
+    assert preview.status_code == 200
+    assert preview.json()["applied"] is False and preview.json()["created"] == 2
+    assert preview.json()["rejected"][0]["sku"] == "999"
+    applied = client.post(f"{BASE}/exceptions/skus", params={"apply": "true"}, json=body).json()
+    assert applied["applied"] is True and applied["recompute"] is not None
+    assert len(client.get(BASE).json()["exceptions"]) == 2
+    assert reader_client.post(f"{BASE}/exceptions/skus", json=body).status_code == 403

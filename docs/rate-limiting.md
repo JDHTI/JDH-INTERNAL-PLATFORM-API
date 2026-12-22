@@ -372,6 +372,7 @@ Agregar una `Rule` en `app/core/rate_policy.py` y regenerar la tabla de abajo co
 | `GET` | `/v1/margin-rules` | `read` |  |
 | `POST` | `/v1/margin-rules/activate` | `relaxed` |  |
 | `POST` | `/v1/margin-rules/exceptions` | `relaxed` |  |
+| `POST` | `/v1/margin-rules/exceptions/skus` | `relaxed` |  |
 | `DELETE` | `/v1/margin-rules/exceptions/{exception_id}` | `relaxed` |  |
 | `PUT` | `/v1/margin-rules/exceptions/{exception_id}` | `relaxed` |  |
 | `GET` | `/v1/margin-rules/options` | `read` |  |

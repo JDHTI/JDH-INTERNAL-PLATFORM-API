@@ -240,3 +240,78 @@ async def test_overview_lists_unconfigured_suppliers(margin_service):
     # Brinsa's inactive product does not count.
     assert unconfigured["70"].active_products == 1
     assert unconfigured["1259"].supplier_name == "KIVE ANDINA"
+
+
+async def many(service, skus, **values):
+    base = {"supplier_code": "233", "channel": "food", "margin": "12", "note": None}
+    return await service.save_sku_exceptions(
+        person(MARGIN_MANAGER), skus=skus, **{**base, **values}
+    )
+
+
+async def test_one_condition_for_many_references_saves_an_exception_each(
+    margin_service, margin_repository
+):
+    # 2026-12-22: pasted from Excel, with repeats, blanks and numbers as 2.0.
+    await margin_service.set_supplier(person(MARGIN_MANAGER), "233", FAMILIA, None)
+    locks = margin_repository.locks
+
+    preview = await many(margin_service, ["1", " 2.0 ", "1", "", "3", "999"])
+
+    assert not preview.applied and margin_repository.stored_exceptions == {}
+    assert [(item.sku, item.action) for item in preview.items] == [("1", "crear"), ("2", "crear")]
+    assert [(item.sku, item.reason) for item in preview.rejected] == [
+        ("3", "No es del proveedor 233"),
+        ("999", "No está en el maestro de productos"),
+    ]
+
+    report = await many(margin_service, ["1", "2", "3", "999"], note="Promo", apply=True)
+
+    assert report.applied and report.recompute.changed == 2
+    assert margin_repository.locks == locks + 1  # one recompute for all of them
+    saved = sorted(margin_repository.stored_exceptions.values(), key=lambda item: item.value)
+    assert [(item.value, item.channel, item.margin, item.note) for item in saved] == [
+        ("1", "food", D("0.12"), "Promo"),
+        ("2", "food", D("0.12"), "Promo"),
+    ]
+    assert margins_of(margin_repository, "1").values["margin_list"] == D("0.12")
+
+
+async def test_a_reference_with_an_exception_is_updated_not_repeated(
+    margin_service, margin_repository
+):
+    await many(margin_service, ["1"], note="Primera", apply=True)
+    (first,) = margin_repository.stored_exceptions.values()
+
+    report = await many(margin_service, ["1", "2"], margin="15", apply=True)
+
+    assert (report.count("actualizar"), report.count("crear")) == (1, 1)
+    assert report.items[0].previous_margin == D("0.12")
+    updated = margin_repository.stored_exceptions[first.id]
+    # A blank note keeps the one it had.
+    assert (updated.margin, updated.note) == (D("0.15"), "Primera")
+    again = await many(margin_service, ["1", "2"], margin="15", apply=True)
+    assert again.count("sin_cambio") == 2 and again.recompute is None
+    # Another channel is another exception.
+    other = await many(margin_service, ["1"], channel=None, margin="15")
+    assert other.count("crear") == 1
+
+
+async def test_a_list_of_references_needs_a_supplier_a_margin_and_manage(margin_service):
+    with pytest.raises(InvalidInputError, match="al menos una"):
+        await many(margin_service, [" ", ""])
+    with pytest.raises(InvalidInputError, match="1000"):
+        await many(margin_service, [str(number) for number in range(1001)])
+    with pytest.raises(NotFoundError):
+        await many(margin_service, ["1"], supplier_code="999")
+    with pytest.raises(InvalidInputError, match="margen"):
+        await many(margin_service, ["1"], margin="0")
+    with pytest.raises(ForbiddenError):
+        await margin_service.save_sku_exceptions(
+            person(MARGIN_READER),
+            supplier_code="233",
+            skus=["1"],
+            channel=None,
+            margin="12",
+            note=None,
+        )

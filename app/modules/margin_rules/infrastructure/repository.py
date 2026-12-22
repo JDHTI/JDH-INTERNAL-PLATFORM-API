@@ -157,28 +157,40 @@ class SqlAlchemyMarginRulesRepository:
     async def save_exception(
         self, exception: MarginException, change: RuleChange
     ) -> MarginException:
+        await self.save_exceptions([(exception, change)])
+        return exception
+
+    async def save_exceptions(self, rows: Sequence[tuple[MarginException, RuleChange]]) -> None:
+        if not rows:
+            return
         try:
             async with self.database.session_factory() as session, session.begin():
-                model = await session.get(MarginExceptionModel, exception.id)
-                if model is None:
-                    model = MarginExceptionModel(id=exception.id)
-                    session.add(model)
-                model.supplier_code = exception.supplier_code
-                model.scope = exception.scope
-                model.value = exception.value
-                model.value_key = normalize(exception.value)
-                model.channel = exception.channel
-                model.margin = exception.margin
-                model.note = exception.note
-                model.is_active = exception.is_active
-                model.created_by = exception.created_by
-                model.created_at = exception.created_at
-                model.updated_by = exception.updated_by
-                model.updated_at = exception.updated_at
-                session.add(_change_model(change))
+                found = await session.scalars(
+                    select(MarginExceptionModel).where(
+                        MarginExceptionModel.id.in_([exception.id for exception, _ in rows])
+                    )
+                )
+                stored = {model.id: model for model in found}
+                for exception, change in rows:
+                    model = stored.get(exception.id)
+                    if model is None:
+                        model = MarginExceptionModel(id=exception.id)
+                        session.add(model)
+                    model.supplier_code = exception.supplier_code
+                    model.scope = exception.scope
+                    model.value = exception.value
+                    model.value_key = normalize(exception.value)
+                    model.channel = exception.channel
+                    model.margin = exception.margin
+                    model.note = exception.note
+                    model.is_active = exception.is_active
+                    model.created_by = exception.created_by
+                    model.created_at = exception.created_at
+                    model.updated_by = exception.updated_by
+                    model.updated_at = exception.updated_at
+                    session.add(_change_model(change))
         except IntegrityError as exc:
             raise ConflictError(_DUPLICATE) from exc
-        return exception
 
     async def product_rows(self) -> list[ProductMarginRow]:
         columns = [

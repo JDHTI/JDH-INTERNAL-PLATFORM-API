@@ -46,6 +46,10 @@ principales, el Validador de pedidos, el Maestro de apoyos y la Liquidación de 
   - El grupo, la subcategoría y la categoría se comparan sin tildes ni mayúsculas. La excepción
     se rechaza si ningún producto la cumple, o si la referencia no es de ese proveedor.
   - No puede haber dos excepciones activas con el mismo proveedor, tipo, valor y canal.
+  - **Varias referencias a la vez** (desde el 2026-12-22): el mismo canal y margen se aplican a una
+    lista de referencias de un proveedor, hasta 1.000. Cada referencia queda como una excepción
+    aparte. Si ya tenía una para ese canal, se actualiza con el margen nuevo. Las que no están en
+    el maestro o son de otro proveedor quedan por fuera, con su motivo.
   - Quitar una excepción la deja en el historial; sus productos vuelven a la siguiente regla.
 - **Ejemplo:** Juniper (930) con el grupo Sirope al 28 % en Todos y al 22 % en Mayoristas: sus
   siropes quedan con Food 28 %, Masivo Food 28 % y Mayoristas 22 %.

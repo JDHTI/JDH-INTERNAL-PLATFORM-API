@@ -21,6 +21,10 @@ from app.modules.identity.domain.principal import Principal
 from app.modules.identity.presentation.principal import get_current_principal
 from app.modules.margin_rules.application.service import MarginRulesService
 from app.modules.margin_rules.domain.entities import (
+    MAX_SKUS,
+    SKU_CREATE,
+    SKU_UNCHANGED,
+    SKU_UPDATE,
     ExceptionInput,
     MarginException,
     RecomputeReport,
@@ -144,6 +148,39 @@ class ExceptionRequest(BaseModel):
 class ExceptionSavedResponse(BaseModel):
     exception: ExceptionResponse
     recompute: RecomputeResponse
+
+
+class SkuExceptionsRequest(BaseModel):
+    """One condition for many references of a supplier."""
+
+    supplier_code: str = Field(min_length=1, max_length=20)
+    skus: list[str] = Field(min_length=1, max_length=MAX_SKUS * 2)
+    channel: str | None = Field(default=None, max_length=20)
+    margin: Decimal | str
+    note: str | None = Field(default=None, max_length=1000)
+
+
+class SkuExceptionResponse(BaseModel):
+    sku: str
+    action: Literal["crear", "actualizar", "sin_cambio"]
+    # The margin of the exception it already had, when it is updated or left as it is.
+    previous_margin: Decimal | None
+
+
+class SkuRejectedResponse(BaseModel):
+    sku: str
+    reason: str
+
+
+class SkuExceptionsResponse(BaseModel):
+    applied: bool
+    created: int
+    updated: int
+    unchanged: int
+    items: list[SkuExceptionResponse]
+    rejected: list[SkuRejectedResponse]
+    # Only when something was saved.
+    recompute: RecomputeResponse | None
 
 
 class SupplierChangeResponse(BaseModel):
@@ -377,6 +414,53 @@ async def create_exception(
 
     created, report = await service.create_exception(principal, body.to_input())
     return ExceptionSavedResponse(exception=_exception(created), recompute=_recompute(report))
+
+
+@router.post(
+    "/exceptions/skus",
+    dependencies=[_GATE],
+    response_model=SkuExceptionsResponse,
+    summary="One condition for many references: create or update their exceptions",
+)
+@inject
+async def save_sku_exceptions(
+    body: SkuExceptionsRequest,
+    apply: bool = Query(default=False),
+    principal: Principal = _principal,
+    service: MarginRulesService = _service,
+) -> SkuExceptionsResponse:
+    """``manage`` only. A simulation unless ``apply=true``. Each reference is its own
+    exception: created, or updated when it has an active one for the same channel. The ones
+    in ``rejected`` (unknown, or of another supplier) are left out and the rest is saved
+    together, with one recompute."""
+
+    report = await service.save_sku_exceptions(
+        principal,
+        supplier_code=body.supplier_code,
+        skus=body.skus,
+        channel=body.channel,
+        margin=body.margin,
+        note=body.note,
+        apply=apply,
+    )
+    return SkuExceptionsResponse(
+        applied=report.applied,
+        created=report.count(SKU_CREATE),
+        updated=report.count(SKU_UPDATE),
+        unchanged=report.count(SKU_UNCHANGED),
+        items=[
+            SkuExceptionResponse(
+                sku=item.sku,
+                action=item.action,  # type: ignore[arg-type]
+                previous_margin=item.previous_margin,
+            )
+            for item in report.items
+        ],
+        rejected=[
+            SkuRejectedResponse(sku=item.sku, reason=item.reason or "") for item in report.rejected
+        ],
+        recompute=_recompute(report.recompute) if report.recompute else None,
+    )
 
 
 @router.put(

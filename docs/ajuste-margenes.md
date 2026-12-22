@@ -32,6 +32,7 @@ están en [`docs/reglas/ajuste-margenes.md`](reglas/ajuste-margenes.md).
 | GET | `/suppliers/template` | read | plantilla .xlsx (hoja «Margen Proveedor») |
 | POST | `/suppliers/import?apply=` | manage | carga la plantilla o el libro del área; simula sin `apply` |
 | POST | `/exceptions` | manage | crea una excepción (409 si ya hay una igual activa) |
+| POST | `/exceptions/skus?apply=` | manage | una condición (canal y margen) para muchas referencias de un proveedor, hasta 1.000: crea o actualiza una excepción por referencia. Simula sin `apply`; `rejected` trae las que quedan por fuera |
 | PUT | `/exceptions/{id}` | manage | cambia una excepción |
 | DELETE | `/exceptions/{id}` | manage | la desactiva (queda en el historial) |
 | POST | `/activate` | manage | enciende las reglas y recalcula (antes no se escribe ningún producto) |
