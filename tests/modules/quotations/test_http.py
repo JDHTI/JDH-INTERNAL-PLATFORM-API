@@ -692,12 +692,18 @@ def test_a_quotation_starts_with_a_supplier(client, masters, warehouse) -> None:
 
     assert created.status_code == 201
     assert {line["sku"] for line in created.json()["lines"]} == {"2537", "26278"}
+    several = client.post(
+        BASE,
+        json={"customer_nit": NIT, "window_months": 12, "initial_supplier_codes": ["359", "400"]},
+    )
+    assert several.status_code == 201
+    assert {line["sku"] for line in several.json()["lines"]} == {"2537", "26278"}
     both = client.post(
         BASE,
         json={
             "customer_nit": NIT,
             "window_months": 12,
-            "initial_supplier_code": "359",
+            "initial_supplier_codes": ["359"],
             "initial_category": "ASEO",
         },
     )

@@ -92,12 +92,46 @@ def listing(masters, warehouse):
 async def test_a_quotation_starts_with_the_stocked_products_of_a_supplier(
     service, advisor, listing
 ) -> None:
-    detail = await service.create(advisor, NIT, 12, initial_supplier_code="359")
+    detail = await service.create(advisor, NIT, 12, initial_supplier_codes=["359"])
 
     by_sku = {line.sku: line for line in detail.lines}
     # The history plus the supplier's stocked products; no product without stock, no service.
     assert set(by_sku) == {"2537", "26278"}
     assert by_sku["2537"].origin == "historico" and by_sku["26278"].origin == "agregado"
+
+
+async def test_a_quotation_starts_with_the_products_of_several_suppliers(
+    service, advisor, listing
+) -> None:
+    """2026-12-22: as many suppliers as the advisor wants, not only one."""
+
+    async def start(*codes: str) -> list[str]:
+        detail = await service.create(
+            advisor, NIT, 12, with_history=False, initial_supplier_codes=codes
+        )
+        return sorted(line.sku for line in detail.lines)
+
+    assert await start("359", " 400 ", "359", "") == ["26278", "29000"]
+    # One with nothing to bring does not stop the others.
+    assert await start("999", "400") == ["29000"]
+
+
+async def test_several_suppliers_without_stock_or_over_the_cap_are_refused(
+    service, advisor, listing, warehouse
+) -> None:
+    service.max_lines = 1
+    with pytest.raises(InvalidInputError, match="Los proveedores 359, 400 tienen 2 productos"):
+        await service.create(
+            advisor, NIT, 12, with_history=False, initial_supplier_codes=["359", "400"]
+        )
+    warehouse.stock_rows = []
+    with pytest.raises(InvalidInputError, match="Ningún producto de los proveedores 359, 400"):
+        await service.create(advisor, NIT, 12, initial_supplier_codes=["359", "400"])
+    many = [str(code) for code in range(51)]
+    with pytest.raises(InvalidInputError, match="hasta 50 proveedores"):
+        await service.create(advisor, NIT, 12, initial_supplier_codes=many)
+    with pytest.raises(InvalidInputError, match="No hay productos activos de los 5 proveedores"):
+        await service.create(advisor, NIT, 12, initial_supplier_codes=many[:5])
 
 
 async def test_a_quotation_starts_with_a_category_even_without_history(
@@ -127,9 +161,11 @@ async def test_a_temporary_customer_starts_with_a_category_of_its_center(
 
 async def test_the_starting_products_are_checked(service, advisor, listing, warehouse) -> None:
     with pytest.raises(InvalidInputError, match="uno solo"):
-        await service.create(advisor, NIT, 12, initial_supplier_code="359", initial_category="ASEO")
+        await service.create(
+            advisor, NIT, 12, initial_supplier_codes=["359"], initial_category="ASEO"
+        )
     with pytest.raises(InvalidInputError, match="No hay productos activos"):
-        await service.create(advisor, NIT, 12, initial_supplier_code="999")
+        await service.create(advisor, NIT, 12, initial_supplier_codes=["999"])
     warehouse.stock_rows = []
     with pytest.raises(InvalidInputError, match="existencia"):
         await service.create(advisor, NIT, 12, initial_category="LICORES")
@@ -145,7 +181,7 @@ async def test_too_many_starting_products_are_refused(service, advisor, listing,
     # One of the supplier's under the cap, but the history fills it.
     service.max_lines = 2
     with pytest.raises(InvalidInputError, match="3 referencias; el máximo es 2"):
-        await service.create(advisor, NIT, 12, initial_supplier_code="359")
+        await service.create(advisor, NIT, 12, initial_supplier_codes=["359"])
 
 
 # ------------------------------------------------------------------ stock check

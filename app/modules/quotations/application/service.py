@@ -92,6 +92,9 @@ MAX_PAGE_SIZE = 100
 MAX_PRICE = Decimal(10) ** 15
 # Most SKUs of a list update: list 1 (GENERAL) has about 7,600.
 LIST_MAX_LINES = 10_000
+# Suppliers a quotation may start with, and up to how many a message names.
+MAX_START_SUPPLIERS = 50
+NAMED_SUPPLIERS = 4
 # A list with more active branches than this reads the whole company's last sales: reading
 # by its 28 thousand branches (list 1) passed 20 s.
 LIST_SALES_BRANCH_LIMIT = 1_000
@@ -1769,7 +1772,7 @@ class QuotationService:
         with_history: bool = True,
         business_group: str | None = None,
         customer_branch_id: str | None = None,
-        initial_supplier_code: str | None = None,
+        initial_supplier_codes: Sequence[str] = (),
         initial_category: str | None = None,
     ) -> QuotationDetail:
         """Build a quotation of a customer from its last sales in the window, or an empty one
@@ -1777,9 +1780,10 @@ class QuotationService:
         whole group (2026-11-19, :meth:`_group_context`); the offer goes to the group. With
         ``customer_branch_id`` (and the NIT) it quotes that branch alone (2026-11-24).
 
-        ``initial_supplier_code`` or ``initial_category`` (one of them, 2026-12-18) start it
-        with every active product of that commercial supplier or category that has stock in
-        the customer's warehouses (never a service), added to the history if there is one.
+        ``initial_supplier_codes`` (several since 2026-12-22) or ``initial_category`` (one of
+        the two, 2026-12-18) start it with every active product of those commercial suppliers
+        or that category that has stock in the customer's warehouses (never a service), added
+        to the history if there is one. A supplier with none does not stop the others.
         It does not restrict: the advisor adds or takes out references afterwards.
 
         A temporary customer (not in SIESA) needs ``billing_center_code``: it has no sales and
@@ -1821,10 +1825,18 @@ class QuotationService:
         branch = (customer_branch_id or "").strip() or None
         if branch is not None and not has_nit:
             raise InvalidInputError("La cotización por sucursal necesita el NIT del cliente")
-        supplier_seed = (initial_supplier_code or "").strip() or None
+        supplier_seeds = tuple(
+            dict.fromkeys(code.strip() for code in initial_supplier_codes if code and code.strip())
+        )
         category_seed = (initial_category or "").strip() or None
-        if supplier_seed and category_seed:
-            raise InvalidInputError("Elige un proveedor o una categoría para empezar, uno solo")
+        if supplier_seeds and category_seed:
+            raise InvalidInputError(
+                "Elige proveedores o una categoría para empezar, uno solo de los dos"
+            )
+        if len(supplier_seeds) > MAX_START_SUPPLIERS:
+            raise InvalidInputError(
+                f"La cotización empieza con hasta {MAX_START_SUPPLIERS} proveedores"
+            )
         temporary = _temporary(temporary_customer) if temporary_customer else None
         center = await self._center(billing_center_code)
         if temporary is not None:
@@ -1843,8 +1855,8 @@ class QuotationService:
                 cost_centers=(center.code,),  # type: ignore[union-attr]
             )
             lines, snapshot, seller = [], None, None
-            if supplier_seed or category_seed:
-                seeds = await self._seed_skus(context, supplier_seed, category_seed)
+            if supplier_seeds or category_seed:
+                seeds = await self._seed_skus(context, supplier_seeds, category_seed)
                 lines, snapshot = await self._build(context, window_months, seeds, history=False)
         else:
             sales = await self._scope(principal)
@@ -1861,8 +1873,8 @@ class QuotationService:
                     context, billing_center_code=center.code, cost_centers=(center.code,)
                 )
             seeds: list[str] = []
-            if supplier_seed or category_seed:
-                seeds = await self._seed_skus(context, supplier_seed, category_seed)
+            if supplier_seeds or category_seed:
+                seeds = await self._seed_skus(context, supplier_seeds, category_seed)
             lines, snapshot = await self._build(context, window_months, seeds, history=with_history)
             seller = await self._seller_contact(context)
             if not lines and with_history:
@@ -1977,17 +1989,25 @@ class QuotationService:
         return StockBreakdown(scope=scope, skus=asked, rows=tuple(rows), totals=stock_totals(rows))
 
     async def _seed_skus(
-        self, context: CustomerContext, supplier_code: str | None, category: str | None
+        self, context: CustomerContext, supplier_codes: Sequence[str], category: str | None
     ) -> list[str]:
-        """The products a new quotation starts with: the active ones of the supplier or the
+        """The products a new quotation starts with: the active ones of the suppliers or the
         category (no services) with stock in the warehouses the customer is priced from.
 
         Raises:
             InvalidInputError: None of them is active, or none has stock there.
         """
 
-        what = f"el proveedor {supplier_code}" if supplier_code else f"la categoría {category}"
-        skus = await self.masters.catalog_skus(supplier_code, category)
+        many = len(supplier_codes) > 1
+        if len(supplier_codes) > NAMED_SUPPLIERS:
+            what = f"los {len(supplier_codes)} proveedores elegidos"
+        elif many:
+            what = f"los proveedores {', '.join(supplier_codes)}"
+        elif supplier_codes:
+            what = f"el proveedor {supplier_codes[0]}"
+        else:
+            what = f"la categoría {category}"
+        skus = await self.masters.catalog_skus(supplier_codes, category)
         if not skus:
             raise InvalidInputError(f"No hay productos activos de {what}")
         scope = pricing.stock_scope(
@@ -2004,7 +2024,8 @@ class QuotationService:
             )
         if len(stocked) > self.max_lines:
             raise InvalidInputError(
-                f"{what[0].upper()}{what[1:]} tiene {len(stocked)} productos con existencia; la "
+                f"{what[0].upper()}{what[1:]} {'tienen' if many else 'tiene'} {len(stocked)} "
+                "productos con existencia; la "
                 f"cotización admite máximo {self.max_lines}"
             )
         return stocked

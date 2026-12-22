@@ -451,7 +451,7 @@ class FakeMasters:
     async def customer_branches(self, nit):
         return list(self.branches.get(nit, []))
 
-    async def catalog_skus(self, supplier_code=None, category=None):
+    async def catalog_skus(self, supplier_codes=(), category=None):
         # The products a quotation may start with: sku -> (supplier, category); the real
         # source leaves the inactive ones and the services out.
         listing = getattr(self, "listing", {})
@@ -459,7 +459,7 @@ class FakeMasters:
             sku
             for sku, (supplier, kind) in listing.items()
             if kind != "SERVICIOS"
-            and (supplier_code is None or supplier == supplier_code)
+            and (not supplier_codes or supplier in supplier_codes)
             and (category is None or kind == category)
         )
 
