@@ -44,6 +44,14 @@ class MarginRulesRepository(Protocol):
         """
         ...
 
+    async def save_exceptions(self, rows: Sequence[tuple[MarginException, RuleChange]]) -> None:
+        """Insert or update many exceptions with their changes, all or none.
+
+        Raises:
+            ConflictError: As :meth:`save_exception`.
+        """
+        ...
+
     async def product_rows(self) -> list[ProductMarginRow]:
         """Every product, active or not, with its current margins and rules."""
         ...

@@ -146,6 +146,35 @@ class ExceptionInput:
     note: str | None
 
 
+# What a list of references does with each one.
+SKU_CREATE, SKU_UPDATE, SKU_UNCHANGED = "crear", "actualizar", "sin_cambio"
+MAX_SKUS = 1000
+
+
+@dataclass(frozen=True)
+class SkuOutcome:
+    """A reference of a list (2026-12-22): what happens to its exception, with the margin it had,
+    or why it is left out (``reason``)."""
+
+    sku: str
+    action: str | None = None
+    previous_margin: Decimal | None = None
+    reason: str | None = None
+
+
+@dataclass(frozen=True)
+class SkuExceptionsReport:
+    """One condition over many references: each one is its own exception."""
+
+    applied: bool
+    items: list[SkuOutcome]
+    rejected: list[SkuOutcome]
+    recompute: RecomputeReport | None = None
+
+    def count(self, action: str) -> int:
+        return sum(1 for item in self.items if item.action == action)
+
+
 @dataclass(frozen=True)
 class RuleChange:
     """One entry of the history: a supplier margin, an exception or a recompute."""

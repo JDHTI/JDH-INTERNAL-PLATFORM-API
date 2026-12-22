@@ -23,15 +23,21 @@ from app.modules.margin_rules.domain.engine import ExceptionIndex, resolve
 from app.modules.margin_rules.domain.entities import (
     CHANNEL_LABELS,
     CHANNELS,
+    MAX_SKUS,
     PRODUCT_FIELDS,
     SCOPE_LABELS,
     SCOPES,
+    SKU_CREATE,
+    SKU_UNCHANGED,
+    SKU_UPDATE,
     ExceptionInput,
     MarginException,
     MarginOverview,
     ProductMarginRow,
     RecomputeReport,
     RuleChange,
+    SkuExceptionsReport,
+    SkuOutcome,
     SupplierChange,
     SupplierImportReport,
     SupplierMargin,
@@ -74,6 +80,33 @@ def _margin(value: object, label: str, *, required: bool) -> Decimal | None:
     if required and (not present or parsed is None):
         raise InvalidInputError(f"{label}: el margen debe ser mayor que 0")
     return _quantize(parsed)
+
+
+def _channel(value: str | None) -> str | None:
+    """A channel of the rules, ``None`` for all.
+
+    Raises:
+        InvalidInputError: An unknown channel.
+    """
+
+    channel = _text(value)
+    if channel is None:
+        return None
+    channel = channel.lower()
+    if channel not in CHANNELS:
+        raise InvalidInputError(
+            f"Canal desconocido: usa {', '.join(CHANNEL_LABELS.values())} o Todos"
+        )
+    return channel
+
+
+def _sku(value: object) -> str | None:
+    """A pasted reference; Excel may write a number as ``1128.0``."""
+
+    text = _text(str(value))
+    if text is not None and text.endswith(".0") and text[:-2].isdigit():
+        return text[:-2]
+    return text
 
 
 def _jsonable(data: Mapping[str, Any]) -> dict[str, Any]:
@@ -349,6 +382,118 @@ class MarginRulesService:
         saved = await self.repository.save_exception(exception, change)
         return saved, await self.recompute(principal.email)
 
+    async def save_sku_exceptions(
+        self,
+        principal: Principal,
+        *,
+        supplier_code: str,
+        skus: Sequence[str],
+        channel: str | None,
+        margin: object,
+        note: str | None,
+        apply: bool = False,
+    ) -> SkuExceptionsReport:
+        """One condition (channel and margin) over many references of a supplier (2026-12-22).
+
+        Each reference is its own exception, as if written one by one: it is created, or
+        updated when an active one has the same supplier, reference and channel. A blank note
+        keeps the one it had. The references that are not in the products master, or are not
+        the supplier's, are left out with their reason; the others are saved together and the
+        products are recomputed once.
+
+        Args:
+            principal (Principal): A manager of the module.
+            supplier_code (str): The commercial supplier of every reference.
+            skus (Sequence[str]): The references, repeated or not, up to :data:`MAX_SKUS`.
+            channel (str | None): The channel, or ``None`` for all.
+            margin (object): As :attr:`ExceptionInput.margin`.
+            note (str | None): Why.
+            apply (bool): Save; otherwise only say what would happen.
+
+        Returns:
+            SkuExceptionsReport: What happens to each reference.
+
+        Raises:
+            InvalidInputError: No references, too many, or a wrong channel or margin.
+            NotFoundError: The supplier is not in the commercial master.
+        """
+
+        await self._require(principal, manage=True)
+        wanted = list(dict.fromkeys(text for sku in skus if (text := _sku(sku))))
+        if not wanted:
+            raise InvalidInputError("Escribe al menos una referencia")
+        if len(wanted) > MAX_SKUS:
+            raise InvalidInputError(f"Máximo {MAX_SKUS} referencias a la vez: van {len(wanted)}")
+        code = _text(supplier_code)
+        if code is None:
+            raise InvalidInputError("Una excepción por referencia necesita el proveedor")
+        if code not in await self.repository.supplier_names():
+            raise NotFoundError(f"El proveedor {code} no está en el maestro comercial")
+        channel = _channel(channel)
+        parsed = _margin(margin, "Excepción", required=True)
+        assert parsed is not None  # required
+        text = _text(note)
+        products = {normalize(row.key.sku): row.key for row in await self.repository.product_rows()}
+        stored = {
+            normalize(item.value): item
+            for item in await self.repository.exceptions()
+            if item.is_active
+            and item.scope == "sku"
+            and item.supplier_code == code
+            and item.channel == channel
+        }
+        now = datetime.now(UTC)
+        items: list[SkuOutcome] = []
+        rejected: list[SkuOutcome] = []
+        writes: list[tuple[MarginException, RuleChange]] = []
+        for sku in wanted:
+            product = products.get(normalize(sku))
+            if product is None:
+                rejected.append(SkuOutcome(sku, reason="No está en el maestro de productos"))
+                continue
+            if product.supplier_code != code:
+                rejected.append(SkuOutcome(sku, reason=f"No es del proveedor {code}"))
+                continue
+            before = stored.get(normalize(sku))
+            if before is None:
+                after = MarginException(
+                    id=uuid4(),
+                    supplier_code=code,
+                    scope="sku",
+                    value=product.sku,
+                    channel=channel,
+                    margin=parsed,
+                    note=text,
+                    is_active=True,
+                    created_by=principal.email,
+                    created_at=now,
+                    updated_by=principal.email,
+                    updated_at=now,
+                )
+                action = SKU_CREATE
+            else:
+                after = replace(before, margin=parsed, note=text or before.note)
+                action = SKU_UNCHANGED if after == before else SKU_UPDATE
+                after = replace(after, updated_by=principal.email, updated_at=now)
+            items.append(SkuOutcome(product.sku, action, before.margin if before else None))
+            if action != SKU_UNCHANGED:
+                change = self._change(
+                    "excepcion",
+                    str(after.id),
+                    _exception_dict(before) if before else None,
+                    _exception_dict(after),
+                    principal.email,
+                    now,
+                )
+                writes.append((after, change))
+        recompute = None
+        if apply and writes:
+            await self.repository.save_exceptions(writes)
+            recompute = await self.recompute(principal.email)
+        return SkuExceptionsReport(
+            applied=apply and bool(items), items=items, rejected=rejected, recompute=recompute
+        )
+
     async def update_exception(
         self, principal: Principal, exception_id: UUID, data: ExceptionInput
     ) -> tuple[MarginException, RecomputeReport]:
@@ -401,13 +546,7 @@ class MarginRulesService:
             raise InvalidInputError(
                 f"Tipo de excepción desconocido: usa {', '.join(SCOPE_LABELS.values())}"
             )
-        channel = _text(data.channel)
-        if channel is not None:
-            channel = channel.lower()
-            if channel not in CHANNELS:
-                raise InvalidInputError(
-                    f"Canal desconocido: usa {', '.join(CHANNEL_LABELS.values())} o Todos"
-                )
+        channel = _channel(data.channel)
         value = _text(data.value)
         if value is None:
             raise InvalidInputError(f"Falta el valor de {SCOPE_LABELS[scope].lower()}")
