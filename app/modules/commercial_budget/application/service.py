@@ -273,6 +273,11 @@ class BudgetService:
         """Every month from the start to next month, the newest first."""
 
         await self._require_read(principal)
+        return await self.month_views()
+
+    async def month_views(self) -> list[PeriodView]:
+        """:meth:`periods` for whoever the caller already let in (Seguimiento de ventas)."""
+
         today = self._today()
         current = periods.period_of(today)
         stored = {item.period: item for item in await self.repository.periods()}
@@ -326,6 +331,20 @@ class BudgetService:
         """A month's board: the person's reps, filtered, with totals and groups."""
 
         await self._require_read(principal)
+        return await self.scoped_board(principal, period, filters)
+
+    async def months_without_detail(self, period: str) -> list[str]:
+        """The months of a period's cuts that already began and have no lines copied yet."""
+
+        current = periods.period_of(self._today())
+        return missing_detail(period, await self.repository.loads(), until=current)
+
+    async def scoped_board(
+        self, principal: Principal, period: str, filters: Filters | None = None
+    ) -> BoardView:
+        """:meth:`board` for whoever the caller already let in (Seguimiento de ventas): always
+        the reps of the person's scope."""
+
         period = self._check_period(period)
         filters = filters or Filters()
         stored, everyone, loads = await self._scoped_rows(principal, period)
@@ -687,9 +706,7 @@ class BudgetService:
             start, following = periods.bounds(month)
             lines = await self.warehouse.month_lines(start, following)
             if month in closed and month in loads:
-                detail[month] = await self.repository.replace_lines(
-                    month, lines, datetime.now(UTC)
-                )
+                detail[month] = await self.repository.replace_lines(month, lines, datetime.now(UTC))
                 continue
             collections = await self.warehouse.collection(start, following)
             load = await self.repository.replace_month(

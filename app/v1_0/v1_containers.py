@@ -32,6 +32,7 @@ from app.modules.business_rules.application.service import BusinessRulesService
 from app.modules.business_rules.infrastructure.files import FolderDocuments
 from app.modules.business_rules.infrastructure.values import CostSettingsValues
 from app.modules.commercial_budget.application.service import BudgetService
+from app.modules.commercial_budget.application.tracking import TrackingService
 from app.modules.commercial_budget.application.vendor_master import VendorMasterService
 from app.modules.commercial_budget.infrastructure.budget_file import (
     budget_template,
@@ -43,6 +44,7 @@ from app.modules.commercial_budget.infrastructure.export_file import board_workb
 from app.modules.commercial_budget.infrastructure.externo_teams import ExternoTeamWriter
 from app.modules.commercial_budget.infrastructure.policies import AnyAreaLeaderPolicy
 from app.modules.commercial_budget.infrastructure.repository import SqlAlchemyBudgetRepository
+from app.modules.commercial_budget.infrastructure.tracking_source import SqlTrackingSource
 from app.modules.commercial_budget.infrastructure.vendor_file import (
     read_vendor_master,
     standardize_classes,
@@ -1767,6 +1769,15 @@ class V1Container(containers.DeclarativeContainer):
         runs=job_run_repository,
         jobs_enabled=config.jobs.enabled,
         request_run=job_request.provided.set,
+    )
+    # Seguimiento de ventas (2026-12-21): the budget's months by customer, supplier and product.
+    sales_tracking_service = providers.Factory(
+        TrackingService,
+        budget=commercial_budget_service,
+        source=providers.Factory(SqlTrackingSource, database=database),
+        policy=providers.Factory(
+            PermissionPolicy, areas=area_service, area_slug=None, module="seguimiento-ventas"
+        ),
     )
     # The board of Listas principales; its sync is the background job ``main-lists-sync``.
     main_board_service = providers.Factory(

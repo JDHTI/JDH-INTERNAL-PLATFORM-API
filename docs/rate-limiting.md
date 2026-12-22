@@ -565,6 +565,12 @@ Agregar una `Rule` en `app/core/rate_policy.py` y regenerar la tabla de abajo co
 | `POST` | `/v1/quotations/{quotation_id}/uploaded` | `relaxed` |  |
 | `POST` | `/v1/quotations/{quotation_id}/validate` | `relaxed` |  |
 | `GET` | `/v1/roles` | `read` |  |
+| `GET` | `/v1/sales-tracking/fields` | `read` |  |
+| `GET` | `/v1/sales-tracking/periods` | `read` |  |
+| `GET` | `/v1/sales-tracking/permissions` | `read` |  |
+| `POST` | `/v1/sales-tracking/{period}/options` | `relaxed` |  |
+| `POST` | `/v1/sales-tracking/{period}/query` | `relaxed` |  |
+| `GET` | `/v1/sales-tracking/{period}/summary` | `read` |  |
 | `GET` | `/v1/sales/breakdown` | `read` |  |
 | `GET` | `/v1/sales/breakdown/export` | `read` |  |
 | `GET` | `/v1/sales/status` | `read` |  |

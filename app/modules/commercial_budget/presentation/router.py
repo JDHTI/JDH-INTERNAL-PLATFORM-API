@@ -248,7 +248,7 @@ class UploadResponse(BaseModel):
     warnings: list[ProblemResponse]
 
 
-def _period(item: BudgetPeriod, is_current: bool, is_finished: bool) -> PeriodResponse:
+def period_response(item: BudgetPeriod, is_current: bool, is_finished: bool) -> PeriodResponse:
     return PeriodResponse(
         period=item.period,
         status=item.status,  # type: ignore[arg-type]
@@ -361,10 +361,10 @@ def _totals(item: Totals) -> dict[str, Any]:
     }
 
 
-def _board(view: BoardView) -> BoardResponse:
+def board_response(view: BoardView) -> BoardResponse:
     options = view.options
     return BoardResponse(
-        period=_period(view.period, view.is_current, view.is_finished),
+        period=period_response(view.period, view.is_current, view.is_finished),
         window=WindowResponse(
             current=view.period.period, previous=list(view.previous), last_year=view.last_year
         ),
@@ -452,7 +452,7 @@ async def list_periods(
     principal: Principal = _principal, service: BudgetService = _service
 ) -> list[PeriodResponse]:
     return [
-        _period(item.period, item.is_current, item.is_finished)
+        period_response(item.period, item.is_current, item.is_finished)
         for item in await service.periods(principal)
     ]
 
@@ -580,7 +580,7 @@ async def unhide_rep(
     summary="A month's board: reps with their cuts and budget, totals and groups",
 )
 @inject
-async def get_board(
+async def getboard_response(
     period: str = _PERIOD,
     regional: list[str] = Query(default=[], max_length=50),  # noqa: B008
     business_unit: list[str] = Query(default=[], max_length=50),  # noqa: B008
@@ -597,7 +597,7 @@ async def get_board(
     view = await service.board(
         principal, period, _filters(regional, business_unit, team, salesperson, q)
     )
-    return _board(view)
+    return board_response(view)
 
 
 @router.put(
@@ -719,7 +719,7 @@ async def close(
     change it."""
 
     item = await service.close(principal, period)
-    return _period(item, False, True)
+    return period_response(item, False, True)
 
 
 @router.post(
@@ -733,7 +733,7 @@ async def reopen(
     period: str = _PERIOD, principal: Principal = _principal, service: BudgetService = _service
 ) -> PeriodResponse:
     item = await service.reopen(principal, period)
-    return _period(item, False, True)
+    return period_response(item, False, True)
 
 
 @router.get(
