@@ -285,7 +285,7 @@ margen JDH en los precios está en [Apoyos de proveedores](apoyos-proveedores.md
 
 ## Qué cambia al aprobar un margen autorizado JDH {#apoyo-interno-efecto-jdh}
 
-- **Qué hace:** por cada referencia aprobada crea un apoyo de clase Excepción margen JDH, tipo
+- **Qué hace:** por cada referencia aprobada crea un apoyo de clase Excepción JDH, tipo
   Margen mínimo autorizado, para ese NIT y esa referencia, con el margen aprobado como margen
   mínimo y como margen autorizado, financiado por JDH. Se publica al DWH.
 - **Dónde aplica:** Maestro de apoyos (programa «Solicitud de apoyo interno» con su número);

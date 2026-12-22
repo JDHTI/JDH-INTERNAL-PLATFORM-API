@@ -77,7 +77,10 @@ _CALC_LABELS = {
 }
 
 
-_KIND_LABELS = {n.fold(label): code for code, label in vocabulary.KIND_LABELS.items()}
+_KIND_LABELS = {
+    **vocabulary.KIND_ALIASES,
+    **{n.fold(label): code for code, label in vocabulary.KIND_LABELS.items()},
+}
 # The «Validación» column of a download with data: Sí keeps (and updates) the support, No
 # expires it, blank leaves the row alone. Not a field of the support.
 VALIDATION = "validation"
@@ -1389,7 +1392,7 @@ class SupportBulkService:
                         number,
                         "kind",
                         "Falta la Clase apoyo: Apoyo táctico, Actividad descuento temporal o "
-                        "Excepción margen JDH",
+                        "Excepción JDH",
                     )
                 )
             elif values.get("calc_method"):

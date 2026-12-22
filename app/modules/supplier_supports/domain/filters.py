@@ -81,9 +81,9 @@ _FIELD_LIST = (
     FieldDef("id", "uuid", "Identificador", sortable=False),
     FieldDef("is_enabled", "bool", "Activado", sortable=False),
     _enum("unit_basis_source", "Origen de la unidad", vocabulary.UNIT_BASIS_SOURCES),
-    _enum("kind", "Tipo de apoyo", vocabulary.KINDS),
+    _enum("kind", "Clase de apoyo", vocabulary.KINDS),
     _enum("funding", "Fuente del apoyo", vocabulary.FUNDINGS),
-    _enum("calc_method", "Método de cálculo", vocabulary.CALC_METHODS),
+    _enum("calc_method", "Tipo de apoyo", vocabulary.CALC_METHODS),
     _enum("settlement_method", "Forma de liquidación", vocabulary.SETTLEMENTS),
     _enum("status", "Estado", vocabulary.STATUSES),
     _enum("value_unit", "Unidad del valor", vocabulary.VALUE_UNITS),
@@ -105,6 +105,7 @@ _FIELD_LIST = (
     _number("jdh_pct", "% JDH"),
     _number("target_margin_pct", "Margen objetivo"),
     _number("min_margin_pct", "Margen mínimo"),
+    _number("supported_margin_pct", "Margen mínimo autorizado JDH"),
     _number("list_margin_pct", "Margen lista"),
     _number("reference_cost", "Costo de referencia"),
     _number("reference_list_price", "Precio lista de referencia"),
@@ -113,7 +114,7 @@ _FIELD_LIST = (
     _date("valid_from", "Vigencia inicial"),
     _date("valid_to", "Vigencia final"),
     _date("reference_date", "Fecha de referencia"),
-    _text("authorized_by", "Autoriza"),
+    _text("authorized_by", "Autorizado por"),
     _text("sales_rep", "Ejecutivo / vendedor"),
     _text("source", "Origen"),
     FieldDef("created_at", "datetime", "Creado"),
@@ -326,8 +327,19 @@ def parse_sort(raw: Sequence[str] | None) -> tuple[SortKey, ...]:
     return tuple(keys)
 
 
+# How the values of a closed list read on the screens.
+_VALUE_LABELS: dict[str, Mapping[str, str]] = {
+    "kind": vocabulary.KIND_LABELS,
+    "calc_method": vocabulary.CALC_METHOD_LABELS,
+}
+
+
 def catalog() -> list[dict[str, Any]]:
-    """Describe every field, its type, operators and allowed values (for UIs)."""
+    """Describe every field, its type, operators and allowed values (for UIs).
+
+    ``value_labels`` says how each value reads, and ``percent`` that the number is a fraction
+    (0.05 is 5 %), so a filter can be typed as a percentage.
+    """
 
     return [
         {
@@ -336,6 +348,12 @@ def catalog() -> list[dict[str, Any]]:
             "type": definition.type,
             "operators": list(OPS_BY_TYPE[definition.type]),
             "values": list(definition.values),
+            "value_labels": {
+                value: label
+                for value, label in _VALUE_LABELS.get(definition.name, {}).items()
+                if value in definition.values
+            },
+            "percent": definition.name.endswith("_pct"),
             "sortable": definition.sortable,
         }
         for definition in FIELDS.values()

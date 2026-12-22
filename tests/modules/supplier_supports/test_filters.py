@@ -99,3 +99,14 @@ def test_catalog_describes_every_field_with_its_operators() -> None:
     assert "overlaps" in catalog["regionals"]["operators"]
     assert "pct_costo" in catalog["calc_method"]["values"]
     assert catalog["customer.channel"]["sortable"] is False
+
+
+def test_the_catalog_says_how_values_and_percentages_read() -> None:
+    catalog = {item["field"]: item for item in filters.catalog()}
+
+    assert catalog["kind"]["label"] == "Clase de apoyo"
+    assert catalog["kind"]["value_labels"]["excepcion_margen"] == "Excepción JDH"
+    assert catalog["calc_method"]["value_labels"]["precio_minimo"] == "Precio mínimo autorizado"
+    assert catalog["authorized_by"]["value_labels"] == {}
+    assert catalog["supported_margin_pct"]["percent"] is True
+    assert catalog["reference_cost"]["percent"] is False

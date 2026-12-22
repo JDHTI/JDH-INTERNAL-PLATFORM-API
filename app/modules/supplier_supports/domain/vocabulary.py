@@ -24,13 +24,15 @@ ACTIVE_KINDS = ("tactico_cliente", "actividad_temporal", "excepcion_margen")
 KIND_LABELS = {
     "tactico_cliente": "Apoyo táctico",
     "actividad_temporal": "Actividad descuento temporal",
-    "excepcion_margen": "Excepción margen JDH",
+    "excepcion_margen": "Excepción JDH",
     "lista_especial": "Lista especial",
     "rebate": "Rebate",
     "recuperacion_cliente": "Recuperación de cliente",
     "liquidacion_inventario": "Liquidación de inventario",
     "presupuesto": "Presupuesto",
 }
+# Labels of earlier templates, still accepted in files («Excepción JDH» since 2026-12-22).
+KIND_ALIASES = {"excepcion margen jdh": "excepcion_margen"}
 DISCONTINUED_KINDS = ("lista_especial", "recuperacion_cliente", "liquidacion_inventario")
 
 FUNDINGS = ("proveedor", "jdh", "mixto")
