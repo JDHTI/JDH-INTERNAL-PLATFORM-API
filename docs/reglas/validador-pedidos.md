@@ -485,9 +485,9 @@ liberación automática) o **informa** (solo muestra un dato).
   - El pedido se marca como liberado por el umbral cuando su margen solo no alcanzaba el objetivo.
     Junto al campo se ve cuántos pedidos del archivo libera el umbral y no liberaría el margen
     solo.
-- **Parámetro:** el umbral es de cada archivo, en puntos de margen, de 0 a 20 (por defecto 0). Se
-  fija al subir el archivo o al revalidar, y se puede probar o guardar después desde la vista
-  general sin revalidar las líneas. No está en Ajuste de criterios.
+- **Parámetro:** el umbral es de cada archivo, en puntos de margen, de 0 a 20 y todo archivo
+  empieza en 0. Se prueba y se guarda dentro del archivo, desde la vista general, sin revalidar
+  las líneas; desde el 2026-12-22 ya no se pide al subirlo. No está en Ajuste de criterios.
 - **Ejemplo:** con umbral 0,5, un pedido al 19,5 % frente a un objetivo de 20 % queda listo.
 - **Desde:** Sin fecha registrada. El alcance (pedido o ítem), desde 2026-12-16.
 
@@ -512,8 +512,8 @@ liberación automática) o **informa** (solo muestra un dato).
     pedido). Ver [Lo que el margen no rescata](validador-pedidos.md#validador-no-rescatables).
   - Si quedan líneas sin cubrir, el pedido aún puede salir por su margen solo o por la
     tolerancia, contando solo las líneas que el umbral no cubre.
-- **Parámetro:** el mismo umbral del archivo (0 a 20 puntos) con el alcance «ítem». Se fija al
-  subir el archivo, al revalidar o desde la vista general, y se puede probar sin guardar.
+- **Parámetro:** el mismo umbral del archivo (0 a 20 puntos) con el alcance «ítem». Se fija
+  dentro del archivo, desde la vista general, y se puede probar sin guardar.
 - **Ejemplo:** umbral 1 por ítem; una línea al 11,2 % con objetivo 12 % y otra al 15 % con
   objetivo 15,5 %: las dos quedan cubiertas y el pedido sale listo. Una línea al 7 % con objetivo
   12 % (5 puntos) deja el pedido para revisión.

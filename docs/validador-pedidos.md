@@ -319,8 +319,9 @@ Reglas:
 - El umbral se **prueba** sin guardar con `GET /{id}/orders?margin_threshold_points=0.5` y
   `&threshold_scope=item` (los estados, `counts` y márgenes salen como si el archivo lo tuviera)
   y se **guarda** con `PUT /{id}/margin-threshold` (`threshold_scope` opcional: sin él conserva
-  el guardado), que no revalida las líneas. También se fijan al subir el archivo (campos de
-  formulario) o al revalidar. Los totales del lote (`ready_order_count`) usan el umbral guardado.
+  el guardado), que no revalida las líneas. El API también los acepta al subir el archivo
+  (campos de formulario) y al revalidar, pero la pantalla ya no los pide al subirlo (2026-12-22):
+  sin ellos el archivo empieza en 0 y alcance `pedido`. Los totales del lote (`ready_order_count`) usan el umbral guardado.
   El lote trae `threshold_scope`. `margin_with_threshold_pct` solo sale con alcance `pedido`.
 
 ### Pedido
