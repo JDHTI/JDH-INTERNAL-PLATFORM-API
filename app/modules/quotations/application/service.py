@@ -267,7 +267,7 @@ def _entry_of(line: QuotationLine, for_list: bool = False) -> _Entry:
 
     if for_list:
         return _list_entry_of(line)
-    if line.origin == vocabulary.HISTORY and line.last_price is not None:
+    if line.last_price is not None:
         sale = LastSale(
             sku=line.sku,
             sale_date=line.last_sale_date or date.min,
@@ -285,7 +285,7 @@ def _entry_of(line: QuotationLine, for_list: bool = False) -> _Entry:
             pack_factor=line.pack_factor,
             category=line.category,
         )
-        return _Entry(line.sku, line.position, line.id, sale=sale)
+        return _Entry(line.sku, line.position, line.id, sale=sale, origin=line.origin)
     item = ItemInfo(
         sku=line.sku,
         description=line.description,
@@ -1574,6 +1574,7 @@ class QuotationService:
                     regional=setup.regional,
                     increase=increases.get(sku),
                     latest_increase=latest_increases.get(sku),
+                    origin=entry.origin,
                 )
             )
         # The stock is the consolidated one of the warehouses of the chosen operation centers
@@ -1593,6 +1594,23 @@ class QuotationService:
         )
         return lines, snapshot
 
+    async def _window_sales(self, context: CustomerContext, months: int) -> list[LastSale]:
+        """The last sale of each product the customer (its group, or the branch quoted)
+        bought in the window. A restricted person reads only their own branches (2026-12-04).
+        A service is not quoted (2026-12-18)."""
+
+        mine = context.seller_scope
+        if context.business_group:
+            nits = list(context.group_nits) or await self.masters.group_nits(context.business_group)
+            sales = await self.warehouse.group_last_sales(nits, months, seller_scope=mine)
+        elif context.customer_branch_id:
+            sales = await self.warehouse.last_sales(
+                context.nit, months, context.customer_branch_id, seller_scope=mine
+            )
+        else:
+            sales = await self.warehouse.last_sales(context.nit, months, seller_scope=mine)
+        return [sale for sale in sales if not rules.is_service(sale.category)]
+
     async def _build(
         self,
         context: CustomerContext,
@@ -1600,28 +1618,22 @@ class QuotationService:
         added: Sequence[str] = (),
         reserved: int = 0,
         history: bool = True,
+        in_siesa: bool = True,
     ) -> tuple[list[QuotationLine], date | None]:
         """Lines of the sales window plus the SKUs the advisor had added.
 
         ``reserved`` lines (the local products a refresh keeps) count toward the maximum.
-        Without ``history`` (a quotation that started empty) the sales are not read: only
-        the added SKUs are priced.
+        Without ``history`` (a quotation that started empty) only the added SKUs are priced,
+        each with its last sale when the customer bought it in the window (2026-12-22); the
+        rest of the sales stay out. A temporary customer (not ``in_siesa``) has none.
         """
 
         sales: list[LastSale] = []
-        # A restricted person reads only the sales of their own branches (2026-12-04).
-        mine = context.seller_scope
-        if history and context.business_group:
-            nits = list(context.group_nits) or await self.masters.group_nits(context.business_group)
-            sales = await self.warehouse.group_last_sales(nits, months, seller_scope=mine)
-        elif history and context.customer_branch_id:
-            sales = await self.warehouse.last_sales(
-                context.nit, months, context.customer_branch_id, seller_scope=mine
-            )
-        elif history:
-            sales = await self.warehouse.last_sales(context.nit, months, seller_scope=mine)
-        # Only products: a service sold in the window is not quoted (2026-12-18).
-        sales = [sale for sale in sales if not rules.is_service(sale.category)]
+        if history or (added and in_siesa):
+            sales = await self._window_sales(context, months)
+        if not history:
+            wanted = set(added)
+            sales = [sale for sale in sales if sale.sku in wanted]
         sold = {sale.sku for sale in sales}
         extra = [sku for sku in added if sku not in sold]
         total = len(sales) + len(extra) + reserved
@@ -1631,7 +1643,13 @@ class QuotationService:
             )
         items = await self.warehouse.items(extra) if extra else {}
         entries = [
-            _Entry(sale.sku, position, uuid4(), sale=sale)
+            _Entry(
+                sale.sku,
+                position,
+                uuid4(),
+                sale=sale,
+                origin=None if history else vocabulary.ADDED,
+            )
             for position, sale in enumerate(sales, start=1)
         ]
         entries += [
@@ -1790,7 +1808,7 @@ class QuotationService:
         no list, and its lines are priced from that center. For a SIESA customer the center
         is optional: given, it replaces the one of the branches (``manual``). Without
         ``with_history`` a SIESA customer's quotation starts empty too: the advisor adds the
-        references, and a refresh revalidates them without bringing the history in.
+        references, and a refresh revalidates them without bringing the rest of the history.
 
         Args:
             principal (Principal): The advisor.
@@ -1857,7 +1875,9 @@ class QuotationService:
             lines, snapshot, seller = [], None, None
             if supplier_seeds or category_seed:
                 seeds = await self._seed_skus(context, supplier_seeds, category_seed)
-                lines, snapshot = await self._build(context, window_months, seeds, history=False)
+                lines, snapshot = await self._build(
+                    context, window_months, seeds, history=False, in_siesa=False
+                )
         else:
             sales = await self._scope(principal)
             mine = self._seller_scope(sales)
@@ -3006,7 +3026,7 @@ class QuotationService:
         Local products do not come from the warehouse: they are kept as they are, after the
         rebuilt lines. A center the advisor chose (``manual``) stays. A temporary customer
         has no sales to read: its lines are priced again as they are. One that started empty
-        (``with_history`` false) revalidates its added SKUs and reads no sales.
+        (``with_history`` false) revalidates its added SKUs, with their last sale if any.
         """
 
         detail = await self._editable(principal, quotation_id)
@@ -3047,8 +3067,8 @@ class QuotationService:
         The quotation takes the customer as a new one would (its list, channel, seller,
         warnings and list action; ``customer_branch_id`` quotes one branch) and its lines are
         priced again for it, like a refresh of one that started empty: the added SKUs are
-        revalidated, no sales are read, the advisor's prices, quantities and local products
-        stay, and a center chosen by hand stays. It is no longer temporary. A restricted
+        revalidated with the customer's last sale of each (2026-12-22), the advisor's prices,
+        quantities and local products stay, and a center chosen by hand stays. It is no longer temporary. A restricted
         person assigns only a customer of their portfolio, and its rebuilds read that
         portfolio from then on.
 
@@ -3421,8 +3441,14 @@ class QuotationService:
             audience = await self._stored_audience(quotation)
             if audience is not None:
                 sales, _ = await self._list_sales(valid, audience)
+        elif valid and not quotation.is_temporary_customer:
+            # What the customer already bought in the window comes with its last sale
+            # (2026-12-22).
+            context = self._stored_context(quotation)
+            found = await self._window_sales(context, quotation.window_months)
+            sales = {sale.sku: sale for sale in found if sale.sku in valid}
         start = max((line.position for line in detail.lines), default=0) + 1
-        origin = vocabulary.ADDED if quotation.is_list_update else None
+        origin = vocabulary.ADDED
         entries = [
             _Entry(
                 sku, start + offset, uuid4(), sale=sales.get(sku), item=items[sku], origin=origin

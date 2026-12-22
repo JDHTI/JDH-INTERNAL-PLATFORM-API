@@ -46,14 +46,14 @@ async def test_a_quotation_can_start_empty_and_stays_without_history(
 
     assert detail.lines == () and not detail.quotation.with_history
     assert "sin_ventas" not in detail.quotation.warnings
+    # With nothing to look for, the sales are not read.
     assert not [call for call in warehouse.calls if call[0] == "last_sales"]
 
     added, _ = await service.add_lines(advisor, detail.quotation.id, 1, ["26278"])
     refreshed = await service.refresh(advisor, detail.quotation.id, added.quotation.version)
 
-    # The refresh revalidates the added reference and never brings the sales in.
+    # The refresh revalidates the added reference and never brings the rest of the sales in.
     assert [line.sku for line in refreshed.lines] == ["26278"]
-    assert not [call for call in warehouse.calls if call[0] == "last_sales"]
 
 
 async def test_comparing_centers_names_the_costliest(service, advisor, warehouse, masters) -> None:

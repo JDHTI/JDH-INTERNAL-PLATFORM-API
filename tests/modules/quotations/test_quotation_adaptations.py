@@ -116,6 +116,49 @@ async def test_a_quotation_starts_with_the_products_of_several_suppliers(
     assert await start("999", "400") == ["29000"]
 
 
+async def test_what_the_customer_already_bought_comes_with_its_last_sale(
+    service, advisor, listing, warehouse
+) -> None:
+    """2026-12-22: also without history, only for the products that start the quotation."""
+
+    warehouse.sales[NIT] = [sale(), sale("29000", "7000", supplier_code="400", category="ASEO")]
+
+    detail = await service.create(
+        advisor, NIT, 12, with_history=False, initial_supplier_codes=["359", "400"]
+    )
+    by_sku = {line.sku: line for line in detail.lines}
+
+    # 2537 was sold too, but it was not asked for.
+    assert set(by_sku) == {"26278", "29000"}
+    bought, new = by_sku["29000"], by_sku["26278"]
+    assert bought.last_price == Decimal(7000) and bought.last_sale_date is not None
+    assert bought.sales_in_window == 4 and new.last_price is None
+    assert bought.origin == new.origin == "agregado"
+
+    refreshed = await service.refresh(advisor, detail.quotation.id, detail.quotation.version)
+    again = {line.sku: line for line in refreshed.lines}
+    assert set(again) == {"26278", "29000"} and again["29000"].last_price == Decimal(7000)
+
+
+async def test_a_reference_added_later_brings_its_last_sale_and_keeps_it(
+    service, advisor, listing, warehouse
+) -> None:
+    detail = await service.create(advisor, NIT, 12, with_history=False)
+    warehouse.sales[NIT] = [sale(), sale("29000", "7000", supplier_code="400", category="ASEO")]
+
+    added, _ = await service.add_lines(advisor, detail.quotation.id, 1, ["29000", "26278"])
+    by_sku = {line.sku: line for line in added.lines}
+    assert by_sku["29000"].last_price == Decimal(7000) and by_sku["26278"].last_price is None
+    assert by_sku["29000"].origin == "agregado"
+
+    # Revalidated as it is stored: the sale is not lost.
+    again, _ = await service.add_lines(
+        advisor, detail.quotation.id, added.quotation.version, ["29000"]
+    )
+    line = next(line for line in again.lines if line.sku == "29000")
+    assert line.last_price == Decimal(7000) and line.origin == "agregado"
+
+
 async def test_several_suppliers_without_stock_or_over_the_cap_are_refused(
     service, advisor, listing, warehouse
 ) -> None:
