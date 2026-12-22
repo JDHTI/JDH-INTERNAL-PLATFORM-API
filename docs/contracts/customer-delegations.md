@@ -35,7 +35,7 @@
 
 ## 2. Modelo de datos y migración
 
-Migración `0136_customer_delegations`, sobre la `0135` del validador de pedidos (#234; el PR #235 cambia su id a `0135_order_expired_activity`, y el `down_revision` sigue al que esté en `master` al mergear). Se aprobó como `0135`; se renumeró porque el #234 tomó ese número antes. Revisa `alembic heads` y los PR abiertos justo antes de mergear: debe quedar una sola cabeza.
+Migración `0137_customer_delegations`, sobre la `0136_sales_tracking` de Seguimiento de ventas (#237). Se aprobó como `0135` y se renumeró dos veces, porque el #234 y el #237 tomaron esos números antes. Revisa `alembic heads` y los PR abiertos justo antes de mergear: debe quedar una sola cabeza.
 
 ### `user_classifications` (catálogo editable)
 
@@ -286,7 +286,7 @@ export type QuotationDelegationFields = {
 
 ## 10. Orden de despliegue
 
-1. API, con la migración `0136`.
+1. API, con la migración `0137`.
 2. UI, que depende del PR de la API y se mergea después.
 3. Después del despliegue: confirmar quién tiene `manage` en BI y en Comercial, y avisar a TI que los reemplazos ya no se hacen moviendo el código en TI › Vendedores.
 

@@ -73,7 +73,7 @@ def _delegation(model: D) -> SellerDelegation:
 
 
 class SqlAlchemyDelegationRepository:
-    """Classifications, classified people and delegations (``0136``)."""
+    """Classifications, classified people and delegations (``0137``)."""
 
     def __init__(self, database: Database) -> None:
         """Create the repository.
