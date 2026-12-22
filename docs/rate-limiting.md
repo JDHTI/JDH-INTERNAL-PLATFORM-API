@@ -220,6 +220,8 @@ Agregar una `Rule` en `app/core/rate_policy.py` y regenerar la tabla de abajo co
 | `POST` | `/v1/commercial/products/margins` | `relaxed` |  |
 | `GET` | `/v1/commercial/products/margins/template` | `read` |  |
 | `GET` | `/v1/commercial/products/options` | `read` |  |
+| `GET` | `/v1/commercial/products/sync` | `read` |  |
+| `POST` | `/v1/commercial/products/sync` | `relaxed` |  |
 | `GET` | `/v1/commercial/products/{sku}` | `read` |  |
 | `PATCH` | `/v1/commercial/products/{sku}` | `relaxed` |  |
 | `PUT` | `/v1/commercial/products/{sku}/margins` | `relaxed` |  |
