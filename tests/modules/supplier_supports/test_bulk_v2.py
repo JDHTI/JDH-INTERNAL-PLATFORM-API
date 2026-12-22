@@ -185,7 +185,7 @@ def test_the_short_template_has_bi_order_dropdowns_and_date_checks() -> None:
         # The price of a «Precio mínimo autorizado» has its own column (2026-12-17).
         "Precio mínimo autorizado JDH",
         # The guaranteed margin is the «Valor apoyo» since 2026-12-10.
-        "Margen mínimo garantizado proveedor",
+        "Margen mínimo camarón",
         "Fecha Inicio",
         "Fecha Fin",
         "NIT Cliente",
@@ -194,7 +194,7 @@ def test_the_short_template_has_bi_order_dropdowns_and_date_checks() -> None:
         "Grupo Empresarial",
         "SKU JDH",
         "SKU Proveedor",
-        "Regional",
+        "C.O.",
         "Unidad Negocio",
         "Canal",
         "Bodega",
@@ -226,7 +226,7 @@ def test_the_short_template_has_bi_order_dropdowns_and_date_checks() -> None:
     )
     assert sheet.column_dimensions["F"].number_format == "General"
     comments = {cell.value: cell.comment.text for cell in sheet[1] if cell.comment}
-    minimum = comments["Margen mínimo garantizado proveedor"]
+    minimum = comments["Margen mínimo camarón"]
     assert "-5 = -5 %" in minimum and "Vacío = el Mínimo apoyado por proveedor" in minimum
     assert comments["Precio mínimo autorizado JDH"] == (
         "Obligatorio: Con Tipo apoyo Precio mínimo autorizado."

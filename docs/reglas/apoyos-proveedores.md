@@ -200,7 +200,7 @@ cambia cuando hay un apoyo.
 - **Qué hace:** es el margen mínimo con el que trabaja un % Margen Garantizado. Fija su precio
   apoyado y es el margen mínimo de la línea en cotización, liberación de pedidos y actualización
   de listas.
-- **Dónde aplica:** Maestro de apoyos › margen mínimo garantizado proveedor; Cotizador, Validador
+- **Dónde aplica:** Maestro de apoyos › margen mínimo camarón; Cotizador, Validador
   de pedidos, Actualización de listas › % Margen Garantizado.
 - **Cálculo:**
   ```formula
@@ -590,15 +590,49 @@ cambia cuando hay un apoyo.
     NIT) + referencia + regional + canal + unidad de negocio + bodega + fecha de inicio. La misma
     referencia puede ir en varias filas con distinta regional o canal, porque el proveedor da un
     apoyo distinto por regional (en Antioquia los costos son otros): cada fila es un apoyo. Solo
-    dos filas con toda la llave igual son «Fila repetida».
+    dos filas con toda la llave igual son «Fila repetida». Si la llave ya existe, el apoyo queda
+    con el valor del archivo: no se toma el mayor ni el menor. La «regional» es el C.O. del
+    cliente (Antioquia, Centro, Barranquilla, Costa, Occidente, Oriente…): así se llama la columna
+    desde el 2026-12-22. Un C.O., canal o unidad de negocio que ningún cliente tiene es error.
   - **Descarga de lo filtrado:** desde el 2026-12-18, el Maestro de apoyos descarga en la
     plantilla completa todos los apoyos que muestran sus filtros (todas las páginas, hasta 20.000),
-    para corregirlos y volver a subirlos. Cambiar cualquier columna que no sea de la llave
-    actualiza el apoyo. Cambiar la fecha de inicio crea otro apoyo, que se cruza con el anterior:
-    para dejar solo el corregido, al subirlo se elige anular o vencer el anterior.
+    para corregirlos y volver a subirlos, con la columna ID apoyo (ver
+    [Editar los apoyos con la plantilla](apoyos-proveedores.md#apoyo-edicion-masiva)).
 - **Desde:** 2026-11-17. Decisión de BI: reglas de apoyos v2 (bodegas promocionales). Los apoyos
   de grupo valen para todo el grupo desde el 2026-11-20. La regional, el canal, la unidad de
   negocio y la bodega son parte de la llave de la carga masiva desde el 2026-12-16.
+
+## Editar los apoyos con la plantilla {#apoyo-edicion-masiva}
+
+- **Qué hace:** la plantilla de carga masiva se descarga con los apoyos vigentes y programados de
+  un proveedor, se corrige en Excel y se vuelve a subir. La columna **ID apoyo** dice qué apoyo es
+  cada fila, aunque cambien sus fechas.
+- **Dónde aplica:** Maestro de apoyos › Carga masiva (descarga con los apoyos actuales) y descarga
+  de lo filtrado.
+- **Cálculo:**
+  ```formula
+  cambia el valor, la fecha fin u otra columna  → se actualiza el mismo apoyo
+  fecha inicio más tarde que la actual          → apoyo nuevo; el anterior se vence el día antes
+  fecha inicio más temprano que la actual       → se corrige el mismo apoyo
+  fila sin ID apoyo                             → se busca por la llave; si no existe, se crea
+  ```
+- **Excepciones:**
+  - Un apoyo que todavía no empieza se corrige aunque su inicio pase a una fecha posterior: no hay
+    nada que vencer.
+  - Si el apoyo anterior termina antes del nuevo inicio, conserva su fecha fin.
+  - En una fila con ID, vaciar Fecha Inicio, Fecha Fin, un margen, C.O., Unidad Negocio, Canal o
+    Bodega borra ese dato. En los demás archivos una celda vacía conserva lo guardado.
+  - El ID no cambia de cliente ni de referencia, y no puede ir en dos filas: las dos cosas son
+    error. Para crear otro apoyo a partir de una fila copiada se borra el ID de la copia.
+  - Un apoyo de grupo empresarial sigue siendo del grupo cuando se renueva, y uno en revisión
+    sigue en revisión.
+  - Quitar una fila del archivo no vence el apoyo, salvo que se active «Vencer los apoyos que ya
+    no vienen».
+- **Ejemplo:** un apoyo de $3.000 por caja vigente desde el 1 de julio, sin fin. En la plantilla se
+  cambia el inicio al 1 de noviembre y el valor a $2.800: el de $3.000 queda vencido el 31 de
+  octubre y desde el 1 de noviembre rige el de $2.800.
+- **Desde:** 2026-12-22. Decisión de BI. Antes, cambiar la fecha de inicio salía como error por
+  cruce de vigencias.
 
 ## Apoyo global y su confirmación {#apoyo-global}
 

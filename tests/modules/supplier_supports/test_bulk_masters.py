@@ -82,7 +82,7 @@ def test_headers_are_red_when_always_required_orange_by_type_and_blue_otherwise(
     # The exception's margin is «Excepción margen mínimo autorizado JDH» in every template.
     # The guaranteed margin is the «Valor apoyo» (2026-12-10): its old column is optional.
     assert full["Margen garantizado óptimo"] == BLUE and full["Margen Mínimo"] == BLUE
-    assert full["Margen mínimo garantizado proveedor"] == BLUE
+    assert full["Margen mínimo camarón"] == BLUE
     assert full["Excepción margen mínimo autorizado JDH"] == ORANGE
 
 
@@ -117,7 +117,7 @@ def test_the_instructions_explain_the_colors_and_which_types_require_a_column() 
     assert (swatches["Rojo"], swatches["Naranja"], swatches["Azul"]) == (RED, ORANGE, BLUE)
     assert rows["value_unit"][2] == "Sí, salvo con Tipo apoyo Margen mínimo autorizado"
     unit = next(line for line in rows if str(line).startswith("Unidad valor:"))
-    assert "obligatoria en la fila que crea un apoyo" in unit and "conserva la guardada" in unit
+    assert "obligatoria en la fila que crea un apoyo" in unit
     # The guaranteed margin is the «Valor apoyo» (2026-12-10), so every type but the JDH
     # exception needs it, and the supplier's minimum is optional. The authorized price has its
     # own column (2026-12-17).
@@ -131,14 +131,9 @@ def test_the_instructions_explain_the_colors_and_which_types_require_a_column() 
     assert "target_margin_pct" not in rows
     assert rows["kind"][2] == "Sí"
     assert rows["product_sku"][2] == "Con Tipo apoyo Precio mínimo autorizado"
-    # How the margins are written, and the other percentages no longer contradict it.
-    assert (
-        "Los márgenes se escriben en puntos: 15 = 15 %, 0,5 = 0,5 %, -5 = -5 %. El Margen "
-        "mínimo garantizado proveedor es opcional, puede ser 0 o negativo y debe ser menor que "
-        "el margen garantizado óptimo (el Valor apoyo del % Margen Garantizado)."
-    ) in rows
-    others = next(line for line in rows if str(line).startswith("Los demás porcentajes"))
-    assert "los márgenes no: 0,05 es 0,05 %" in others
+    # How the margins are written, and how a downloaded support is told (2026-12-22).
+    assert any(str(line).startswith("Márgenes: en puntos. 15 = 15 %") for line in rows)
+    assert any("la columna ID apoyo lo identifica" in str(line) for line in rows)
 
 
 async def test_a_blank_class_is_an_error_when_the_file_has_the_column(bulk, manager) -> None:

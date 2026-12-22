@@ -180,11 +180,12 @@ FIELD_SPECS: tuple[FieldSpec, ...] = (
     ),
     FieldSpec(
         "regionals",
-        "Regional",
+        "C.O.",
         GROUP_SCOPE,
         LIST,
-        ("regionales", "c o", "centro de operacion"),
-        help="Varias separadas por coma, barra o punto y coma. TODOS = sin restricción.",
+        ("regional", "regionales", "co", "centro de operacion", "centros de operacion"),
+        help="Centro de operación del cliente: Antioquia, Centro, Barranquilla, Costa, "
+        "Occidente, Oriente… Varios separados por coma. Vacío = todos.",
         core=True,
     ),
     FieldSpec(
@@ -193,7 +194,7 @@ FIELD_SPECS: tuple[FieldSpec, ...] = (
         GROUP_SCOPE,
         LIST,
         ("unidad de negocio", "unidades de negocio", "un", "u n"),
-        help="Varias separadas por coma o barra. TODOS = sin restricción.",
+        help="Varias separadas por coma. Vacía = todas.",
         core=True,
     ),
     FieldSpec(
@@ -202,7 +203,7 @@ FIELD_SPECS: tuple[FieldSpec, ...] = (
         GROUP_SCOPE,
         LIST,
         ("canales",),
-        help="Varios separados por coma o barra. TODOS = sin restricción.",
+        help="Varios separados por coma. Vacío = todos.",
         core=True,
     ),
     FieldSpec("warehouse", "Bodega", GROUP_SCOPE, TEXT, max_length=50, core=True),
@@ -334,7 +335,7 @@ FIELD_SPECS: tuple[FieldSpec, ...] = (
     ),
     FieldSpec(
         "supplier_min_margin_pct",
-        "Margen mínimo garantizado proveedor",
+        "Margen mínimo camarón",
         GROUP_BENEFIT,
         FRACTION,
         (
@@ -345,13 +346,8 @@ FIELD_SPECS: tuple[FieldSpec, ...] = (
             "minimo garantizado proveedor",
         ),
         help="Opcional, solo con % Margen Garantizado. Vacío = el «Mínimo apoyado por "
-        "proveedor» del Ajuste de criterios (13 % hoy). Es el margen mínimo de la línea en "
-        "cotización, liberación de pedidos y actualización de listas, y el margen sin apoyo "
-        "del precio apoyado = costo / (1 − margen); el proveedor pone $ Apoyo = costo − precio "
-        "apoyado × (1 − margen garantizado óptimo). En puntos: 0,5 = 0,5 %, -5 = -5 %. Puede "
-        "ser 0 o negativo y debe ser menor que el margen garantizado óptimo. Bajarlo para un "
-        "cliente se pide como solicitud de margen proveedor. Distinto de la Excepción margen "
-        "mínimo autorizado JDH, que es rentabilidad que pierde JDH.",
+        "proveedor» del Ajuste de criterios (13 % hoy). En puntos: 0,5 = 0,5 %, -5 = -5 %. Puede "
+        "ser 0 o negativo y debe ser menor que el margen garantizado óptimo.",
         core=True,
     ),
     FieldSpec(
@@ -608,7 +604,7 @@ METHOD_RULES: dict[str, MethodRule] = {
         ),
         "% Margen Garantizado: el valor es el margen garantizado óptimo. Precio apoyado = "
         "costo / (1 − margen mínimo); $ Apoyo = costo − precio apoyado × (1 − margen "
-        "garantizado óptimo). El margen mínimo es el «Margen mínimo garantizado proveedor» "
+        "garantizado óptimo). El margen mínimo es el «Margen mínimo camarón» "
         "del apoyo o, si se deja vacío, el «Mínimo apoyado por proveedor» del Ajuste de "
         "criterios (13 % hoy); es el margen mínimo en cotización, liberación de pedidos y "
         "actualización de listas. Un mínimo más bajo para un cliente se pide como solicitud "

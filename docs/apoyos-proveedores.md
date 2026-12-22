@@ -268,8 +268,8 @@ sola.
     la carga no depende de él.
 - Plantilla (`GET /bulk/template`), solo estas columnas y en este orden (BI, 2026-11-18): Clase
   apoyo, Tipo apoyo, Valor apoyo, Unidad valor, Excepción margen mínimo autorizado JDH, Precio
-  mínimo autorizado JDH, Margen mínimo garantizado proveedor, Fecha Inicio, Fecha Fin, NIT
-  Cliente, Cliente, Sucursal, Grupo Empresarial, SKU JDH, SKU Proveedor, Regional, Unidad
+  mínimo autorizado JDH, Margen mínimo camarón, Fecha Inicio, Fecha Fin, NIT
+  Cliente, Cliente, Sucursal, Grupo Empresarial, SKU JDH, SKU Proveedor, C.O., Unidad
   Negocio, Canal, Bodega.
   - **Precio mínimo autorizado JDH** (2026-12-17): la columna del precio del tipo Precio mínimo
     autorizado, en pesos sin IVA por la Unidad valor. No es un campo del apoyo
@@ -281,21 +281,35 @@ sola.
     Garantizado es su margen garantizado óptimo (18 = 18 %), así que la columna «Margen
     garantizado» salió de la plantilla corta. Sigue en la completa como «Margen garantizado
     óptimo» y se lee en los archivos que la traen.
-  - El Margen mínimo garantizado proveedor queda solo para ese tipo y es opcional (azul). Clase, Tipo y Unidad con lista desplegable; las columnas de fecha ya tienen formato
+  - El Margen mínimo camarón queda solo para ese tipo y es opcional (azul). Clase, Tipo y Unidad con lista desplegable; las columnas de fecha ya tienen formato
   `dd/mm/aaaa` y validación de fecha (también en la descarga con datos). `?groups=true` quita
   las columnas del cliente.
-- **Márgenes en la carga** (Daniel, 2026-12-07). Antes, `-0,5` en el Margen mínimo garantizado
-  proveedor se leía -50 % sin aviso, y `0,5` como 50 %.
-  - **Lectura:** en las columnas de margen (Excepción, Margen garantizado, Margen mínimo
-    garantizado proveedor, Margen Mínimo y Margen Lista) un número escrito está en puntos:
+  - **Nombres** (2026-12-22): «Regional» pasó a «C.O.» y «Margen mínimo garantizado proveedor»
+    a «Margen mínimo camarón». Los encabezados anteriores se siguen leyendo.
+  - **Listas de alcance** (2026-12-22): C.O., Unidad Negocio y Canal traen su lista del maestro
+    de clientes (`scope_choices`), con aviso y no bloqueo para poder escribir varios. Al cargar,
+    un valor de la lista se lee completo aunque tenga coma («PANADERIAS, REPOSTERIAS Y
+    HELADERIAS») y uno que ningún cliente tiene es error.
+- **Descarga para editar** (2026-12-22): `GET /bulk/template?supplier_code=…&include_supports=true`
+  trae los apoyos vigentes y programados del proveedor, solo para quien gestiona. `full`, `groups`
+  y el perfil no aplican. Añade «Bodega promocional» e **ID apoyo** (`bulk.SUPPORT_ID`), que
+  también trae `POST /bulk/export/search`.
+  - La fila con ID se empareja por ese ID y no por la llave: actualiza el apoyo, o lo renueva si
+    el inicio es posterior y el apoyo ya empezó (`bulk._renews`): crea el nuevo (`to_create`) y
+    vence el anterior el día antes (`to_retire`), sin `on_overlap`.
+  - Volver a subir el mismo archivo encuentra la renovación por su llave: no la duplica.
+  - Las celdas de `bulk._CLEARABLE` que se vacían borran el dato. Cliente y referencia no cambian
+    con el ID (`bulk._wrong_id`), y un ID en dos filas es error.
+  - `GET /bulk/export` (con «Validación», para que confirme el proveedor) sigue igual.
+- **Márgenes en la carga** (Daniel, 2026-12-07). Antes, `-0,5` en el Margen mínimo camarón se leía -50 % sin aviso, y `0,5` como 50 %.
+  - **Lectura:** en las columnas de margen (Excepción, Margen garantizado, Margen mínimo camarón, Margen Mínimo y Margen Lista) un número escrito está en puntos:
     `15` = 15 %, `0,5` = 0,5 %, `-0,5` = -0,5 %. `15 %` también vale. El lector marca la celda
     con formato de porcentaje de Excel (`cells.PercentCell`), que ya trae la fracción y se lee
     tal como se ve. Fuera de -100 %..100 % es error.
   - **Los demás porcentajes no cambian:** el Valor apoyo de un tipo en % y el % Apoyo JDH
     siguen leyendo `0,05` como 5 %.
-  - **Plantilla:** las columnas de margen de la plantilla corta (Excepción y Margen mínimo
-    garantizado proveedor) tienen formato `0.00%` en toda la columna y validación decimal. El
-    Margen mínimo garantizado proveedor va entre -99,99 % y 99,99 %; la Excepción, entre 0 y
+  - **Plantilla:** las columnas de margen de la plantilla corta (Excepción y Margen mínimo camarón) tienen formato `0.00%` en toda la columna y validación decimal. El
+    Margen mínimo camarón va entre -99,99 % y 99,99 %; la Excepción, entre 0 y
     99,99 %.
   - **Valor apoyo del % Margen Garantizado** (2026-12-10): se lee como los demás porcentajes
     del Valor apoyo (`18`, `18 %` o `0,18` = 18 %).
@@ -339,7 +353,7 @@ sola.
     precio en el Valor apoyo. Ya no se leen así porque sus encabezados son los mismos de la
     plantilla de hoy: el precio sale como error en el Valor apoyo (fuera de rango).
   - **«Margen mínimo»:** solo se toma como mínimo del proveedor si el archivo no tiene la
-    columna «Margen mínimo garantizado proveedor».
+    columna «Margen mínimo camarón».
 - **Derivados de los maestros** (carga simulada y aplicada, alta manual y descarga con datos):
   - desde el NIT: nombre del cliente y grupo empresarial (los del maestro, no los escritos).
     La sucursal debe ser una del NIT: `1`, `1.0` y `001` son la misma, y se guarda como `001`.
@@ -630,14 +644,14 @@ al subir.
 | `Unidad valor` | Unidad o Caja (lista); la caja se divide por el factor de empaque del maestro |
 | `Excepción margen mínimo autorizado JDH` | Obligatoria en el Margen mínimo autorizado; en los demás, opcional: da el precio apoyado mínimo. No va en el Precio mínimo autorizado |
 | `Precio mínimo autorizado JDH` | Solo el Precio mínimo autorizado, obligatoria: el precio en pesos sin IVA por la Unidad valor (2026-12-17) |
-| `Margen mínimo garantizado proveedor` | Solo % Margen Garantizado, opcional (vacía = el Mínimo apoyado por proveedor del Ajuste de criterios, 13 %); puede ser 0 o negativo y menor que el Valor apoyo |
+| `Margen mínimo camarón` | Solo % Margen Garantizado, opcional (vacía = el Mínimo apoyado por proveedor del Ajuste de criterios, 13 %); puede ser 0 o negativo y menor que el Valor apoyo |
 | `Fecha Inicio`, `Fecha Fin` | Formato de fecha ya aplicado. Fecha Fin vacía o `INDEFINIDO` = sin fin. La fecha inicio es parte de la llave |
 | `NIT Cliente`, `Cliente` | Vacío = todos los clientes. El nombre sale del maestro si se deja vacío |
 | `Sucursal` | Vacía = todas |
 | `Grupo Empresarial` | Sin NIT: un apoyo por cada cliente activo del grupo |
 | `SKU JDH` | Vacío = todo el portafolio |
 | `SKU Proveedor` | Se toma del maestro de productos; solo sin SKU JDH sirve para encontrarlo |
-| `Regional`, `Unidad Negocio`, `Canal` | Varias separadas por coma. Vacío = todas |
+| `C.O.`, `Unidad Negocio`, `Canal` | Lista desplegable del maestro de clientes; varias separadas por coma. Vacío = todas. `Regional` se sigue leyendo |
 | `Bodega` | Vacía = todas |
 
 La descarga con datos suma `Observaciones` (el motivo de una Validación No) y `Validación`.
