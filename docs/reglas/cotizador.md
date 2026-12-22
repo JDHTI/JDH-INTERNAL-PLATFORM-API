@@ -44,21 +44,26 @@ Cotizador.
 - **Desde:** Sin fecha registrada. La lectura solo de las sucursales propias rige desde el
   2026-12-04; los servicios quedan fuera desde el 2026-12-18.
 
-## Empezar con un proveedor o una categoría {#cotizador-inicio-proveedor-categoria}
+## Empezar con uno o varios proveedores, o con una categoría {#cotizador-inicio-proveedor-categoria}
 
-- **Qué hace:** al crear la cotización, el asesor puede elegir un proveedor comercial o una
-  categoría, y la cotización arranca con todos sus productos activos que tienen existencia en
-  las bodegas desde las que se costea el cliente.
-- **Dónde aplica:** Cotizador › nueva cotización (selector de proveedor o categoría).
+- **Qué hace:** al crear la cotización, el asesor puede elegir los proveedores comerciales que
+  quiera, o una categoría, y la cotización arranca con todos sus productos activos que tienen
+  existencia en las bodegas desde las que se costea el cliente.
+- **Dónde aplica:** Cotizador › nueva cotización (selector de proveedores o categoría).
 - **Excepciones:**
-  - Uno solo: proveedor o categoría.
+  - Proveedores o categoría, no los dos. Hasta 50 proveedores y una sola categoría.
+  - Un proveedor sin productos con existencia no trae nada y no frena a los demás. Si ninguno de
+    los elegidos tiene, la cotización no se crea y se avisa.
   - Se suma al histórico si la cotización lo trae; sin histórico, arranca solo con esos
     productos.
+  - Si el cliente ya compró alguno de esos productos en la ventana de ventas, la línea trae su
+    última venta (precio, fecha y documento), también cuando la cotización se crea sin histórico.
+    El resto de lo que compró no entra. Aplica igual a las referencias que se agregan después.
   - Nunca entran servicios, productos inactivos ni productos sin existencia en esas bodegas.
   - No restringe: después se agregan o quitan referencias como en cualquier cotización.
   - Si los productos con existencia pasan de 3.000, o con el histórico pasan del máximo, no se
     crea y se avisa.
-- **Desde:** 2026-12-18.
+- **Desde:** 2026-12-18. Varios proveedores a la vez, desde el 2026-12-22.
 
 ## Unidad de empaque {#cotizador-unidad-empaque}
 

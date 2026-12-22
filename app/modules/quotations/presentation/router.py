@@ -22,6 +22,7 @@ from app.modules.quotations.application.service import (
     LIST_MAX_LINES,
     MAX_PAGE_SIZE,
     MAX_PASTED_SKUS,
+    MAX_START_SUPPLIERS,
     LineChange,
     QuotationService,
     Skipped,
@@ -230,13 +231,20 @@ class CreateRequest(BaseModel):
             "its list, channel, center, sales and NIT-sucursal supports"
         ),
     )
+    initial_supplier_codes: list[Annotated[str, Field(max_length=20)]] = Field(
+        default_factory=list,
+        max_length=MAX_START_SUPPLIERS,
+        description=(
+            "Start with every active product of these commercial suppliers that has stock in "
+            "the customer's warehouses (no services); not with initial_category. A supplier "
+            "with none brings nothing and does not stop the others"
+        ),
+    )
     initial_supplier_code: str | None = Field(
         default=None,
         max_length=20,
-        description=(
-            "Start with every active product of this commercial supplier that has stock in "
-            "the customer's warehouses (no services); not with initial_category"
-        ),
+        deprecated=True,
+        description="A single supplier (before 2026-12-22): use initial_supplier_codes",
     )
     initial_category: str | None = Field(
         default=None,
@@ -244,7 +252,7 @@ class CreateRequest(BaseModel):
         description=(
             "Start with every active product of this category with stock in the customer's "
             "warehouses (values of /commercial/products/options); not with "
-            "initial_supplier_code"
+            "initial_supplier_codes"
         ),
     )
 
@@ -1467,7 +1475,10 @@ async def create_quotation(
             with_history=body.with_history,
             business_group=body.business_group,
             customer_branch_id=body.customer_branch_id,
-            initial_supplier_code=body.initial_supplier_code,
+            initial_supplier_codes=[
+                *body.initial_supplier_codes,
+                *([body.initial_supplier_code] if body.initial_supplier_code else []),
+            ],
             initial_category=body.initial_category,
         ),
     )

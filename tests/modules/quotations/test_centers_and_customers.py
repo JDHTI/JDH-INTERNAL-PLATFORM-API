@@ -11,7 +11,7 @@ from app.modules.quotations.application.service import LineChange
 from app.modules.quotations.domain import rules
 from app.modules.quotations.domain.entities import TemporaryCustomer, ValueTaxKey
 from app.modules.salespeople.domain.entities import NOTHING
-from tests.modules.quotations.conftest import NIT, accepted, branch, product
+from tests.modules.quotations.conftest import NIT, accepted, branch, product, sale
 from tests.modules.supplier_supports.conftest import person
 
 
@@ -209,7 +209,9 @@ async def test_a_temporary_customer_gets_its_siesa_customer(service, advisor, wa
     await service.add_lines(advisor, quotation.id, 1, ["26278"])
     await service.update_lines(advisor, quotation.id, 2, [LineChange("26278", Decimal(4100))])
     await local(service, advisor, quotation.id, 3)
-    sales_reads = sum(1 for call in warehouse.calls if call[0] == "last_sales")
+    # A temporary customer has no sales to read.
+    assert not [call for call in warehouse.calls if call[0] == "last_sales"]
+    warehouse.sales[NIT].append(sale("26278", "3900"))
     with pytest.raises(NotFoundError):
         await service.assign_customer(advisor, quotation.id, 4, "111")
     with pytest.raises(ConflictError):
@@ -221,13 +223,14 @@ async def test_a_temporary_customer_gets_its_siesa_customer(service, advisor, wa
     assert not result.is_temporary_customer and result.customer_nit == NIT
     assert result.price_list_id == "001" and result.salesperson_code == "0051"
     assert result.list_action == "actualizacion" and not result.with_history
-    # The center chosen by hand stays; the prices, the local product too; no sales read.
+    # The center chosen by hand stays; the prices, the local product too.
     assert result.billing_center_source == "manual" and result.cost_centers == ("004",)
     assert [(line.sku, line.new_price) for line in assigned.lines] == [
         ("26278", Decimal(4100)),
         ("LOC-1", Decimal(12000)),
     ]
-    assert sum(1 for call in warehouse.calls if call[0] == "last_sales") == sales_reads
+    # What the real customer had bought comes with its last sale (2026-12-22), nothing else.
+    assert [line.last_price for line in assigned.lines] == [Decimal(3900), None]
     assert result.version == 5 and result.status == "borrador"
     with pytest.raises(InvalidInputError, match="cliente temporal"):
         await service.assign_customer(advisor, quotation.id, 5, NIT)

@@ -179,9 +179,9 @@ class MasterSource(Protocol):
         ...
 
     async def catalog_skus(
-        self, supplier_code: str | None = None, category: str | None = None
+        self, supplier_codes: Sequence[str] = (), category: str | None = None
     ) -> list[str]:
-        """The active products of a commercial supplier or a category, without services
+        """The active products of some commercial suppliers or a category, without services
         (the starting products of a quotation, 2026-12-18)."""
         ...
 

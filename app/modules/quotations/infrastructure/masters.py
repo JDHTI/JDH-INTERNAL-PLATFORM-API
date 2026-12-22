@@ -486,16 +486,16 @@ class SqlAlchemyQuotationMasterSource:
             return [nit for (nit,) in rows.all()]
 
     async def catalog_skus(
-        self, supplier_code: str | None = None, category: str | None = None
+        self, supplier_codes: Sequence[str] = (), category: str | None = None
     ) -> list[str]:
-        """The active products of a commercial supplier or a category, without services."""
+        """The active products of some commercial suppliers or a category, without services."""
 
         conditions = [
             ProductModel.is_active.is_(True),
             func.upper(func.coalesce(ProductModel.category, "")).not_in(sorted(SERVICE_CATEGORIES)),
         ]
-        if supplier_code:
-            conditions.append(ProductModel.commercial_supplier_code == supplier_code)
+        if supplier_codes:
+            conditions.append(ProductModel.commercial_supplier_code.in_(list(supplier_codes)))
         if category:
             conditions.append(func.upper(ProductModel.category) == category.strip().upper())
         async with self.database.session_factory() as session:
