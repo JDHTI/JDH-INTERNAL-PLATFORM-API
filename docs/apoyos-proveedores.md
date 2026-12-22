@@ -32,7 +32,7 @@ Solo se crean tres clases (`active_kinds`), cada una con sus tipos (`methods_by_
 | --- | --- |
 | Apoyo táctico (`tactico_cliente`) | % Apoyo en Costo, % Apoyo en Precio Lista, $ Apoyo en Costo, $ Apoyo en Precio Lista (`valor_precio_lista`, nuevo), $ Costo Apoyado, % Margen Garantizado |
 | Actividad descuento temporal (`actividad_temporal`) | los cuatro primeros |
-| Excepción margen JDH (`excepcion_margen`) | Margen mínimo autorizado |
+| Excepción JDH (`excepcion_margen`) | Margen mínimo autorizado |
 
 Rebate y presupuesto quedan aparte: no se crean, no se aplican y van al DWH con
 `habilitado = false`. Lista especial, recuperación y liquidación se **borran**
@@ -599,8 +599,8 @@ servidor. El catálogo vive en `domain/fields.py` y es el mismo de la plantilla 
 
 **Excepción margen mínimo autorizado JDH en todos los tipos** (Daniel, 2026-12-07).
 - `supported_margin_pct` está en `shows` de todos los métodos, así que el formulario individual
-  la pide con cualquier tipo. Antes solo aparecía con la Excepción margen JDH.
-- Solo es obligatoria en la Excepción margen JDH.
+  la pide con cualquier tipo. Antes solo aparecía con la Excepción JDH.
+- Solo es obligatoria en la Excepción JDH.
 - En los demás tipos es opcional: da el precio apoyado mínimo y el piso de margen del apoyo.
 - La carga masiva y la edición ya la aceptaban en cualquier tipo.
 
@@ -638,7 +638,7 @@ al subir.
 
 | Columna | Cuándo |
 | --- | --- |
-| `Clase apoyo` | Apoyo táctico, Actividad descuento temporal o Excepción margen JDH (lista). Vacía se deduce |
+| `Clase apoyo` | Apoyo táctico, Actividad descuento temporal o Excepción JDH (lista). Vacía se deduce |
 | `Tipo apoyo` | Los seis tipos de las reglas v2 (lista) |
 | `Valor apoyo` | El valor según el tipo; en el % Margen Garantizado, el margen garantizado óptimo (2026-12-10) |
 | `Unidad valor` | Unidad o Caja (lista); la caja se divide por el factor de empaque del maestro |

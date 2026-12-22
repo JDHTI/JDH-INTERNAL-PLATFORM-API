@@ -574,7 +574,7 @@ class SupplierSupportService:
         if data.calc_method in vocabulary.MIN_MARGIN_METHODS and data.min_margin_pct is None:
             # The shown field: _normalize copies it to min_margin_pct.
             raise FieldError(
-                "La Excepción margen JDH necesita el margen mínimo autorizado: escríbelo en "
+                "La Excepción JDH necesita el margen mínimo autorizado: escríbelo en "
                 f"«{_label('supported_margin_pct')}»",
                 "supported_margin_pct",
             )

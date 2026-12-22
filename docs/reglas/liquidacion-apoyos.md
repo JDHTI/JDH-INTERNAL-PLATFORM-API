@@ -48,7 +48,7 @@ proveedor y el costo de inventario facturado. Los tipos de apoyo y su alcance es
   ese día.
 - **Dónde aplica:** Liquidación de apoyos › líneas (cada apoyo aplicado, con su estado).
 - **Excepciones:**
-  - La Excepción margen JDH nunca se cobra: es rentabilidad de JDH, no dinero del proveedor.
+  - La Excepción JDH nunca se cobra: es rentabilidad de JDH, no dinero del proveedor.
     Tampoco un apoyo financiado por JDH.
   - El alcance se compara con la sucursal que compró (cliente, grupo, sucursal, regional, canal,
     unidad de negocio, bodega y bodegas promocionales), no con la unión de las sucursales del

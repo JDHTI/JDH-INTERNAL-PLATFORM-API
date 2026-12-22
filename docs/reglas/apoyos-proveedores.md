@@ -19,7 +19,7 @@ cambia cuando hay un apoyo.
     Precio Lista, $ Costo Apoyado y % Margen Garantizado.
   - **Actividad descuento temporal:** solo los cuatro primeros (% Apoyo en Costo, % Apoyo en
     Precio Lista, $ Apoyo en Costo y $ Apoyo en Precio Lista).
-  - **Excepción margen JDH:** Margen mínimo autorizado, Margen mínimo por categoría y Precio
+  - **Excepción JDH:** Margen mínimo autorizado, Margen mínimo por categoría y Precio
     mínimo autorizado (2026-12-16), sin dinero del proveedor.
 - **Dónde aplica:** Maestro de apoyos › creación, edición y carga masiva; Cotizador, Validador
   de pedidos, Actualización de listas › apoyos que se aplican.
@@ -228,7 +228,7 @@ cambia cuando hay un apoyo.
 ## Excepción margen mínimo autorizado JDH {#apoyo-excepcion-margen-jdh}
 
 - **Qué hace:** JDH autoriza bajar el margen hasta un mínimo sin dinero del proveedor. Va como
-  clase propia (Excepción margen JDH, tipo Margen mínimo autorizado) o como un campo opcional en
+  clase propia (Excepción JDH, tipo Margen mínimo autorizado) o como un campo opcional en
   cualquier otro tipo, donde fija el precio mínimo y el piso de margen de ese apoyo.
 - **Dónde aplica:** Maestro de apoyos › precio apoyado mínimo; Cotizador › margen mínimo y precio
   mínimo de la línea; Validador de pedidos › margen exigido; Actualización de listas y Listas
@@ -239,7 +239,7 @@ cambia cuando hay un apoyo.
   precio mínimo en $ Costo Apoyado = costo apoyado / (1 − margen mínimo autorizado)
   ```
 - **Excepciones:**
-  - La clase Excepción margen JDH no trae dinero: en el Cotizador solo aplica si ningún apoyo con
+  - La clase Excepción JDH no trae dinero: en el Cotizador solo aplica si ningún apoyo con
     dinero cubre la línea, y entre varias gana la de margen más bajo. En el validador se compara
     el margen del pedido contra el mínimo autorizado.
   - Las aprobaciones de apoyos internos (margen apoyado pedido desde la cotización o el panel)
@@ -249,15 +249,21 @@ cambia cuando hay un apoyo.
   - Reemplaza al antiguo % Apoyo JDH, que ya no mueve las cifras.
 - **Ejemplo:** costo 10.000, apoyo de 500 y margen mínimo autorizado 10 %: precio mínimo
   9.500 / 0,90 = 10.555,56.
+  - **Quién autoriza** (desde el 2026-12-22): al crear a mano una Excepción JDH (margen mínimo,
+    precio mínimo o por categoría) se puede decir quién la autorizó, entre los mismos directores
+    de las solicitudes de margen. Es opcional: vacío quiere decir que la gestionó BI. No cambia
+    ningún cálculo, y se puede filtrar por él en el Maestro de apoyos.
+  - La clase se llamaba «Excepción margen JDH» hasta el 2026-12-22; los archivos con ese nombre
+    se siguen leyendo.
 - **Desde:** 2026-11-17. Decisión de BI: reglas de apoyos v2. Se puede escribir en cualquier tipo
   desde el 2026-12-07.
 
-## Excepción margen JDH por categoría {#apoyo-excepcion-margen-categoria}
+## Excepción JDH por categoría {#apoyo-excepcion-margen-categoria}
 
 - **Qué hace:** fija, para un cliente, el margen mínimo de todos los productos de una categoría
   del maestro de productos. No va por proveedor ni por referencia: se basa en la categoría de
   cada producto. Es una excepción de margen JDH (sin dinero del proveedor).
-- **Dónde aplica:** Maestro de apoyos › nuevo apoyo (clase Excepción margen JDH, tipo Margen
+- **Dónde aplica:** Maestro de apoyos › nuevo apoyo (clase Excepción JDH, tipo Margen
   mínimo por categoría); Cotizador › margen mínimo y precio mínimo de la línea; Validador de
   pedidos › margen exigido de la línea.
 - **Cálculo:**
@@ -364,7 +370,7 @@ cambia cuando hay un apoyo.
     producto para el cliente o la lista. En un % Margen Garantizado siempre es el del producto.
   - La Excepción margen mínimo autorizado JDH escrita dentro de un apoyo con dinero nunca es el
     margen objetivo: solo es piso.
-  - Sin dinero (clase Excepción margen JDH) no se resta nada. Con el tipo Margen mínimo
+  - Sin dinero (clase Excepción JDH) no se resta nada. Con el tipo Margen mínimo
     autorizado el margen objetivo es la propia excepción, así que el precio óptimo es el mínimo;
     con el tipo Precio mínimo autorizado el óptimo es el precio lista (ver
     [Precio mínimo y óptimo según el apoyo](apoyos-proveedores.md#apoyo-precio-minimo-y-optimo-por-caso)).
@@ -451,7 +457,7 @@ cambia cuando hay un apoyo.
     precio mínimo = P
     precio óptimo = precio lista
 
-  7. Excepción margen JDH por categoría (c), con o sin apoyo
+  7. Excepción JDH por categoría (c), con o sin apoyo
     margen mínimo = c, en lugar del que daría el caso de la línea
     precio mínimo = (costo − A) / (1 − c), con A = 0 sin apoyo
     margen objetivo y precio óptimo = los del caso de la línea
@@ -663,7 +669,7 @@ cambia cuando hay un apoyo.
   - El filtro de alcance trae los apoyos que no pertenecen a un cliente (regional, unidad de
     negocio, canal o global) o solo los globales, para auditarlos. Un apoyo sin cliente aparece en
     cada dimensión que tiene.
-  - La Excepción margen JDH por categoría siempre lleva NIT y categoría: no es global.
+  - La Excepción JDH por categoría siempre lleva NIT y categoría: no es global.
 - **Ejemplo:** el 2026-12-16 se creó un Apoyo táctico de 32,82 % sobre el costo para la referencia
   10360 con la regional ANTIOQUIA y sin NIT, por un error de digitación. Como apoyo global le dio
   el 32,82 % a cualquier cliente de Antioquia, entre ellos BELISARIO MEDELLIN SAS, que no lo tenía.
@@ -710,7 +716,7 @@ cambia cuando hay un apoyo.
   Actualización de listas › apoyo aplicado.
 - **Excepciones:**
   - **Cotizador:** gana el que trae más dinero por unidad de costo; en empate, el que dura más (sin
-    fecha fin cuenta como el que más). Una Excepción margen JDH solo aplica si ningún apoyo con
+    fecha fin cuenta como el que más). Una Excepción JDH solo aplica si ningún apoyo con
     dinero cubre la línea. Los demás se listan con el motivo («Otro apoyo trae más dinero», «Hay
     un apoyo con dinero»). Un apoyo que hoy aporta $0 no cuenta como apoyo con dinero: se lista
     como «Apoyo sin efecto» (desde el 2026-12-18).

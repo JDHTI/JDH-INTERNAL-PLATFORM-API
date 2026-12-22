@@ -762,3 +762,11 @@ def test_the_nit_is_offered_with_every_type() -> None:
     shown = {name for rule in fields.METHOD_RULES.values() for name in rule.shows}
     assert "customer_nit" not in shown
     assert "customer_nit" in fields.METHOD_RULES["margen_minimo_categoria"].requires
+
+
+def test_only_the_jdh_exceptions_ask_who_authorized_them() -> None:
+    # 2026-12-22: written by hand, optional; the form hides it in the other types.
+    asking = {name for name, rule in fields.METHOD_RULES.items() if "authorized_by" in rule.shows}
+
+    assert asking == {"margen_minimo", "margen_minimo_categoria", "precio_minimo"}
+    assert not any("authorized_by" in rule.requires for rule in fields.METHOD_RULES.values())

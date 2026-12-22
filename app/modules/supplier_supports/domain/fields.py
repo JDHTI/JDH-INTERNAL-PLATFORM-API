@@ -75,7 +75,7 @@ FIELD_SPECS: tuple[FieldSpec, ...] = (
         CHOICE,
         ("clase de apoyo", "clase", "tipo"),
         vocabulary.KINDS,
-        "Apoyo táctico, Actividad descuento temporal o Excepción margen JDH. En la carga, si "
+        "Apoyo táctico, Actividad descuento temporal o Excepción JDH. En la carga, si "
         "falta: excepción con margen mínimo, táctico si hay NIT y actividad si no.",
         core=True,
     ),
@@ -474,7 +474,8 @@ FIELD_SPECS: tuple[FieldSpec, ...] = (
         "Autorizado por",
         GROUP_TRACE,
         TEXT,
-        ("autoriza", "autorizado"),
+        ("autoriza", "autorizado", "quien autoriza"),
+        help="Opcional: quién autorizó la excepción. Vacío = la gestionó BI.",
         max_length=200,
     ),
     FieldSpec(
@@ -556,6 +557,9 @@ class MethodRule:
     value_label: str | None = None
 
 
+# Who authorized a JDH exception written by hand (2026-12-22): optional, asked only with the
+# exceptions. The form offers the directors a margin request may be assigned to.
+AUTHORIZER_FIELD = "authorized_by"
 _COMMON = ("reference_cost", "reference_list_price", "pack_factor", "value_unit")
 
 METHOD_RULES: dict[str, MethodRule] = {
@@ -625,9 +629,8 @@ METHOD_RULES: dict[str, MethodRule] = {
     "margen_minimo": MethodRule(
         "none",
         ("supported_margin_pct",),
-        ("supported_margin_pct",),
-        "Excepción margen JDH: no usa valor del proveedor; el margen mínimo autorizado es "
-        "obligatorio.",
+        ("supported_margin_pct", AUTHORIZER_FIELD),
+        "Excepción JDH: no usa valor del proveedor; el margen mínimo autorizado es obligatorio.",
     ),
     # 2026-12-16: one customer (NIT) and a product category, no supplier and no SKU. The NIT is
     # required but not in ``shows``: a field in some type's ``shows`` is hidden by the form in
@@ -635,8 +638,8 @@ METHOD_RULES: dict[str, MethodRule] = {
     "margen_minimo_categoria": MethodRule(
         "none",
         ("supported_margin_pct", "product_category", "customer_nit"),
-        ("supported_margin_pct", "product_category"),
-        "Excepción margen JDH por categoría: para un cliente, en todos los productos de una "
+        ("supported_margin_pct", "product_category", AUTHORIZER_FIELD),
+        "Excepción JDH por categoría: para un cliente, en todos los productos de una "
         "categoría, sin proveedor ni referencia. Es el margen mínimo de esos productos; el "
         "óptimo sigue siendo el del apoyo que aplique o, sin apoyo, el margen de lista.",
     ),
@@ -644,7 +647,7 @@ METHOD_RULES: dict[str, MethodRule] = {
     "precio_minimo": MethodRule(
         "money",
         ("supplier_value", "product_sku"),
-        ("pack_factor", "value_unit"),
+        ("pack_factor", "value_unit", AUTHORIZER_FIELD),
         "Excepción JDH en precio: el precio más bajo al que se puede vender esa referencia, "
         "sin IVA, por unidad o por caja. No usa plata del proveedor. Es el precio mínimo de la "
         "línea; el óptimo sigue siendo el precio de lista.",
@@ -652,7 +655,7 @@ METHOD_RULES: dict[str, MethodRule] = {
     ),
 }
 # A support of any type may carry a JDH margin exception, and the creation form asks it with
-# every type (Daniel, 2026-12-07); before, only the Excepción margen JDH showed it.
+# every type (Daniel, 2026-12-07); before, only the Excepción JDH showed it.
 JDH_EXCEPTION_FIELD = "supported_margin_pct"
 # A «Precio mínimo autorizado» is itself the exception, in pesos: no JDH margin besides.
 METHOD_RULES = {

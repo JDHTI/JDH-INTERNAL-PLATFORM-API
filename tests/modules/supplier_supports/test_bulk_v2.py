@@ -388,3 +388,19 @@ async def test_a_business_group_row_becomes_one_support_per_customer(bulk, repo,
     assert unknown.blocked and "no tiene clientes activos" in unknown.errors[0].message
     with pytest.raises(InvalidInputError, match="columna Grupo"):
         await load(bulk, manager, HEADER + ROW, groups=True)
+
+
+@pytest.mark.parametrize("label", ["Excepción JDH", "Excepción margen JDH"])
+async def test_the_jdh_exception_is_read_by_its_name_and_the_old_one(
+    bulk, repo, manager, label
+) -> None:
+    row = PRICE_ROW.replace("Excepción margen JDH", label)
+
+    report = await load(bulk, manager, PRICE_HEADER + row, apply=True)
+
+    assert report.errors == []
+    (saved,) = repo.items.values()
+    assert saved.data.kind == "excepcion_margen"
+    values = openpyxl.load_workbook(io.BytesIO(template_workbook()))["Valores"]
+    kinds = [cell.value for cell in values["A"]]
+    assert "Excepción JDH" in kinds and "Excepción margen JDH" not in kinds
