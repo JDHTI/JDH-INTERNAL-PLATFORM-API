@@ -425,13 +425,22 @@ def _in_customers(codes: Sequence[str]) -> ColumnElement[bool]:
 
     if not codes:
         return false()
+    return or_(
+        and_(S.customer_nit.is_(None), S.customer_group.is_(None)),
+        _of_sellers(codes),
+    )
+
+
+def _of_sellers(codes: Sequence[str]) -> ColumnElement[bool]:
+    """The supports of the customers of these salespeople and of those customers' business
+    groups, without the general ones (by branch, as :func:`_in_customers` says)."""
+
     mine = func.trim(CustomerModel.salesperson_code).in_(list(codes))
     owned = select(CustomerModel.nit).where(mine)
     owned_branches = select(CustomerModel.nit, CustomerModel.branch_id).where(
         mine, CustomerModel.branch_id.is_not(None)
     )
     return or_(
-        and_(S.customer_nit.is_(None), S.customer_group.is_(None)),
         and_(S.customer_nit.in_(owned), S.customer_branch_id.is_(None)),
         and_(
             S.customer_branch_id.is_not(None),
@@ -1245,6 +1254,8 @@ class SqlAlchemySupportRepository:
             conditions.append(link if spec.has_attachments else not_(link))
         if spec.salesperson_codes is not None:
             conditions.append(_in_customers(spec.salesperson_codes))
+        if spec.seller_codes is not None:
+            conditions.append(_of_sellers(spec.seller_codes) if spec.seller_codes else false())
         if spec.customer_nits:
             conditions.append(_of_customers(spec.customer_nits))
         if spec.customer_branches:
@@ -1306,6 +1317,16 @@ class SqlAlchemySupportRepository:
                 .limit(1)
             )
             return found.first() is not None
+
+    async def seller_codes(self) -> set[str]:
+        """The codes of the salespeople with active customers in the master."""
+
+        code = func.trim(CustomerModel.salesperson_code)
+        async with self.database.session_factory() as session:
+            rows = await session.execute(
+                select(code).where(CustomerModel.is_active.is_(True), code != "").distinct()
+            )
+            return {value for (value,) in rows.all() if value}
 
     async def customers_of(self, nits: Sequence[str], salesperson_codes: Sequence[str]) -> set[str]:
         """The NITs (of ``nits``) with a branch of one of these salespeople."""

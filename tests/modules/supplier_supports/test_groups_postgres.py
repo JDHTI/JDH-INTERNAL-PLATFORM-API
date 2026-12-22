@@ -320,3 +320,27 @@ async def test_a_group_support_and_a_nit_one_of_the_same_reference_are_doubles(w
 
 def _sku(value: str) -> Group:
     return Group("all", (Condition("product_sku", "eq", value),))
+
+
+async def test_the_salesperson_filter_keeps_their_customers_and_groups(world) -> None:
+    database, supplier_id, nits, group, run = world
+    repo = SqlAlchemySupportRepository(database)
+    now = datetime.now(UTC)
+    sku = f"V{run}"
+
+    async def create(**values):
+        return await repo.create(uuid4(), support(supplier_id, sku, **values), "bi", now)
+
+    shared = await create(customer_nit=nits["a"], customer_group=group, group_wide=True)
+    own = await create(customer_nit=nits["other"])
+    await create(kind="actividad_temporal")  # for everyone: nobody's
+
+    async def found(*codes):
+        rows, _ = await repo.search(spec(seller_codes=codes, group=_sku(sku)))
+        return {row.support.id for row in rows}
+
+    assert await found(f"V{run}other") == {own.id}
+    # A customer of the group that has no copy of its own still brings the group's support.
+    assert await found(f"V{run}late") == {shared.id}
+    assert await found() == set()
+    assert f"V{run}late" in await repo.seller_codes()

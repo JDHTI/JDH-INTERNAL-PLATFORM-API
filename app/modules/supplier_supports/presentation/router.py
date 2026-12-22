@@ -249,6 +249,9 @@ class RetireFilter(_ScopeFilters):
     has_issues: bool | None = None
     has_conflicts: bool | None = None
     has_doubles: bool | None = None
+    # The salespeople whose customers' supports to keep (codes of ``GET /salespeople``); an
+    # empty list matches nothing.
+    seller_codes: list[str] | None = Field(default=None, max_length=1000)
     has_attachments: bool | None = None
 
 
@@ -518,6 +521,9 @@ class SearchRequest(_ScopeFilters):
     has_issues: bool | None = None
     has_conflicts: bool | None = None
     has_doubles: bool | None = None
+    # The salespeople whose customers' supports to keep (codes of ``GET /salespeople``); an
+    # empty list matches nothing.
+    seller_codes: list[str] | None = Field(default=None, max_length=1000)
     has_attachments: bool | None = Field(
         default=None,
         description="Only supports with (true) or without (false) a supporting document",
@@ -529,6 +535,16 @@ class SearchRequest(_ScopeFilters):
     sort: list[str] = Field(default_factory=list, max_length=5)
     page: int = Field(default=1, ge=1)
     size: int = Field(default=50, ge=1, le=MAX_PAGE_SIZE)
+
+
+class SalespersonResponse(BaseModel):
+    """A salesperson of the filters: the regional and the team are the rep master's."""
+
+    code: str
+    name: str | None
+    team: str | None
+    regional: str | None
+    is_active: bool
 
 
 class ConflictResponse(BaseModel):
@@ -756,6 +772,33 @@ async def permissions(
         "can_delete": await deletions.can_delete(principal),
         "customer_scope": await supports.customer_scope(principal),
     }
+
+
+@router.get(
+    "/salespeople",
+    response_model=list[SalespersonResponse],
+    dependencies=[_READ_GATE],
+    summary="Salespeople to filter the supports by",
+)
+@inject
+async def salespeople(
+    principal: Principal = _principal,
+    service: SupplierSupportService = _service,
+) -> list[SalespersonResponse]:
+    """The salespeople with active customers, each with their regional and team, for the
+    filters of the master: a search takes their codes in ``seller_codes``. Whoever does not see
+    every support gets only their own."""
+
+    return [
+        SalespersonResponse(
+            code=item.code,
+            name=item.name,
+            team=item.team,
+            regional=item.regional,
+            is_active=item.is_active,
+        )
+        for item in await service.salespeople(principal)
+    ]
 
 
 @router.get("/catalogs", dependencies=[_READ_GATE], summary="Vocabularies and scope values in use")

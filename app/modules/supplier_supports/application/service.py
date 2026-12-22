@@ -24,6 +24,7 @@ from app.modules.commercial_masters.domain.entities import (
     nit_check_digit,
 )
 from app.modules.identity.domain.principal import Principal
+from app.modules.salespeople.domain.entities import RosterEntry
 from app.modules.supplier_supports.domain import fields, filters, overlap, scope, vocabulary
 from app.modules.supplier_supports.domain.entities import (
     Checked,
@@ -47,6 +48,7 @@ from app.modules.supplier_supports.domain.ports import (
     ManagerPolicy,
     MasterLookup,
     PeopleNames,
+    SalespeopleSource,
     ScopeOptionsSource,
     SupplierMinimumSource,
     SupportRepository,
@@ -452,6 +454,7 @@ class SupplierSupportService:
         minimum: SupplierMinimumSource | None = None,
         scope_options: ScopeOptionsSource | None = None,
         people: PeopleNames | None = None,
+        salesforce: SalespeopleSource | None = None,
     ) -> None:
         """Create the service.
 
@@ -469,10 +472,13 @@ class SupplierSupportService:
                 and warehouses of the masters, for the creation form.
             people (PeopleNames | None): The users' names, for the audit of who created and
                 changed each support (``None``: only their emails).
+            salesforce (SalespeopleSource | None): The salespeople with their team and
+                regional, for the filters of the master.
         """
 
         self.repository = repository
         self.people = people
+        self.salesforce = salesforce
         self.masters = masters
         self.managers = managers
         self.calendar = calendar
@@ -501,6 +507,26 @@ class SupplierSupportService:
         if scope.codes is None:
             return scope.scope, None
         return scope.scope, tuple(scope.codes)
+
+    async def salespeople(self, principal: Principal) -> list[RosterEntry]:
+        """The salespeople the master may be filtered by (2026-12-22): the ones with active
+        customers, each with their team and regional, by name; of the caller's customers when
+        they do not see every support.
+
+        Raises:
+            DependencyUnavailableError: The data warehouse does not answer.
+        """
+
+        if self.salesforce is None:
+            return []
+        _, allowed = await self._scope(principal)
+        codes = await self.repository.seller_codes()
+        if allowed is not None:
+            codes &= set(allowed)
+        if not codes:
+            return []
+        found = [entry for entry in await self.salesforce.sellers() if entry.code in codes]
+        return sorted(found, key=lambda entry: (entry.name or entry.code, entry.code))
 
     async def customer_scope(self, principal: Principal) -> str:
         """``all``, ``team``, ``mine`` or ``none``: what the caller sees of the supports."""
@@ -1105,6 +1131,7 @@ class SupplierSupportService:
         has_issues: bool | None = None,
         has_conflicts: bool | None = None,
         has_doubles: bool | None = None,
+        seller_codes: Sequence[str] | None = None,
         has_attachments: bool | None = None,
         effective_only: bool = False,
         include_voided: bool = False,
@@ -1155,6 +1182,8 @@ class SupplierSupportService:
             has_conflicts (bool | None): Only supports that overlap another one.
             has_doubles (bool | None): Only supports in force or programmed whose customer has
                 another one of the same reference at another level (group, NIT, branch).
+            seller_codes (Sequence[str] | None): Only the supports of the customers of these
+                salespeople (their NIT, branch or business group).
             has_attachments (bool | None): Only supports with (or without) a supporting document.
             effective_only (bool): Keep the effective support per supplier x client x SKU.
             include_voided (bool): Include voided supports.
@@ -1183,6 +1212,7 @@ class SupplierSupportService:
             has_issues=has_issues,
             has_conflicts=has_conflicts,
             has_doubles=has_doubles,
+            seller_codes=seller_codes,
             has_attachments=has_attachments,
             effective_only=effective_only,
             include_voided=include_voided,
@@ -1261,6 +1291,7 @@ class SupplierSupportService:
         has_issues: bool | None = None,
         has_conflicts: bool | None = None,
         has_doubles: bool | None = None,
+        seller_codes: Sequence[str] | None = None,
         has_attachments: bool | None = None,
         effective_only: bool = False,
         include_voided: bool = False,
@@ -1312,6 +1343,11 @@ class SupplierSupportService:
             has_issues=has_issues,
             has_conflicts=has_conflicts,
             has_doubles=has_doubles,
+            seller_codes=(
+                None
+                if seller_codes is None
+                else tuple(dict.fromkeys(code for value in seller_codes if (code := _clean(value))))
+            ),
             effective_only=effective_only,
             include_voided=include_voided,
             sort=filters.parse_sort(sort),

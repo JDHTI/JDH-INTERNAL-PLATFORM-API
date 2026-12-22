@@ -401,3 +401,7 @@ class SearchSpec:
     # Only supports with another one of the same reference for the same customer at another
     # level (business group, NIT, branch), or only the others (2026-12-22).
     has_doubles: bool | None = None
+    # Only the supports of the customers of these salespeople (2026-12-22): of their NIT, their
+    # branch or their business group; never the general ones. A filter the person picks, on top
+    # of what they may see (``salesperson_codes``). Empty matches nothing; ``None``, no filter.
+    seller_codes: tuple[str, ...] | None = None

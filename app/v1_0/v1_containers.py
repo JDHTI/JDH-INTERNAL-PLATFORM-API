@@ -956,6 +956,8 @@ class V1Container(containers.DeclarativeContainer):
         scope_options=providers.Factory(SqlAlchemyScopeOptions, database=database),
         # Who created and changed each support, by name (audit, 2026-12-18).
         people=user_directory,
+        # The filters by regional, team and salesperson (2026-12-22).
+        salesforce=sales_roster,
     )
     supplier_support_request_repository = providers.Factory(
         SqlAlchemySupportRequestRepository, database=database

@@ -15,6 +15,7 @@ from app.modules.commercial_masters.domain.entities import (
     TargetMargin,
 )
 from app.modules.identity.domain.principal import Principal
+from app.modules.salespeople.domain.entities import RosterEntry
 from app.modules.supplier_supports.domain.attachments import (
     Attachment,
     FileUpload,
@@ -130,6 +131,10 @@ class SupportRepository(Protocol):
     async def conflicts(self, support_id: UUID) -> list[Conflict]: ...
 
     async def scope_values(self) -> dict[str, list[str]]: ...
+
+    async def seller_codes(self) -> set[str]:
+        """The codes of the salespeople with active customers in the master."""
+        ...
 
     async def customers_of(self, nits: Sequence[str], salesperson_codes: Sequence[str]) -> set[str]:
         """The NITs (of ``nits``) with a branch of one of these salespeople."""
@@ -295,3 +300,11 @@ class ScopeOptionsSource(Protocol):
     business units and channels of the active customers, and the warehouses."""
 
     async def scope_options(self) -> dict[str, Any]: ...
+
+
+class SalespeopleSource(Protocol):
+    """The sales force of the data warehouse, for the filters of the master."""
+
+    async def sellers(self) -> list[RosterEntry]:
+        """Every salesperson with their team and regional."""
+        ...

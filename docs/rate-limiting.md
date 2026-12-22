@@ -675,6 +675,7 @@ Agregar una `Rule` en `app/core/rate_policy.py` y regenerar la tabla de abajo co
 | `POST` | `/v1/supplier-supports/preview` | `relaxed` |  |
 | `POST` | `/v1/supplier-supports/requests/batch` | `relaxed` |  |
 | `POST` | `/v1/supplier-supports/retire` | `relaxed` |  |
+| `GET` | `/v1/supplier-supports/salespeople` | `read` |  |
 | `POST` | `/v1/supplier-supports/search` | `relaxed` |  |
 | `GET` | `/v1/supplier-supports/search/fields` | `read` |  |
 | `POST` | `/v1/supplier-supports/summary` | `relaxed` |  |
