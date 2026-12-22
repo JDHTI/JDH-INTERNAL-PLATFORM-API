@@ -242,6 +242,15 @@ MODULES: tuple[Module, ...] = (
         ("bi", "comercial"),
         "Venta, margen y clientes por vendedor contra su presupuesto; cierre del mes",
     ),
+    # Read only. Every member reads it (2026-12-21): what each one sees is their sales scope.
+    Module(
+        "seguimiento-ventas",
+        "Seguimiento de ventas",
+        ("bi", "comercial"),
+        "La venta del mes por cliente, proveedor y producto contra el año anterior, y el avance "
+        "del presupuesto; cada persona ve los vendedores de su alcance",
+        member_read=True,
+    ),
     # ``manage`` uploads the rep master to the DWH (dwh-platform), moved from the supplier
     # platform; ``read`` downloads the template and sees the uploads.
     Module(

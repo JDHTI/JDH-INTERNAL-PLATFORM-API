@@ -14,6 +14,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import logging
 import unicodedata
 from collections.abc import Callable, Mapping, Sequence
@@ -157,6 +158,20 @@ class ExportFile:
     filename: str
 
 
+def missing_detail(
+    period: str, loads: Mapping[str, MonthLoad], until: str | None = None
+) -> list[str]:
+    """The months of a period's cuts without their lines (``sales_month_lines``), oldest
+    first; with ``until``, only up to that month (the ones that already began)."""
+
+    return sorted(
+        month
+        for month in periods.window(period)
+        if (until is None or month <= until)
+        and (month not in loads or loads[month].detail_lines is None)
+    )
+
+
 class BudgetService:
     """The commercial budget by sales rep."""
 
@@ -259,6 +274,11 @@ class BudgetService:
         """Every month from the start to next month, the newest first."""
 
         await self._require_read(principal)
+        return await self.month_views()
+
+    async def month_views(self) -> list[PeriodView]:
+        """:meth:`periods` for whoever the caller already let in (Seguimiento de ventas)."""
+
         today = self._today()
         current = periods.period_of(today)
         stored = {item.period: item for item in await self.repository.periods()}
@@ -312,6 +332,20 @@ class BudgetService:
         """A month's board: the person's reps, filtered, with totals and groups."""
 
         await self._require_read(principal)
+        return await self.scoped_board(principal, period, filters)
+
+    async def months_without_detail(self, period: str) -> list[str]:
+        """The months of a period's cuts that already began and have no lines copied yet."""
+
+        current = periods.period_of(self._today())
+        return missing_detail(period, await self.repository.loads(), until=current)
+
+    async def scoped_board(
+        self, principal: Principal, period: str, filters: Filters | None = None
+    ) -> BoardView:
+        """:meth:`board` for whoever the caller already let in (Seguimiento de ventas): always
+        the reps of the person's scope."""
+
         period = self._check_period(period)
         filters = filters or Filters()
         stored, everyone, loads = await self._scoped_rows(principal, period)
@@ -550,8 +584,10 @@ class BudgetService:
         """Freeze a finished month: every row, each rep's team and who had which customer.
 
         Raises:
-            InvalidInputError: The month has not finished, or its sales are not copied.
-            ConflictError: It is closed already, or the budget changed while closing.
+            InvalidInputError: The month has not finished, or its sales or the detail of its
+                five months are not copied.
+            ConflictError: It is closed already, or the budget or the sales changed while
+                closing.
         """
 
         await self._require_leader(principal, "cierran")
@@ -561,10 +597,19 @@ class BudgetService:
         stored = await self.repository.period(period)
         if stored.status == CLOSED:
             raise ConflictError(f"El presupuesto de {period} ya está cerrado")
-        if period not in await self.repository.loads():
+        loads = await self.repository.loads()
+        if period not in loads:
             raise InvalidInputError(
                 f"Las ventas de {period} no se han copiado del DWH; sincroniza antes de cerrar"
             )
+        # The month also freezes in Seguimiento de ventas (2026-12-21), with its comparisons.
+        missing = missing_detail(period, loads)
+        if missing:
+            raise InvalidInputError(
+                f"Falta el detalle de ventas de {', '.join(missing)} para congelar Seguimiento de "
+                "ventas; sincroniza antes de cerrar"
+            )
+        copied = {month: loads[month].loaded_at for month in periods.window(period)}
         rows = [row for row in await self.live_rows(period) if not rules.is_parked(row)]
         return await self.repository.close(
             period,
@@ -572,6 +617,7 @@ class BudgetService:
             stored.version,
             principal.email,
             datetime.now(UTC),
+            copied,
         )
 
     async def reopen(self, principal: Principal, period: str) -> BudgetPeriod:
@@ -634,8 +680,11 @@ class BudgetService:
     async def refresh(self) -> Mapping[str, Any]:
         """Copy the rep master, the sales and the collection: the current month, the previous
         one when not closed, and up to ``backfill_months`` missing months of the history (the
-        newest first), from a year before the start. A month copied before the collection was
-        (2026-12-17) counts as missing unless it is closed."""
+        newest first), from a year before the start. A month copied before the collection
+        (2026-12-17) counts as missing unless it is closed; one without its detail (2026-12-21)
+        always does, once: its board is the picture it was closed with, and the months that
+        compare with it read the same sales in the budget and in Seguimiento de ventas. A read
+        with less than half of what was copied is left out («revisar»)."""
 
         today = self._today()
         now = datetime.now(UTC)
@@ -652,15 +701,26 @@ class BudgetService:
         missing = [
             month
             for month in reversed(history)
-            if month not in loads or (loads[month].collection is None and month not in closed)
+            if month not in loads
+            or loads[month].detail_lines is None
+            or (loads[month].collection is None and month not in closed)
         ]
         targets += [month for month in missing if month not in targets][: self.backfill_months]
         done: dict[str, Any] = {}
+        doubtful: list[str] = []
         for month in targets:
             start, following = periods.bounds(month)
-            sales = await self.warehouse.month(start, following)
+            lines = await self.warehouse.month_lines(start, following)
+            sales = await asyncio.to_thread(rules.customer_months, lines)
+            if month in loads and rules.is_partial(sales, loads[month].net):
+                # The warehouse was reloading the month: the copy it has stays.
+                logger.warning("commercial budget: partial sales of %s not copied", month)
+                doubtful.append(month)
+                continue
             collections = await self.warehouse.collection(start, following)
-            load = await self.repository.replace_month(month, sales, datetime.now(UTC), collections)
+            load = await self.repository.replace_month(
+                month, sales, datetime.now(UTC), collections, lines
+            )
             done[month] = {
                 "clientes": load.customers,
                 "lineas": load.lines,
@@ -668,7 +728,12 @@ class BudgetService:
                 "recaudo": str(load.collection),
             }
         pending = [month for month in missing if month not in done]
-        return {"vendedores": saved_reps, "meses": done, "pendientes": pending}
+        return {
+            "vendedores": saved_reps,
+            "meses": done,
+            "revisar": doubtful,
+            "pendientes": pending,
+        }
 
     async def sync(self, principal: Principal) -> JobRun:
         """Queue the copy now (``manage``) as the background job ``commercial-budget-sales``.

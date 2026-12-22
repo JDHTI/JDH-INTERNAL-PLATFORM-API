@@ -264,8 +264,11 @@ Las cifras se comprobaron contra la plantilla de septiembre de 2026: los totales
     administradores de la plataforma. Ningún permiso del módulo lo da (las áreas son
     configuración del servidor).
   - Solo se cierra un mes terminado (pasó su último día) y cuyas ventas ya se copiaron del DWH.
-  - Si el presupuesto cambia mientras se cierra, el cierre se rechaza y hay que intentarlo de
-    nuevo.
+  - Desde el 2026-12-21, cerrar también congela [Seguimiento de ventas](seguimiento-ventas.md):
+    por eso exige el detalle de ventas de los 5 meses de sus cortes (el mes, los 3 anteriores y el
+    mismo mes del año anterior). Si falta alguno, dice cuál y pide sincronizar.
+  - Si el presupuesto cambia, o las ventas se copian de nuevo, mientras se cierra, el cierre se
+    rechaza y hay que intentarlo de nuevo.
   - Los vendedores ocultos sin movimiento no entran en la foto.
   - Un mes cerrado no se puede editar ni vuelve a copiar sus ventas del DWH.
 - **Desde:** 2026-11-26.
@@ -280,6 +283,13 @@ Las cifras se comprobaron contra la plantilla de septiembre de 2026: los totales
     cerrado y los meses de historia que falten (desde un año antes de 2026-01, para comparar con
     el año anterior), hasta 24 por corrida (configuración del servidor).
   - Los meses ya copiados no se vuelven a leer, salvo el mes en curso y el anterior.
+  - Desde el 2026-12-21 la copia trae la venta por sucursal, referencia y C.O. (el detalle de
+    Seguimiento de ventas) y la venta por sucursal del tablero es su suma, así que cuadran. Los
+    meses copiados antes se vuelven a copiar una vez para traer su detalle, también los cerrados: su
+    tablero sigue siendo la foto del cierre, y solo se actualiza la venta con que otros meses se
+    comparan con ellos.
+  - Si una lectura del DWH trae menos de la mitad de la venta ya copiada (el DWH estaba cargando), se
+    descarta y el mes conserva su copia.
   - Quien gestiona el módulo puede sincronizar a pedido; corre en segundo plano y no se puede
     lanzar otra mientras una esté en cola o en curso.
   - El tablero lista los meses que todavía no se han copiado.

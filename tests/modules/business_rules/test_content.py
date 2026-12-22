@@ -18,6 +18,7 @@ BI_DOCUMENTS = {
     "validador-pedidos",
     "ajuste-criterios",
     "presupuesto-comercial",
+    "seguimiento-ventas",
     "maestro-vendedores",
     "maestros",
     "ventas-margenes",

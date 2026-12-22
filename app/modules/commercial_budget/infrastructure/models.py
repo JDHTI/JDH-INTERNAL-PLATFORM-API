@@ -80,6 +80,37 @@ class SalesMonthLoadModel(Base):
     lines: Mapped[int] = mapped_column(Integer, nullable=False)
     net: Mapped[Decimal] = mapped_column(_MONEY, nullable=False)
     collection: Mapped[Decimal | None] = mapped_column(_MONEY)
+    # Rows of ``sales_month_lines`` (0136); ``NULL``: copied before it, the next copy brings it.
+    detail_lines: Mapped[int | None] = mapped_column(Integer)
+
+
+class SalesMonthLineModel(Base):
+    """A month's sale of one reference to a customer branch in an operation center (Seguimiento
+    de ventas, migration 0136). A closed month's rows are copied once and never again."""
+
+    __tablename__ = "sales_month_lines"
+    __table_args__ = (Index("ix_sales_month_lines_sku", "period", "sku"),)
+
+    period: Mapped[str] = mapped_column(String(7), primary_key=True)
+    customer_key: Mapped[str] = mapped_column(Text, primary_key=True)
+    # Blank when the sale has none.
+    sku: Mapped[str] = mapped_column(Text, primary_key=True)
+    co: Mapped[str] = mapped_column(Text, primary_key=True)
+    net: Mapped[Decimal] = mapped_column(_MONEY, nullable=False)
+    cost: Mapped[Decimal] = mapped_column(_MONEY, nullable=False)
+    quantity: Mapped[Decimal] = mapped_column(_MONEY, nullable=False)
+    lines: Mapped[int] = mapped_column(Integer, nullable=False)
+
+
+class SalesTrackingAssignmentModel(Base):
+    """Who had each customer when a month was closed, for every customer with sales in the
+    month, the three before or the same month last year (migration 0136)."""
+
+    __tablename__ = "sales_tracking_assignments"
+
+    period: Mapped[str] = mapped_column(String(7), primary_key=True)
+    customer_key: Mapped[str] = mapped_column(Text, primary_key=True)
+    salesperson_code: Mapped[str | None] = mapped_column(Text)
 
 
 class SalesRepModel(Base):

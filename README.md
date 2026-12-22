@@ -93,6 +93,9 @@ Si alguno de los puertos publicados ya está ocupado, cambia los valores
   tres meses anteriores y el mismo mes del año anterior, presupuesto por campos y cierre que
   congela la asignación) y la carga del maestro de vendedores al DWH en `/api/v1/vendor-master`.
   Ver [`docs/presupuesto-comercial.md`](docs/presupuesto-comercial.md).
+- Seguimiento de ventas (BI y Comercial) en `/api/v1/sales-tracking`: la venta del mes del
+  presupuesto por cliente, vendedor, proveedor y producto, en los niveles que cada persona elige.
+  Ver [`docs/seguimiento-ventas.md`](docs/seguimiento-ventas.md).
 - Vista comercial (BI y administradores) en `/api/v1/commercial-view`: actuar como un vendedor,
   coordinador o director del maestro comercial, con sus permisos y clientes; el autor sigue
   siendo el usuario real. Ver [`docs/vista-comercial.md`](docs/vista-comercial.md).

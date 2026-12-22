@@ -34,6 +34,7 @@ from app.modules.commercial_budget.domain.entities import (
     Figures,
     RepMonth,
     RepRow,
+    SaleLine,
     SalesRep,
     Totals,
 )
@@ -64,6 +65,26 @@ class _Accumulator:
             Decimal(self.customers),
             collection=self.collection,
         )
+
+
+def customer_months(lines: Iterable[SaleLine]) -> list[CustomerMonth]:
+    """Each customer branch's month from its lines, in the order they first appear. The budget
+    and Seguimiento de ventas read the same copy, so their totals are the same."""
+
+    found: dict[str, list] = {}
+    for line in lines:
+        total = found.setdefault(line.customer_key, [ZERO, ZERO, 0])
+        total[0] += line.net
+        total[1] += line.cost
+        total[2] += line.lines
+    return [CustomerMonth(key, net, cost, count) for key, (net, cost, count) in found.items()]
+
+
+def is_partial(sales: Iterable[CustomerMonth], copied: Decimal) -> bool:
+    """Whether a new read of a month has less than half of the sale already copied: the
+    warehouse was reloading it. A month only grows, but for some returns."""
+
+    return copied > 0 and sum((item.net for item in sales), ZERO) < copied / 2
 
 
 def rep_of(customer_key: str, assignments: Mapping[str, Assignment]) -> str:
@@ -349,13 +370,14 @@ def matches(
     salespeople: Sequence[str] = (),
     query: str | None = None,
 ) -> bool:
-    """Whether a row passes the board's filters (each filter takes several values)."""
+    """Whether a row passes the board's filters (each filter takes several values; blank is a
+    row without it)."""
 
-    if regionals and row.regional not in regionals:
+    if regionals and (row.regional or "") not in regionals:
         return False
-    if business_units and row.business_unit not in business_units:
+    if business_units and (row.business_unit or "") not in business_units:
         return False
-    if teams and row.team not in teams:
+    if teams and (row.team or "") not in teams:
         return False
     if salespeople and row.code not in salespeople:
         return False
@@ -370,8 +392,10 @@ __all__ = [
     "average",
     "build_rows",
     "compliance",
+    "customer_months",
     "group",
     "has_movement",
+    "is_partial",
     "is_parked",
     "margin",
     "margin_gap",

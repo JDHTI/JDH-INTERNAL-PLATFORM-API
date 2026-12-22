@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 from collections.abc import Mapping, Sequence
 from datetime import datetime
 from decimal import Decimal
@@ -29,9 +30,11 @@ from app.modules.commercial_budget.domain.entities import (
     MonthLoad,
     RepMonth,
     RepRow,
+    SaleLine,
     SalesRep,
     Snapshot,
 )
+from app.modules.commercial_budget.domain.periods import window
 from app.modules.commercial_budget.domain.rules import sort_rows
 from app.modules.commercial_budget.infrastructure.models import (
     CollectionMonthCustomerModel,
@@ -42,8 +45,10 @@ from app.modules.commercial_budget.infrastructure.models import (
     SalesBudgetSnapshotCustomerModel,
     SalesBudgetSnapshotRepModel,
     SalesMonthCustomerModel,
+    SalesMonthLineModel,
     SalesMonthLoadModel,
     SalesRepModel,
+    SalesTrackingAssignmentModel,
 )
 
 P = SalesBudgetPeriodModel
@@ -87,7 +92,13 @@ def _json(value: Any) -> Any:
 
 def _load(model: SalesMonthLoadModel) -> MonthLoad:
     return MonthLoad(
-        model.period, model.loaded_at, model.customers, model.lines, model.net, model.collection
+        model.period,
+        model.loaded_at,
+        model.customers,
+        model.lines,
+        model.net,
+        model.collection,
+        model.detail_lines,
     )
 
 
@@ -132,6 +143,16 @@ _SNAPSHOT_CUSTOMERS = text(
     where s.period = :period
     """
 )
+# Seguimiento de ventas (2026-12-21): the rep of every customer with sales in the month's cuts,
+# also the ones that did not buy in the month itself.
+_FREEZE_ASSIGNMENTS = text(
+    """
+    insert into sales_tracking_assignments (period, customer_key, salesperson_code)
+    select :period, s.customer_key, nullif(btrim(c.salesperson_code), '')
+    from (select distinct customer_key from sales_month_lines where period = any(:months)) s
+    left join customers c on c.cliente_key = s.customer_key
+    """
+)
 
 
 async def _lock(session: AsyncSession, name: str) -> None:
@@ -140,6 +161,25 @@ async def _lock(session: AsyncSession, name: str) -> None:
     await session.execute(
         text("select pg_advisory_xact_lock(hashtext(:name))"), {"name": f"commercial_budget:{name}"}
     )
+
+
+async def _store_lines(session: AsyncSession, period: str, lines: Sequence[SaleLine]) -> int:
+    """Replace a month's detail and tell how many rows it has."""
+
+    def records() -> list[tuple]:
+        return [
+            (period, i.customer_key, i.sku, i.co, i.net, i.cost, i.quantity, i.lines) for i in lines
+        ]
+
+    await session.execute(delete(SalesMonthLineModel).where(SalesMonthLineModel.period == period))
+    # COPY: about 110,000 rows a month, a second instead of the half minute of the inserts.
+    raw = await (await session.connection()).get_raw_connection()
+    await raw.driver_connection.copy_records_to_table(  # type: ignore[union-attr]
+        SalesMonthLineModel.__tablename__,
+        records=await asyncio.to_thread(records),
+        columns=["period", "customer_key", "sku", "co", "net", "cost", "quantity", "lines"],
+    )
+    return len(lines)
 
 
 async def _locked_period(session: AsyncSession, period: str) -> SalesBudgetPeriodModel:
@@ -169,9 +209,11 @@ class SqlAlchemyBudgetRepository:
         sales: Sequence[CustomerMonth],
         now: datetime,
         collections: Sequence[CustomerCollection] = (),
+        lines: Sequence[SaleLine] | None = None,
     ) -> MonthLoad:
-        """Store a month's sales and collection in place of the previous copy, in one
-        transaction."""
+        """Store a month's sales, their detail (``lines``) and the collection in place of the
+        previous copy, in one transaction. A closed month with its detail does not change: it
+        answers the copy it has."""
 
         rows = [
             {
@@ -203,7 +245,14 @@ class SqlAlchemyBudgetRepository:
         async with self.database.session_factory() as session, session.begin():
             # Two copies of the same month at once (the job and a person, 2026-11-26) both
             # deleted and both inserted: a duplicate key. One waits for the other.
+            # The close takes the same lock, so its status is settled here.
             await _lock(session, f"sales_month:{period}")
+            status = (
+                await session.execute(select(P.status).where(P.period == period))
+            ).scalar_one_or_none()
+            stored = await session.get(SalesMonthLoadModel, period)
+            if status == CLOSED and stored is not None and stored.detail_lines is not None:
+                return _load(stored)
             await session.execute(
                 delete(SalesMonthCustomerModel).where(SalesMonthCustomerModel.period == period)
             )
@@ -214,6 +263,9 @@ class SqlAlchemyBudgetRepository:
                 )
             )
             await _insert(session, CollectionMonthCustomerModel, receipts)
+            load["detail_lines"] = (
+                None if lines is None else await _store_lines(session, period, lines)
+            )
             statement = pg_insert(SalesMonthLoadModel).values(**load)
             await session.execute(
                 statement.on_conflict_do_update(
@@ -433,14 +485,36 @@ class SqlAlchemyBudgetRepository:
         expected_version: int,
         actor: str,
         now: datetime,
+        copied: Mapping[str, datetime] | None = None,
     ) -> BudgetPeriod:
         """Store the month's picture and close it, in one transaction.
 
+        ``copied`` tells when the sales of each month behind the picture were copied: a copy
+        after it would freeze customers and lines of other sales than the picture's.
+
         Raises:
-            ConflictError: It is closed already, or the budget changed after the picture.
+            ConflictError: It is closed already, or the budget or the sales changed after the
+                picture.
         """
 
+        copied = copied or {}
         async with self.database.session_factory() as session, session.begin():
+            for month_name in sorted({period, *copied}):
+                await _lock(session, f"sales_month:{month_name}")
+            L = SalesMonthLoadModel
+            current = dict(
+                (
+                    await session.execute(
+                        select(L.period, L.loaded_at).where(L.period.in_(list(copied)))
+                    )
+                )
+                .tuples()
+                .all()
+            )
+            if current != dict(copied):
+                raise ConflictError(
+                    "Las ventas se copiaron de nuevo mientras se cerraba el mes; intenta de nuevo"
+                )
             month = await _locked_period(session, period)
             if month.status == CLOSED:
                 raise ConflictError(f"El presupuesto de {period} ya está cerrado")
@@ -456,6 +530,9 @@ class SqlAlchemyBudgetRepository:
             )
             # Who had which customer that month, copied in the database (thousands of rows).
             await session.execute(_SNAPSHOT_CUSTOMERS, {"period": period})
+            await session.execute(
+                _FREEZE_ASSIGNMENTS, {"period": period, "months": list(window(period))}
+            )
             month.status = CLOSED
             month.closed_at = now
             month.closed_by = actor
@@ -582,6 +659,9 @@ async def _drop_snapshot(session: AsyncSession, period: str) -> None:
         delete(SalesBudgetSnapshotCustomerModel).where(
             SalesBudgetSnapshotCustomerModel.period == period
         )
+    )
+    await session.execute(
+        delete(SalesTrackingAssignmentModel).where(SalesTrackingAssignmentModel.period == period)
     )
 
 

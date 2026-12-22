@@ -6,5 +6,7 @@ from __future__ import annotations
 BUDGET = "presupuesto-comercial"
 # The sales-rep master upload to the warehouse (dwh-platform).
 VENDOR_MASTER = "maestro-vendedores"
+# Seguimiento de ventas (2026-12-21): the budget's months by customer, supplier and product.
+TRACKING = "seguimiento-ventas"
 
-__all__ = ["BUDGET", "VENDOR_MASTER"]
+__all__ = ["BUDGET", "TRACKING", "VENDOR_MASTER"]

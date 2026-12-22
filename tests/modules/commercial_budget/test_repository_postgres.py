@@ -12,12 +12,19 @@ from decimal import Decimal
 from uuid import uuid4
 
 import pytest
-from sqlalchemy import delete
+from sqlalchemy import delete, select, update
 
 from app.core.errors import ConflictError
 from app.infrastructure.database import Database
 from app.modules.commercial_budget.domain import rules
-from app.modules.commercial_budget.domain.entities import CLOSED, FILE, MANUAL, NO_REP, OPEN
+from app.modules.commercial_budget.domain.entities import (
+    CLOSED,
+    FILE,
+    MANUAL,
+    NO_REP,
+    OPEN,
+    SaleLine,
+)
 from app.modules.commercial_budget.domain.entities import Snapshot as Picture
 from app.modules.commercial_budget.infrastructure.models import (
     CollectionMonthCustomerModel,
@@ -27,7 +34,9 @@ from app.modules.commercial_budget.infrastructure.models import (
     SalesBudgetSnapshotCustomerModel,
     SalesBudgetSnapshotRepModel,
     SalesMonthCustomerModel,
+    SalesMonthLineModel,
     SalesMonthLoadModel,
+    SalesTrackingAssignmentModel,
 )
 from app.modules.commercial_budget.infrastructure.repository import SqlAlchemyBudgetRepository
 from app.modules.commercial_masters.infrastructure.models import CustomerModel
@@ -39,7 +48,7 @@ pytestmark = pytest.mark.skipif(
 )
 
 # Months no real budget uses.
-PERIOD, BEFORE = "2001-03", "2001-02"
+PERIOD, BEFORE, LAST_YEAR = "2001-03", "2001-02", "2000-03"
 NOW = datetime(2001, 4, 2, tzinfo=UTC)
 D = Decimal
 # Customer branches only this test uses (deleted before and after).
@@ -79,14 +88,18 @@ async def repository():
             for model in (
                 CollectionMonthCustomerModel,
                 SalesMonthCustomerModel,
+                SalesMonthLineModel,
                 SalesMonthLoadModel,
+                SalesTrackingAssignmentModel,
                 SalesBudgetModel,
                 SalesBudgetChangeModel,
                 SalesBudgetPeriodModel,
                 SalesBudgetSnapshotRepModel,
                 SalesBudgetSnapshotCustomerModel,
             ):
-                await session.execute(delete(model).where(model.period.in_([PERIOD, BEFORE])))
+                await session.execute(
+                    delete(model).where(model.period.in_([PERIOD, BEFORE, LAST_YEAR]))
+                )
         await database.dispose()
 
 
@@ -107,6 +120,102 @@ async def test_the_collection_is_grouped_with_the_sales_by_current_rep(repositor
     assert months[(PERIOD, "102")].net == 0 and months[(PERIOD, "102")].collection == D(9)
     assert months[(PERIOD, "102")].customers == 0
     assert months[(PERIOD, NO_REP)].collection == D(1)
+
+
+def _line(customer: str, sku: str, net: str, co: str = "001") -> SaleLine:
+    return SaleLine(customer, sku, co, D(net), D(net) / 2, D(1), 1)
+
+
+async def _nets(repository, period: str) -> dict[tuple[str, str], Decimal]:
+    async with repository.database.session_factory() as session:
+        models = (
+            await session.execute(
+                select(SalesMonthLineModel).where(SalesMonthLineModel.period == period)
+            )
+        ).scalars()
+        return {(item.customer_key, item.sku): item.net for item in models}
+
+
+async def test_the_lines_of_a_month_are_replaced_and_a_closed_one_changes_nothing(
+    repository,
+) -> None:
+    async def copy(*lines: SaleLine):
+        return await repository.replace_month(
+            PERIOD, rules.customer_months(lines), NOW, [paid(C1, "1")], lines
+        )
+
+    await copy(_line(C1, "a", "10"), _line(C1, "b", "5"))
+    await copy(_line(C1, "a", "12"), _line(C2, "", "3"))
+    kept = {(C1, "a"): D(12), (C2, ""): D(3)}
+    assert await _nets(repository, PERIOD) == kept
+    load = (await repository.loads())[PERIOD]
+    assert load.detail_lines == 2 and load.net == D(15)
+
+    # A copy that arrives after the close: neither the lines nor the totals move.
+    await repository.close(PERIOD, Picture([]), 0, "lider", NOW)
+    assert (await copy(_line(C1, "a", "99"))).net == D(15)
+    assert await _nets(repository, PERIOD) == kept
+    assert (await repository.loads())[PERIOD] == load
+    months = await repository.rep_months([PERIOD])
+    assert sum(item.net for item in months) == D(15)
+
+
+async def test_a_month_closed_without_lines_gets_them_with_its_totals(repository) -> None:
+    await repository.replace_month(PERIOD, [sold(C1, "7", "6")], NOW)
+    assert (await repository.loads())[PERIOD].detail_lines is None
+    await repository.close(PERIOD, Picture([]), 0, "lider", NOW)
+
+    lines = [_line(C1, "a", "8")]
+    await repository.replace_month(PERIOD, rules.customer_months(lines), NOW, (), lines)
+
+    assert await _nets(repository, PERIOD) == {(C1, "a"): D(8)}
+    assert sum(item.net for item in await repository.rep_months([PERIOD])) == D(8)
+
+
+async def test_a_close_over_another_copy_is_refused(repository) -> None:
+    lines = [_line(C1, "a", "8")]
+    await repository.replace_month(BEFORE, rules.customer_months(lines), NOW, (), lines)
+    await repository.replace_month(PERIOD, rules.customer_months(lines), NOW, (), lines)
+    seen = {month: load.loaded_at for month, load in (await repository.loads()).items()}
+    copied = {month: seen[month] for month in (PERIOD, BEFORE)}
+    later = datetime(2001, 4, 3, tzinfo=UTC)
+    await repository.replace_month(BEFORE, rules.customer_months(lines), later, (), lines)
+
+    with pytest.raises(ConflictError, match="ventas"):
+        await repository.close(PERIOD, Picture([]), 0, "lider", NOW, copied)
+    assert (await repository.period(PERIOD)).status == OPEN
+    copied[BEFORE] = later
+    closed = await repository.close(PERIOD, Picture([]), 0, "lider", NOW, copied)
+    assert closed.status == CLOSED
+
+
+async def _frozen(repository) -> dict[str, str | None]:
+    A = SalesTrackingAssignmentModel
+    async with repository.database.session_factory() as session:
+        models = (await session.execute(select(A).where(A.period == PERIOD))).scalars()
+        return {item.customer_key: item.salesperson_code for item in models}
+
+
+async def test_the_close_freezes_who_had_each_customer_of_its_five_months(repository) -> None:
+    async def copy(period: str, *lines: SaleLine) -> None:
+        await repository.replace_month(period, rules.customer_months(lines), NOW, (), lines)
+
+    # C2 bought only the month before, NOBODY only last year; «bit-gone» left the master.
+    await copy(PERIOD, _line(C1, "a", "10"), _line("bit-gone", "a", "1"))
+    await copy(BEFORE, _line(C2, "a", "5"))
+    await copy(LAST_YEAR, _line(NOBODY, "a", "4"))
+
+    await repository.close(PERIOD, Picture([]), 0, "lider", NOW)
+    async with repository.database.session_factory() as session, session.begin():
+        await session.execute(
+            update(CustomerModel).where(CustomerModel.cliente_key == C2).values(
+                salesperson_code="999"
+            )
+        )  # fmt: skip
+
+    assert await _frozen(repository) == {C1: "101", C2: "102", NOBODY: None, "bit-gone": None}
+    await repository.reopen(PERIOD, "lider", NOW)
+    assert await _frozen(repository) == {}
 
 
 async def test_months_budgets_close_and_reopen(repository) -> None:
@@ -142,7 +251,7 @@ async def test_months_budgets_close_and_reopen(repository) -> None:
         actor="bi",
         source=FILE,
         note="Ppto.xlsx",
-        now=NOW,
+        now=datetime(2001, 4, 2, 1, tzinfo=UTC),
     )
     assert first[0].version == 1 and {b.version for b in second} == {2, 1}
     budgets = await repository.budgets(PERIOD)

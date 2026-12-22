@@ -16,6 +16,7 @@ from app.modules.commercial_budget.domain.entities import (
     MonthLoad,
     RepMonth,
     RepRow,
+    SaleLine,
     SalesRep,
     Snapshot,
 )
@@ -50,10 +51,10 @@ class ScopeResolver(Protocol):
 
 
 class SalesWarehouse(Protocol):
-    """The warehouse: a month of sales and of cash receipts by customer branch, and the rep
-    master."""
+    """The warehouse: a month of sales by customer branch, reference and operation center, of
+    cash receipts by customer branch, and the rep master."""
 
-    async def month(self, start: date, following: date) -> list[CustomerMonth]: ...
+    async def month_lines(self, start: date, following: date) -> list[SaleLine]: ...
 
     async def collection(self, start: date, following: date) -> list[CustomerCollection]: ...
 
@@ -70,6 +71,7 @@ class BudgetRepository(Protocol):
         sales: Sequence[CustomerMonth],
         now: datetime,
         collections: Sequence[CustomerCollection] = (),
+        lines: Sequence[SaleLine] | None = None,
     ) -> MonthLoad: ...
 
     async def loads(self) -> dict[str, MonthLoad]: ...
@@ -112,6 +114,7 @@ class BudgetRepository(Protocol):
         expected_version: int,
         actor: str,
         now: datetime,
+        copied: Mapping[str, datetime] | None = None,
     ) -> BudgetPeriod: ...
 
     async def reopen(self, period: str, actor: str, now: datetime) -> BudgetPeriod: ...

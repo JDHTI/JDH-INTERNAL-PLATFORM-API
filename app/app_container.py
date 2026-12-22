@@ -46,6 +46,7 @@ WIRED_MODULES = (
     "app.modules.costs.presentation.increases_router",
     "app.modules.support_settlements.presentation.router",
     "app.modules.commercial_budget.presentation.router",
+    "app.modules.commercial_budget.presentation.tracking_router",
     "app.modules.commercial_budget.presentation.vendor_master_router",
     "app.modules.masters_refresh.presentation.router",
     "app.modules.cost_settings.presentation.router",

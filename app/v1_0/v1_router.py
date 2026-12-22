@@ -9,6 +9,9 @@ from app.modules.areas.presentation.permissions_router import router as permissi
 from app.modules.areas.presentation.router import router as areas_router
 from app.modules.business_rules.presentation.router import router as business_rules_router
 from app.modules.commercial_budget.presentation.router import router as commercial_budget_router
+from app.modules.commercial_budget.presentation.tracking_router import (
+    router as sales_tracking_router,
+)
 from app.modules.commercial_budget.presentation.vendor_master_router import (
     router as vendor_master_router,
 )
@@ -150,6 +153,7 @@ v1_router.include_router(sales_router, prefix="/sales", tags=["sales"])
 v1_router.include_router(
     commercial_budget_router, prefix="/commercial-budget", tags=["commercial-budget"]
 )
+v1_router.include_router(sales_tracking_router, prefix="/sales-tracking", tags=["sales-tracking"])
 v1_router.include_router(vendor_master_router, prefix="/vendor-master", tags=["vendor-master"])
 v1_router.include_router(
     masters_refresh_router, prefix="/masters-refresh", tags=["masters-refresh"]

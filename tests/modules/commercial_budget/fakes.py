@@ -24,6 +24,7 @@ from app.modules.commercial_budget.domain.entities import (
     MonthLoad,
     RepMonth,
     RepRow,
+    SaleLine,
     SalesRep,
     Snapshot,
 )
@@ -97,10 +98,14 @@ class FakeWarehouse:
         self.collections = dict(collections or {})
         self.reads: list[str] = []
 
-    async def month(self, start: date, following: date) -> list[CustomerMonth]:
+    async def month_lines(self, start: date, following: date) -> list[SaleLine]:
         period = f"{start.year:04d}-{start.month:02d}"
         self.reads.append(period)
-        return list(self.months.get(period, []))
+        # Each customer's month as one line of one reference.
+        return [
+            SaleLine(item.customer_key, "s1", "001", item.net, item.cost, D(1), item.lines)
+            for item in self.months.get(period, [])
+        ]
 
     async def collection(self, start: date, following: date) -> list[CustomerCollection]:
         return list(self.collections.get(f"{start.year:04d}-{start.month:02d}", []))
@@ -114,6 +119,7 @@ class FakeRepository:
         self.sales_by_month: dict[str, list[CustomerMonth]] = {}
         self.collections_by_month: dict[str, list[CustomerCollection]] = {}
         self.load_by_month: dict[str, MonthLoad] = {}
+        self.lines_by_month: dict[str, list[SaleLine]] = {}
         self.rep_map: dict[str, SalesRep] = {}
         self.assignment_map: dict[str, Assignment] = dict(assignments or {})
         self.period_map: dict[str, BudgetPeriod] = {}
@@ -126,7 +132,7 @@ class FakeRepository:
     def assign(self, customer: str, code: str | None, name: str | None = None) -> None:
         self.assignment_map[customer] = Assignment(customer, code, name)
 
-    async def replace_month(self, period, sales, now, collections=()) -> MonthLoad:
+    async def replace_month(self, period, sales, now, collections=(), lines=None) -> MonthLoad:
         self.sales_by_month[period] = list(sales)
         self.collections_by_month[period] = list(collections)
         load = MonthLoad(
@@ -136,7 +142,10 @@ class FakeRepository:
             sum(i.lines for i in sales),
             sum((i.net for i in sales), D(0)),
             sum((i.amount for i in collections), D(0)),
+            None if lines is None else len(lines),
         )
+        if lines is not None:
+            self.lines_by_month[period] = list(lines)
         self.load_by_month[period] = load
         return load
 
@@ -219,8 +228,13 @@ class FakeRepository:
         ]
         return found[:limit]
 
-    async def close(self, period, snapshot, expected_version, actor, now) -> BudgetPeriod:
+    async def close(
+        self, period, snapshot, expected_version, actor, now, copied=None
+    ) -> BudgetPeriod:
         month = await self.period(period)
+        for name, loaded_at in (copied or {}).items():
+            if self.load_by_month[name].loaded_at != loaded_at:
+                raise ConflictError("Las ventas cambiaron")
         if month.status == CLOSED:
             raise ConflictError("ya cerrado")
         if month.version != expected_version:
