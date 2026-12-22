@@ -641,7 +641,11 @@ liberación automática) o **informa** (solo muestra un dato).
   - También se puede ordenar por margen del pedido (de menor a mayor o al revés) o por
     consecutivo, el número del PV: PV-02592133 es 2592133 y PV-9 va antes que PV-10.
   - Los pedidos sin margen, o los documentos leídos sin número, van al final en los dos sentidos.
-- **Desde:** Sin fecha registrada. El orden por margen y por consecutivo desde 2026-11-23.
+  - Dentro de un pedido, las líneas se pueden ordenar por «Margen en pedido» (con el apoyo, cuando
+    lo hay), de menor a mayor o al revés; las que no tienen margen van al final. El orden de los
+    pedidos por margen recompuesto no mueve las líneas, y el de las líneas no mueve los pedidos.
+- **Desde:** Sin fecha registrada. El orden por margen y por consecutivo desde 2026-11-23. El orden
+  de las líneas de un pedido desde 2026-12-22.
 
 ## Equipo del vendedor {#validador-equipo-vendedor}
 
