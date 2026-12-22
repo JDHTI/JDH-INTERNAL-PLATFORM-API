@@ -287,3 +287,36 @@ async def test_the_counts_by_state_and_por_vencer(world) -> None:
     rows, total = await repo.search(spec(customer_nits=(nit,), state="por_vencer"))
     assert total == 1 and rows[0].support.id == soon.id
     assert (await repo.search(spec(customer_nits=(nit,), validity="por_vencer")))[1] == 1
+
+
+async def test_a_group_support_and_a_nit_one_of_the_same_reference_are_doubles(world) -> None:
+    # 2026-12-22: the copies leave out the customer with its own support, so they meet by group.
+    database, supplier_id, nits, group, run = world
+    repo = SqlAlchemySupportRepository(database)
+    now = datetime.now(UTC)
+    sku = f"D{run}"
+
+    async def create(**values):
+        return await repo.create(uuid4(), support(supplier_id, sku, **values), "bi", now)
+
+    shared = [
+        await create(customer_nit=nits[name], customer_group=group, group_wide=True)
+        for name in ("a", "b")
+    ]
+    own = await create(customer_nit=nits["late"], customer_group=group.upper())
+    await create(customer_nit=nits["other"])
+
+    found, total = await repo.search(spec(has_doubles=True, group=_sku(sku)))
+
+    assert total == 2  # the group's, once, and the NIT's
+    by_id = {row.support.id: row for row in found}
+    (of_nit,) = by_id[own.id].doubles
+    assert of_nit.level == "grupo" and of_nit.customer_nit is None
+    of_group = next(row for row in found if row.support.id in {item.id for item in shared})
+    assert [(item.level, item.id) for item in of_group.doubles] == [("nit", own.id)]
+    _, others = await repo.search(spec(has_doubles=False, group=_sku(sku)))
+    assert others == 1
+
+
+def _sku(value: str) -> Group:
+    return Group("all", (Condition("product_sku", "eq", value),))

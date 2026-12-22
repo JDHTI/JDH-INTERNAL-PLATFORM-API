@@ -38,6 +38,7 @@ from app.modules.supplier_supports.domain.entities import (
     SupportData,
     SupportView,
     Tier,
+    customer_level,
 )
 
 router = APIRouter()
@@ -247,6 +248,7 @@ class RetireFilter(_ScopeFilters):
     needs_review: bool | None = None
     has_issues: bool | None = None
     has_conflicts: bool | None = None
+    has_doubles: bool | None = None
     has_attachments: bool | None = None
 
 
@@ -373,6 +375,27 @@ class DwhCostResponse(BaseModel):
     computed_at: datetime | None
 
 
+# The double supports listed in each row: a group's may have one per customer.
+MAX_DOUBLES = 20
+
+
+class DoubleSupportResponse(BaseModel):
+    """Another support of the same reference for the same customer, at another level."""
+
+    id: UUID
+    level: Literal["sucursal", "nit", "grupo"]
+    customer_nit: str | None
+    customer_name: str | None
+    customer_branch_id: str | None
+    customer_group: str | None
+    kind: str
+    calc_method: str
+    supplier_value: Decimal | None
+    value_unit: str | None
+    valid_from: date | None
+    valid_to: date | None
+
+
 class SupportResponse(_SupportFields):
     """A support with resolved names, validity and derived values."""
 
@@ -404,6 +427,12 @@ class SupportResponse(_SupportFields):
     # In force and ending within a month («por vencer»); its state stays vigente.
     expiring: bool = False
     conflicts: list[UUID]
+    # The level of its customer (sucursal, nit, grupo; null without one) and the supports of the
+    # same reference its customer has at another level, the first ones (``double_count`` says
+    # how many). Only informs: the most specific level applies.
+    customer_level: str | None = None
+    double_count: int = 0
+    doubles: list[DoubleSupportResponse] = Field(default_factory=list)
     issues: list[IssueResponse]
     tiers: list[TierBody]
     derived: DerivedResponse
@@ -488,6 +517,7 @@ class SearchRequest(_ScopeFilters):
     needs_review: bool | None = None
     has_issues: bool | None = None
     has_conflicts: bool | None = None
+    has_doubles: bool | None = None
     has_attachments: bool | None = Field(
         default=None,
         description="Only supports with (true) or without (false) a supporting document",
@@ -594,6 +624,12 @@ def _response(view: SupportView) -> SupportResponse:
         margin_list=view.margin_list,
         expiring=view.expiring,
         conflicts=list(view.conflicts),
+        customer_level=customer_level(data),
+        double_count=len(view.doubles),
+        doubles=[
+            DoubleSupportResponse.model_validate(item, from_attributes=True)
+            for item in view.doubles[:MAX_DOUBLES]
+        ],
         issues=[_issue(issue) for issue in data.issues],
         tiers=[
             TierBody(

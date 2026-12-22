@@ -1066,6 +1066,7 @@ class SupplierSupportService:
                 general,
             ),
             conflicts=row.conflicts,
+            doubles=row.doubles,
             attachment_count=row.attachment_count,
             dwh_cost=row.dwh_cost,
             business_group=data.customer_group or row.customer_business_group,
@@ -1103,6 +1104,7 @@ class SupplierSupportService:
         needs_review: bool | None = None,
         has_issues: bool | None = None,
         has_conflicts: bool | None = None,
+        has_doubles: bool | None = None,
         has_attachments: bool | None = None,
         effective_only: bool = False,
         include_voided: bool = False,
@@ -1151,6 +1153,8 @@ class SupplierSupportService:
             needs_review (bool | None): Only supports flagged ``pendiente_revision`` (or not).
             has_issues (bool | None): Only supports with (or without) data issues.
             has_conflicts (bool | None): Only supports that overlap another one.
+            has_doubles (bool | None): Only supports in force or programmed whose customer has
+                another one of the same reference at another level (group, NIT, branch).
             has_attachments (bool | None): Only supports with (or without) a supporting document.
             effective_only (bool): Keep the effective support per supplier x client x SKU.
             include_voided (bool): Include voided supports.
@@ -1178,6 +1182,7 @@ class SupplierSupportService:
             needs_review=needs_review,
             has_issues=has_issues,
             has_conflicts=has_conflicts,
+            has_doubles=has_doubles,
             has_attachments=has_attachments,
             effective_only=effective_only,
             include_voided=include_voided,
@@ -1255,6 +1260,7 @@ class SupplierSupportService:
         needs_review: bool | None = None,
         has_issues: bool | None = None,
         has_conflicts: bool | None = None,
+        has_doubles: bool | None = None,
         has_attachments: bool | None = None,
         effective_only: bool = False,
         include_voided: bool = False,
@@ -1305,6 +1311,7 @@ class SupplierSupportService:
             needs_review=needs_review,
             has_issues=has_issues,
             has_conflicts=has_conflicts,
+            has_doubles=has_doubles,
             effective_only=effective_only,
             include_voided=include_voided,
             sort=filters.parse_sort(sort),

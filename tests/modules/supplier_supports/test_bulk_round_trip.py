@@ -200,6 +200,33 @@ async def test_a_row_without_an_id_is_a_new_support(bulk, manager, stored) -> No
 
 
 @pytest.mark.parametrize(
+    ("start", "message"),
+    [
+        # The same key as the row it was typed from: the same support, twice in the file.
+        (date(2026, 7, 1), "Fila repetida"),
+        # Another start inside its dates: a double support of the same customer and reference.
+        (date(2026, 9, 1), "Se cruza con la fila 2"),
+    ],
+)
+async def test_a_row_without_an_id_that_repeats_a_support_of_the_file_is_an_error(
+    bulk, manager, stored, start, message
+) -> None:
+    book = await download(bulk, manager)
+    sheet = book["Apoyos"]
+    headers = [item.value for item in sheet[1]]
+    for column, item in enumerate(list(sheet[2]), start=1):
+        sheet.cell(row=5, column=column, value=item.value)
+    sheet.cell(row=5, column=headers.index("ID apoyo") + 1).value = None
+    sheet.cell(row=5, column=headers.index("Fecha Inicio") + 1).value = start
+
+    report = await upload(bulk, manager, book, apply=True)
+
+    assert report.blocked and not report.applied
+    assert [issue.row_number for issue in report.errors] == [5]
+    assert message in report.errors[0].message
+
+
+@pytest.mark.parametrize(
     ("header", "value", "message"),
     [
         ("NIT Cliente", "830012863", "es de otro cliente"),

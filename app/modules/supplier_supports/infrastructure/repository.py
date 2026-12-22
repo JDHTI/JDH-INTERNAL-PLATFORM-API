@@ -47,6 +47,7 @@ from app.modules.commercial_masters.infrastructure.models import (
 from app.modules.supplier_supports.domain import scope
 from app.modules.supplier_supports.domain.entities import (
     Conflict,
+    DoubleSupport,
     Issue,
     LoadPlan,
     LoadResult,
@@ -56,6 +57,7 @@ from app.modules.supplier_supports.domain.entities import (
     SupportRow,
     Tier,
     Trace,
+    customer_level,
 )
 from app.modules.supplier_supports.domain.filters import (
     FIELDS,
@@ -278,6 +280,52 @@ def _conflict_clause(other: Any) -> ColumnElement[bool]:
         or_(other.valid_from.is_(None), S.valid_to.is_(None), other.valid_from <= S.valid_to),
         or_(S.valid_from.is_(None), other.valid_to.is_(None), S.valid_from <= other.valid_to),
     )
+
+
+def _double_clause(other: Any, day: Any) -> ColumnElement[bool]:
+    """``other`` is a support of the same supplier and reference for the same customer as ``S``,
+    at another level of the hierarchy (branch, NIT, business group), both live on some day from
+    ``day`` on (2026-12-22).
+
+    A group's support and a NIT's meet by the group's name, not by the NIT: the group's copies
+    leave out the customers that already had their own support.
+    """
+
+    live = [
+        condition
+        for item in (S, other)
+        for condition in (
+            item.status != "anulado",
+            item.is_enabled.is_(True),
+            or_(item.valid_to.is_(None), item.valid_to >= day),
+        )
+    ]
+    return and_(
+        other.id != S.id,
+        other.product_sku == S.product_sku,
+        other.commercial_supplier_id == S.commercial_supplier_id,
+        *live,
+        or_(other.valid_from.is_(None), S.valid_to.is_(None), other.valid_from <= S.valid_to),
+        or_(S.valid_from.is_(None), other.valid_to.is_(None), S.valid_from <= other.valid_to),
+        or_(
+            and_(
+                other.group_wide != S.group_wide,
+                group_key(other.customer_group) == group_key(S.customer_group),
+            ),
+            and_(
+                other.group_wide.is_(False),
+                S.group_wide.is_(False),
+                other.customer_nit == S.customer_nit,
+                other.customer_branch_id.is_(None) != S.customer_branch_id.is_(None),
+            ),
+        ),
+    )
+
+
+def _today() -> ColumnElement[date]:
+    """Today in Bogotá, for the database."""
+
+    return func.date(func.timezone("America/Bogota", func.now()))
 
 
 def _lower(column: Any) -> Any:
@@ -656,6 +704,7 @@ def _rows(
     results: Sequence[Any],
     tiers: dict[UUID, list[Any]],
     conflicts: dict[UUID, list[UUID]],
+    doubles: dict[UUID, list[DoubleSupport]],
     attachments: dict[UUID, int],
     costs: dict[UUID, SupportCost],
     profiles: dict[str, tuple[str, str | None]],
@@ -671,6 +720,7 @@ def _rows(
                 product_description=description,
                 product_brand=brand,
                 conflicts=tuple(conflicts.get(model.id, ())),
+                doubles=tuple(doubles.get(model.id, ())),
                 attachment_count=attachments.get(model.id, 0),
                 dwh_cost=costs.get(model.id),
                 product_margins=dict(zip(MARGIN_FIELDS, margins, strict=True)),
@@ -927,6 +977,7 @@ class SqlAlchemySupportRepository:
                 [result],
                 await self._tiers(session, ids),
                 await self._conflict_ids(session, ids),
+                await self._doubles(session, ids),
                 await self._attachment_counts(session, ids),
                 await _costs(session, ids),
                 await customer_profiles(session, [result[0].customer_nit]),
@@ -1163,6 +1214,10 @@ class SqlAlchemySupportRepository:
             other = aliased(SupplierSupportModel)
             clause = select(literal(1)).where(_conflict_clause(other)).exists()
             conditions.append(clause if spec.has_conflicts else not_(clause))
+        if spec.has_doubles is not None:
+            other = aliased(SupplierSupportModel)
+            clause = select(literal(1)).where(_double_clause(other, spec.active_on)).exists()
+            conditions.append(clause if spec.has_doubles else not_(clause))
         if spec.effective_only:
             winner = aliased(SupplierSupportModel)
             keys = (
@@ -1356,6 +1411,7 @@ class SqlAlchemySupportRepository:
                 rows,
                 await self._tiers(session, ids),
                 await self._conflict_ids(session, ids),
+                await self._doubles(session, ids),
                 await self._attachment_counts(session, ids),
                 await _costs(session, ids),
                 await customer_profiles(session, [row[0].customer_nit for row in rows]),
@@ -1384,6 +1440,50 @@ class SqlAlchemySupportRepository:
         for support_id, other_id in rows.all():
             found.setdefault(support_id, []).append(other_id)
         return found
+
+    async def _doubles(self, session: Any, ids: Sequence[UUID]) -> dict[UUID, list[DoubleSupport]]:
+        """The supports of each one's customer at another level (:func:`_double_clause`), a
+        business group's once and not once per customer."""
+
+        found: dict[UUID, dict[tuple[Any, ...], DoubleSupport]] = {}
+        if not ids:
+            return {}
+        other = aliased(SupplierSupportModel)
+        rows = await session.execute(
+            select(S.id, other)
+            .select_from(S)
+            .join(other, _double_clause(other, _today()))
+            .where(S.id.in_(ids))
+            .order_by(other.customer_nit, other.valid_from, other.id)
+        )
+        for support_id, model in rows.all():
+            data = _support(model, []).data
+            item = DoubleSupport(
+                id=model.id,
+                level=customer_level(data) or "nit",
+                **{
+                    name: getattr(data, name)
+                    for name in (
+                        "customer_nit",
+                        "customer_name",
+                        "customer_branch_id",
+                        "customer_group",
+                        "kind",
+                        "calc_method",
+                        "supplier_value",
+                        "value_unit",
+                        "valid_from",
+                        "valid_to",
+                    )
+                },
+            )
+            key: tuple[Any, ...] = (model.id,)
+            if model.group_wide:
+                # One support for the whole group: its NIT is only the copy's.
+                item = replace(item, customer_nit=None, customer_name=None)
+                key = (item.kind, item.calc_method, item.supplier_value, item.valid_from)
+            found.setdefault(support_id, {}).setdefault(key, item)
+        return {support_id: list(items.values()) for support_id, items in found.items()}
 
     async def get_by_source_key(self, source_key: str) -> Support | None:
         """The support loaded from a workbook row, if any."""

@@ -298,6 +298,13 @@ sola.
     el inicio es posterior y el apoyo ya empezó (`bulk._renews`): crea el nuevo (`to_create`) y
     vence el anterior el día antes (`to_retire`), sin `on_overlap`.
   - Volver a subir el mismo archivo encuentra la renovación por su llave: no la duplica.
+  - Una fila nueva también se compara con las filas que no cambian (`bulk._crossings`): antes no
+    se veían y el archivo podía cargar dos apoyos vigentes el mismo día.
+- **Apoyos dobles** (2026-12-22): cada apoyo de la búsqueda trae `customer_level` (`sucursal`,
+  `nit`, `grupo`), `double_count` y `doubles` (hasta 20): los de la misma referencia y proveedor
+  que su cliente tiene en otro nivel. `has_doubles` los filtra en la búsqueda, la descarga y las
+  acciones masivas. El grupo y el NIT se cruzan por el nombre del grupo (`_double_clause`), no por
+  NIT: las copias del grupo no incluyen a los clientes que ya tenían apoyo propio.
   - Las celdas de `bulk._CLEARABLE` que se vacían borran el dato. Cliente y referencia no cambian
     con el ID (`bulk._wrong_id`), y un ID en dos filas es error.
   - `GET /bulk/export` (con «Validación», para que confirme el proveedor) sigue igual.

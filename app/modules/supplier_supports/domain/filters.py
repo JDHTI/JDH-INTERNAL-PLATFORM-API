@@ -398,3 +398,6 @@ class SearchSpec:
     product_scopes: tuple[str, ...] = ()
     # Only global supports (no customer or no reference), or only the others.
     is_global: bool | None = None
+    # Only supports with another one of the same reference for the same customer at another
+    # level (business group, NIT, branch), or only the others (2026-12-22).
+    has_doubles: bool | None = None

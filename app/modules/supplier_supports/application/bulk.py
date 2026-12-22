@@ -1207,14 +1207,23 @@ class SupportBulkService:
                 index.setdefault(bucket(support.data), []).append(("stored", support, support.data))
         issues: list[RowIssue] = []
         plan: list[tuple[int, Supersede]] = []
-        for position, (action, match, data) in actions.items():
-            if action == UNCHANGED:
-                continue
-            row = accepted[position]
-            checks = action == CREATE or (
+
+        def moves(action: str, match: Support | None, data: SupportData) -> bool:
+            return action == CREATE or (
                 match is not None
                 and any(getattr(data, name) != getattr(match.data, name) for name in _SCOPE)
             )
+
+        # The rows that keep their scope and dates go first: a download brings them all, and a
+        # new row that crosses one is a double support (2026-12-22; it used to load).
+        for position, (action, match, data) in actions.items():
+            if not moves(action, match, data):
+                index.setdefault(bucket(data), []).append(("row", accepted[position].number, data))
+        for position, (action, match, data) in actions.items():
+            checks = moves(action, match, data)
+            if not checks:
+                continue
+            row = accepted[position]
             candidates = index.setdefault(bucket(data), [])
             if checks:
                 rows = [

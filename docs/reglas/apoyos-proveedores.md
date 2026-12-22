@@ -630,6 +630,9 @@ cambia cuando hay un apoyo.
     Bodega borra ese dato. En los demás archivos una celda vacía conserva lo guardado.
   - El ID no cambia de cliente ni de referencia, y no puede ir en dos filas: las dos cosas son
     error. Para crear otro apoyo a partir de una fila copiada se borra el ID de la copia.
+  - Una fila sin ID que repite la llave de otra fila del archivo es «Fila repetida», y una del
+    mismo cliente y referencia con vigencias que se cruzan con las de otra fila es «Se cruza con
+    la fila N». Ninguna de las dos se carga: el archivo no crea apoyos dobles.
   - Un apoyo de grupo empresarial sigue siendo del grupo cuando se renueva, y uno en revisión
     sigue en revisión.
   - Quitar una fila del archivo no vence el apoyo, salvo que se active «Vencer los apoyos que ya
@@ -706,6 +709,11 @@ cambia cuando hay un apoyo.
     específico».
 - **Ejemplo:** una referencia con un apoyo del grupo y otro del NIT del cliente: se usa el del
   NIT y el del grupo queda fuera.
+  - **Apoyos dobles** (desde el 2026-12-22): el Maestro de apoyos avisa cuando un cliente tiene la
+    misma referencia del mismo proveedor apoyada en dos niveles a la vez (grupo empresarial y NIT,
+    o NIT y sucursal), con vigencias que coinciden algún día de hoy en adelante. Dice cuáles son y
+    en qué nivel está cada uno, y se pueden filtrar. Solo informa: sigue ganando el más
+    específico.
 - **Desde:** 2026-11-24.
 
 ## Qué apoyo gana cuando hay varios {#apoyo-prioridad}
