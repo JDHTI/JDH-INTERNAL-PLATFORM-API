@@ -44,6 +44,7 @@ _CRITERIA = (
     "needs_review",
     "has_issues",
     "has_conflicts",
+    "has_doubles",
     "has_attachments",
     "customer_scopes",
     "product_scopes",

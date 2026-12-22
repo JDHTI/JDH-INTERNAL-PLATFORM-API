@@ -249,6 +249,41 @@ class SupportCost:
     computed_at: datetime | None = None
 
 
+# How specific a support is about its customer (the hierarchy of the rules: the most specific
+# one replaces the others for that customer).
+LEVEL_BRANCH, LEVEL_NIT, LEVEL_GROUP = "sucursal", "nit", "grupo"
+
+
+def customer_level(data: SupportData) -> str | None:
+    """``sucursal``, ``nit`` or ``grupo``; ``None`` for a support without a customer."""
+
+    if data.group_wide or (data.customer_group and not data.customer_nit):
+        return LEVEL_GROUP
+    if not data.customer_nit:
+        return None
+    return LEVEL_BRANCH if data.customer_branch_id else LEVEL_NIT
+
+
+@dataclass(frozen=True)
+class DoubleSupport:
+    """Another support of the same reference for the same customer at another level of the
+    hierarchy (its business group and its NIT, 2026-12-22). Only informs: the most specific one
+    already applies."""
+
+    id: UUID
+    level: str
+    customer_nit: str | None
+    customer_name: str | None
+    customer_branch_id: str | None
+    customer_group: str | None
+    kind: str
+    calc_method: str
+    supplier_value: Decimal | None
+    value_unit: str | None
+    valid_from: date | None
+    valid_to: date | None
+
+
 @dataclass(frozen=True)
 class SupportRow:
     """A stored support with the names joined from the masters."""
@@ -259,6 +294,7 @@ class SupportRow:
     product_description: str | None = None
     product_brand: str | None = None
     conflicts: tuple[UUID, ...] = ()
+    doubles: tuple[DoubleSupport, ...] = ()
     attachment_count: int = 0
     dwh_cost: SupportCost | None = None
     # The product's optimal margins by list in the margin master (``margin_list``...).
@@ -307,6 +343,7 @@ class SupportView:
     has_conflicts: bool
     derived: Derived
     conflicts: tuple[UUID, ...] = ()
+    doubles: tuple[DoubleSupport, ...] = ()
     attachment_count: int = 0
     dwh_cost: SupportCost | None = None
     # The support's group, else the customer's in the master; and the margin list it uses.
