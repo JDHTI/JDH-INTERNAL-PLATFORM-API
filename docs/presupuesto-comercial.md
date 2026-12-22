@@ -48,7 +48,7 @@ Comprobadas contra la plantilla de BI de septiembre de 2026 (piloto en el DWH, 2
 - **De quién es una venta:** del **vendedor actual** de la sucursal del cliente (`consumo.clientes.cod_vendedor`, copiado a diario a `customers.salesperson_code`). El equipo, la regional y la unidad de negocio salen del maestro de vendedores (`consumo.vendedores`).
   - La venta de un cliente sin vendedor, o que no está en el maestro de clientes, va a «Sin vendedor asignado». Se muestra aparte, nunca se esconde.
 - **Mes abierto:** se recalcula con la asignación de hoy, también sus comparaciones. Así compara igual con igual.
-- **Cierre:** solo un mes terminado y con sus ventas copiadas. Congela la foto:
+- **Cierre:** solo un mes terminado y con sus ventas copiadas; desde el 2026-12-21, también con el detalle de los 5 meses de sus cortes, porque el cierre congela [Seguimiento de ventas](seguimiento-ventas.md). Congela la foto:
   - cada fila, con sus tres cortes y su presupuesto;
   - el equipo, la regional y la unidad de cada vendedor;
   - la asignación cliente → vendedor de cada sucursal que vendió ese mes, con su venta.
@@ -85,7 +85,9 @@ Comprobadas contra la plantilla de BI de septiembre de 2026 (piloto en el DWH, 2
 ## Ventas copiadas del DWH
 
 La vista nunca espera al DWH: lee tablas propias.
-- `sales_month_customers` guarda la venta, el costo y las líneas por mes y sucursal.
+- `sales_month_customers` guarda la venta, el costo y las líneas por mes y sucursal. Desde el 2026-12-21 es la
+  suma de `sales_month_lines`, el detalle por referencia y C.O. de
+  [Seguimiento de ventas](seguimiento-ventas.md) (migración 0136).
 - `sales_month_loads` dice qué meses se copiaron y cuándo.
 - `sales_reps` es la copia del maestro de vendedores.
 
