@@ -3068,9 +3068,9 @@ class QuotationService:
         warnings and list action; ``customer_branch_id`` quotes one branch) and its lines are
         priced again for it, like a refresh of one that started empty: the added SKUs are
         revalidated with the customer's last sale of each (2026-12-22), the advisor's prices,
-        quantities and local products stay, and a center chosen by hand stays. It is no longer temporary. A restricted
-        person assigns only a customer of their portfolio, and its rebuilds read that
-        portfolio from then on.
+        quantities and local products stay, and a center chosen by hand stays. It is no longer
+        temporary. A restricted person assigns only a customer of their portfolio, and its
+        rebuilds read that portfolio from then on.
 
         Raises:
             InvalidInputError: Not a temporary customer's quotation, no NIT, or the branches
