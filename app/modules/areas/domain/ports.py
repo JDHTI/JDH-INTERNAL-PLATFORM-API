@@ -128,8 +128,10 @@ class AreaRepository(Protocol):
         action: str | None,
         offset: int,
         limit: int,
+        actions: Iterable[str] | None = None,
     ) -> tuple[list[PermissionEvent], int]:
-        """A page of the permissions log, newest first, and the total."""
+        """A page of the permissions log, newest first, and the total (``actions``: only
+        those kinds of change)."""
         ...
 
     async def list_areas(self) -> list[Area]:

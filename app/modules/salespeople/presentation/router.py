@@ -16,6 +16,7 @@ from fastapi import APIRouter, Depends, Query, status
 from pydantic import BaseModel, EmailStr, Field
 
 from app.app_container import ApplicationContainer
+from app.modules.customer_delegations.application.scope import DelegatedSalesScope
 from app.modules.identity.domain.principal import Principal
 from app.modules.identity.presentation.principal import get_current_principal
 from app.modules.salespeople.application.service import SalesScopeService
@@ -24,6 +25,8 @@ from app.modules.salespeople.domain.entities import SalespersonLink
 router = APIRouter()
 _principal = Depends(get_current_principal)
 _service = Depends(Provide[ApplicationContainer.v1_container.sales_scope_service])
+# The quoter's scope, with the delegations (Delegación de clientes, 2026-12-21).
+_quoter_scope = Depends(Provide[ApplicationContainer.v1_container.delegated_sales_scope])
 
 Kind = Literal["seller", "supervisor"]
 
@@ -36,6 +39,8 @@ class ScopeResponse(BaseModel):
     supervisor_codes: list[str]
     # Seller codes whose customers the caller works on; ``null`` means every customer.
     codes: list[str] | None
+    # The salespeople delegated to the caller today (Delegación de clientes, 2026-12-21).
+    delegated_codes: list[str] = []
 
 
 class LinkResponse(BaseModel):
@@ -108,9 +113,10 @@ def _link(link: SalespersonLink) -> LinkResponse:
 @router.get("/me", response_model=ScopeResponse, summary="The caller's sales scope")
 @inject
 async def my_scope(
-    principal: Principal = _principal, service: SalesScopeService = _service
+    principal: Principal = _principal, service: DelegatedSalesScope = _quoter_scope
 ) -> ScopeResponse:
-    """Alcance comercial de quien llama: qué clientes y cotizaciones ve."""
+    """Alcance comercial de quien llama en el cotizador: qué clientes y cotizaciones ve, con
+    los vendedores que tiene delegados."""
 
     scope = await service.scope_for(principal)
     return ScopeResponse(
@@ -118,6 +124,7 @@ async def my_scope(
         seller_codes=list(scope.seller_codes),
         supervisor_codes=list(scope.supervisor_codes),
         codes=None if scope.codes is None else list(scope.codes),
+        delegated_codes=[code for code, _ in scope.delegated],
     )
 
 

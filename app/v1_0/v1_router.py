@@ -17,6 +17,9 @@ from app.modules.consumption.presentation.router import router as consumption_ro
 from app.modules.cost_settings.presentation.router import router as cost_settings_router
 from app.modules.costs.presentation.increases_router import router as cost_increases_router
 from app.modules.costs.presentation.router import router as costs_router
+from app.modules.customer_delegations.presentation.router import (
+    router as customer_delegations_router,
+)
 from app.modules.directory.presentation.admin_router import router as directory_admin_router
 from app.modules.directory.presentation.router import router as directory_router
 from app.modules.documents.presentation.router import area_router as area_documents_router
@@ -100,6 +103,9 @@ v1_router.include_router(permissions_router, prefix="/permissions", tags=["permi
 v1_router.include_router(salespeople_router, prefix="/salespeople", tags=["salespeople"])
 v1_router.include_router(
     commercial_view_router, prefix="/commercial-view", tags=["commercial-view"]
+)
+v1_router.include_router(
+    customer_delegations_router, prefix="/customer-delegations", tags=["customer-delegations"]
 )
 v1_router.include_router(territory_router, prefix="/territory", tags=["territory"])
 v1_router.include_router(territory_zones_router, prefix="/territory", tags=["territory"])

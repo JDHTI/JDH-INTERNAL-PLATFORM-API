@@ -107,6 +107,16 @@ TEMPLATE_MAX_BYTES = 10 * 1024 * 1024
 _SEPARATORS = re.compile(r"[\s,;|]+")
 # A number cell copied from Excel may come as ``26278.0``.
 _EXCEL_INTEGER = re.compile(r"^(\d+)\.0+$")
+
+
+def _sellers_of(branches: Sequence[Branch]) -> tuple[str, ...]:
+    """The salesperson codes of these branches, sorted."""
+
+    return tuple(
+        sorted({item.salesperson_code.strip() for item in branches if item.salesperson_code})
+    )
+
+
 _LIST_ID = re.compile(r"^[A-Z0-9]{1,3}$")
 _LIST_NAME_LENGTH = 40
 _QUOTER_PREFIX = "COTIZADOR"
@@ -319,6 +329,17 @@ class Permissions:
     # What ``mine=false`` lists: ``all`` (validators, moderators, Comercial's directors),
     # ``assigned`` (a coordinator's sellers or the call center's members) or ``None``.
     team_scope: str | None = None
+    # The salespeople delegated to the caller today (Delegación de clientes, 2026-12-21).
+    delegated_sellers: tuple[DelegatedSellerInfo, ...] = ()
+
+
+@dataclass(frozen=True)
+class DelegatedSellerInfo:
+    """A salesperson delegated to the caller and their last day."""
+
+    code: str
+    name: str
+    valid_until: date
 
 
 @dataclass(frozen=True)
@@ -631,26 +652,68 @@ class QuotationService:
         """Whether the caller may change the quotation, whatever its status: its creator, its
         validators, the coordinator of the seller who created it (2026-12-10) and, on the
         main lists, whoever manages them. Those who only see it (a quotation of a team
-        customer made by someone else, a director, the call center's leader) never do."""
+        customer made by someone else, a director, the call center's leader) never do.
 
-        if quotation.created_by_id == principal.access_user_id or await self.can_validate(
-            principal, quotation.kind
-        ):
+        Made by delegation (2026-12-21): the holder of its salesperson and the holder's
+        coordinator edit it; its creator, only while one of its salespeople is still delegated
+        to them (afterwards they only read it).
+        """
+
+        if await self.can_validate(principal, quotation.kind):
             return True
-        if quotation.kind == vocabulary.QUOTATION:
-            scope = await self._scope(principal)
-            if self._team_made(scope, quotation) or self._made_in_view(principal, scope, quotation):
-                return True
-        # The main lists are one shared board: whoever manages the module edits every list.
-        return quotation.kind == vocabulary.MAIN_LIST and await self.can_manage(
-            principal, quotation.kind
+        if quotation.kind == vocabulary.MAIN_LIST:
+            # The main lists are one shared board: whoever manages the module edits every list.
+            return quotation.created_by_id == principal.access_user_id or await self.can_manage(
+                principal, quotation.kind
+            )
+        scope = await self._scope(principal, quotation.kind)
+        if quotation.created_by_id == principal.access_user_id:
+            return not self._delegation_over(scope, quotation)
+        if self._holds(scope, quotation):
+            return True
+        return quotation.kind == vocabulary.QUOTATION and (
+            self._team_made(scope, quotation) or self._made_in_view(principal, scope, quotation)
         )
 
     async def _require_owner_or_validator(
         self, principal: Principal, quotation: Quotation, action: str
     ) -> None:
-        if not await self.can_edit(principal, quotation):
-            raise ForbiddenError(f"Solo quien creó {self._noun(quotation.kind)} puede {action}")
+        if await self.can_edit(principal, quotation):
+            return
+        reason = await self.read_only_reason(principal, quotation, editable=False)
+        if reason is not None:
+            raise ForbiddenError(reason)
+        raise ForbiddenError(f"Solo quien creó {self._noun(quotation.kind)} puede {action}")
+
+    async def read_only_reason(
+        self, principal: Principal, quotation: Quotation, *, editable: bool | None = None
+    ) -> str | None:
+        """Why its creator may no longer change a quotation made by delegation: «La delegación
+        terminó: la cotización pasó a {titular}» (2026-12-21). ``None`` in any other case.
+
+        Args:
+            principal (Principal): The caller.
+            quotation (Quotation): The quotation.
+            editable (bool | None): :meth:`can_edit` when already known.
+
+        Returns:
+            str | None: The reason, or ``None``.
+        """
+
+        if (
+            not quotation.delegated_seller_codes
+            or quotation.created_by_id != principal.access_user_id
+        ):
+            return None
+        if editable is None:
+            editable = await self.can_edit(principal, quotation)
+        if editable:
+            return None
+        holders = ", ".join(
+            f"{name} ({code})" if name != code else code
+            for code, name in await self.delegated_from(quotation) or []
+        )
+        return f"La delegación terminó: {self._noun(quotation.kind)} pasó a {holders}"
 
     async def _require_manager(
         self, principal: Principal, kind: str = vocabulary.QUOTATION
@@ -758,6 +821,9 @@ class QuotationService:
             await self.can_see_rules(principal),
             can_see_team=team_scope is not None,
             team_scope=team_scope,
+            delegated_sellers=tuple(await self.delegated_sellers(principal))
+            if kind in (vocabulary.QUOTATION, vocabulary.LIST_UPDATE)
+            else (),
         )
 
     async def can_see_rules(self, principal: Principal) -> bool:
@@ -815,10 +881,152 @@ class QuotationService:
 
     # ------------------------------------------------------------ sales scope
 
-    async def _scope(self, principal: Principal) -> SalesScope | None:
-        """The caller's sales scope; ``None`` when no resolver is wired (everything)."""
+    async def _scope(
+        self, principal: Principal, kind: str = vocabulary.QUOTATION
+    ) -> SalesScope | None:
+        """The caller's sales scope; ``None`` when no resolver is wired (everything).
 
-        return await self.sales.scope_for(principal) if self.sales is not None else None
+        A list update takes the scope's ``list_scope`` when it has one (Delegación de clientes,
+        2026-12-21): a classification ``all`` gives every customer only in the quoter.
+        """
+
+        if self.sales is None:
+            return None
+        scope = await self.sales.scope_for(principal)
+        if kind == vocabulary.LIST_UPDATE and getattr(scope, "list_scope", None) is not None:
+            return scope.list_scope  # type: ignore[union-attr]
+        return scope
+
+    @staticmethod
+    def _base_codes(scope: SalesScope | None) -> tuple[str, ...]:
+        """The person's own codes and their team's, never the delegated ones: a delegated
+        salesperson never gives a coordinator's powers (2026-12-21)."""
+
+        if scope is None or scope.codes is None:
+            return ()
+        delegated = set(getattr(scope, "delegated_codes", ()) or ())
+        return tuple(code for code in scope.codes if code not in delegated)
+
+    # ------------------------------------------------------------ delegations (2026-12-21)
+
+    @staticmethod
+    def _ended(scope: SalesScope | None) -> dict[str, date]:
+        """The salespeople delegated to the person before and not any more, with their last
+        day: they explain a refusal."""
+
+        if scope is None:
+            return {}
+        return dict(getattr(scope, "ended_delegations", ()) or ())
+
+    def _delegated_now(self, scope: SalesScope | None) -> list[str]:
+        """The salespeople delegated to the person today, without the company's accounts
+        (``scope=delegated``)."""
+
+        if scope is None:
+            return []
+        codes = {code for code, _ in getattr(scope, "delegated", ()) or ()}
+        return sorted(codes - self.policy.internal_accounts)
+
+    @staticmethod
+    def _by_delegation(scope: SalesScope | None, sellers: Sequence[str]) -> tuple[str, ...]:
+        """The delegated codes among the salespeople of the branches a restricted person
+        quoted or updated: what makes it a quotation made by delegation."""
+
+        delegated = set(getattr(scope, "delegated_codes", ()) or ()) if scope else set()
+        return tuple(sorted(delegated & set(sellers)))
+
+    @staticmethod
+    def _outside(
+        what: str,
+        branches: Sequence[Branch],
+        ended: Mapping[str, date] | None,
+        default: str | None = None,
+    ) -> ForbiddenError:
+        """«{what} no está en tu cartera», or that the delegation of its salesperson ended,
+        and when, when that is why (2026-12-21)."""
+
+        hits = sorted(
+            (ended[code], code, item.salesperson_name or "")
+            for item in branches
+            if (code := (item.salesperson_code or "").strip()) and code in (ended or {})
+        )
+        if not hits:
+            return ForbiddenError(default or f"{what} no está en tu cartera")
+        day, code, name = hits[-1]
+        who = f"{name} ({code})" if name else code
+        return ForbiddenError(
+            f"La delegación de {who} terminó el {day:%d/%m/%Y}: {what[0].lower()}{what[1:]} "
+            "ya no está en tu cartera"
+        )
+
+    def _holds(self, scope: SalesScope | None, quotation: Quotation) -> bool:
+        """The holder of a salesperson the quotation or list update was made for by
+        delegation, or that holder's coordinator: they see and edit it."""
+
+        codes = set(quotation.delegated_seller_codes)
+        if not codes or scope is None:
+            return False
+        if codes & set(scope.seller_codes):
+            return True
+        return self._coordinates(scope) and bool(codes & set(self._base_codes(scope)))
+
+    @staticmethod
+    def _delegation_over(scope: SalesScope | None, quotation: Quotation) -> bool:
+        """Made by delegation and none of its salespeople is delegated to the caller any more:
+        the creator only reads it (it passed to the holder)."""
+
+        codes = quotation.delegated_seller_codes
+        if not codes or scope is None or scope.is_all:
+            return False
+        return not any(scope.allows(code) for code in codes)
+
+    async def _seller_names(self, codes: Sequence[str]) -> dict[str, str]:
+        """The salespeople's names, when the scope resolver knows them."""
+
+        lookup = getattr(self.sales, "seller_names", None)
+        if lookup is None or not codes:
+            return {}
+        try:
+            return dict(await lookup(list(codes)))
+        except Exception as exc:  # noqa: BLE001 - the names are a convenience
+            logger.warning("quotations: salespeople names not read: %s", exc)
+            return {}
+
+    async def delegated_from(self, quotation: Quotation) -> list[tuple[str, str]] | None:
+        """The salespeople a quotation or list update was made for by delegation, as
+        ``(code, name)``; ``None`` when it was not.
+
+        Args:
+            quotation (Quotation): The quotation.
+
+        Returns:
+            list[tuple[str, str]] | None: The salespeople.
+        """
+
+        codes = quotation.delegated_seller_codes
+        if not codes:
+            return None
+        names = await self._seller_names(codes)
+        if quotation.salesperson_code and quotation.salesperson_name:
+            names.setdefault(quotation.salesperson_code, quotation.salesperson_name)
+        return [(code, names.get(code) or code) for code in codes]
+
+    async def delegated_sellers(self, principal: Principal) -> list[DelegatedSellerInfo]:
+        """The salespeople delegated to the caller today, with their last day.
+
+        Args:
+            principal (Principal): The caller.
+
+        Returns:
+            list[DelegatedSellerInfo]: The salespeople.
+        """
+
+        scope = await self._scope(principal)
+        delegated = list(getattr(scope, "delegated", ()) or ()) if scope else []
+        names = await self._seller_names([code for code, _ in delegated])
+        return [
+            DelegatedSellerInfo(code, names.get(code) or code, until) for code, until in delegated
+        ]
 
     @staticmethod
     def _restricted(scope: SalesScope | None) -> bool:
@@ -841,11 +1049,12 @@ class QuotationService:
             return ()
         return tuple(sorted(set(scope.seller_codes) - self.policy.internal_accounts))
 
-    @staticmethod
-    def _coordinates(scope: SalesScope | None) -> bool:
-        """A coordinator: linked to SIESA supervisor codes, so the scope is their sellers'."""
+    @classmethod
+    def _coordinates(cls, scope: SalesScope | None) -> bool:
+        """A coordinator: linked to SIESA supervisor codes, so the scope is their sellers'
+        (never the delegated ones)."""
 
-        return scope is not None and scope.scope == TEAM_SCOPE and bool(scope.codes)
+        return scope is not None and scope.scope == TEAM_SCOPE and bool(cls._base_codes(scope))
 
     def _team_made(self, scope: SalesScope | None, quotation: Quotation) -> bool:
         """A customer quotation one of the coordinator's sellers created (2026-12-10), a
@@ -854,7 +1063,7 @@ class QuotationService:
         return (
             quotation.kind == vocabulary.QUOTATION
             and self._coordinates(scope)
-            and bool(set(quotation.creator_seller_codes) & set(scope.codes or ()))  # type: ignore[union-attr]
+            and bool(set(quotation.creator_seller_codes) & set(self._base_codes(scope)))
         )
 
     @staticmethod
@@ -879,10 +1088,15 @@ class QuotationService:
 
     async def _check_visible(self, principal: Principal, quotation: Quotation) -> None:
         """Outside validation, each person reaches only the quotations they created; the call
-        center's leader, also those of its members (2026-11-23)."""
+        center's leader, also those of its members (2026-11-23). What was made by delegation,
+        also the holder of its salesperson and the holder's coordinator (2026-12-21)."""
 
         if quotation.created_by_id == principal.access_user_id or await self._sees_all(
             principal, quotation.kind
+        ):
+            return
+        if quotation.delegated_seller_codes and self._holds(
+            await self._scope(principal, quotation.kind), quotation
         ):
             return
         if quotation.kind == vocabulary.QUOTATION:
@@ -896,7 +1110,10 @@ class QuotationService:
             if self._team_made(scope, quotation) or (
                 (self._coordinates(scope) or principal.view is not None)
                 and scope is not None
-                and scope.allows(quotation.salesperson_code)
+                and (
+                    scope.is_all
+                    or (quotation.salesperson_code or "").strip() in self._base_codes(scope)
+                )
             ):
                 return
             if self._made_in_view(principal, scope, quotation):
@@ -924,6 +1141,8 @@ class QuotationService:
         With a scope resolver the server decides: a salesperson or supervisor gets their
         portfolio or their team's whatever ``scope`` asks, and someone without a link gets
         none. Only a person whose scope is ``all`` chooses between ``mine`` and ``all``.
+        ``delegated`` (2026-12-21) gives only the customers of the salespeople delegated to the
+        caller today, in the quoter and in the list updates.
 
         Returns:
             tuple[CustomerPage, bool]: The page and whether the caller is linked to a seller.
@@ -933,13 +1152,13 @@ class QuotationService:
         if kind in vocabulary.LIST_KINDS:
             await self._require_manager(principal, kind)
             _page(page, size)
+            sales = await self._scope(principal, kind) if kind == vocabulary.LIST_UPDATE else None
+            if scope == "delegated":
+                codes = self._delegated_now(sales)
+                return await self.masters.customers(codes, q, page, size, internal=internal), False
             # A list update of a restricted person starts from their own customers
             # (2026-12-04); the rest search every customer.
-            mine = (
-                self._seller_scope(await self._scope(principal))
-                if kind == vocabulary.LIST_UPDATE
-                else None
-            )
+            mine = self._seller_scope(sales) if kind == vocabulary.LIST_UPDATE else None
             found = await self.masters.customers(
                 list(mine) if mine is not None else None, q, page, size, internal=internal
             )
@@ -947,8 +1166,16 @@ class QuotationService:
         await self._require_manager(principal)
         _page(page, size)
         sales = await self._scope(principal)
+        if scope == "delegated":
+            linked = sales is not None and bool(
+                sales.seller_codes or sales.supervisor_codes or self._delegated_now(sales)
+            )
+            codes = self._delegated_now(sales)
+            return await self.masters.customers(codes, q, page, size, internal=internal), linked
         if sales is not None:
-            linked = bool(sales.seller_codes or sales.supervisor_codes)
+            linked = bool(
+                sales.seller_codes or sales.supervisor_codes or self._delegated_now(sales)
+            )
             if sales.is_all:
                 codes = list(sales.seller_codes) if scope == "mine" else None
             else:
@@ -974,6 +1201,7 @@ class QuotationService:
         """Business groups to quote, with the same portfolio rule as :meth:`customers`: a
         salesperson or supervisor gets the groups of their customers (or their team's), and
         only a person who sees every customer chooses between ``mine`` and ``all``.
+        ``delegated`` gives the groups of the delegated salespeople's customers (2026-12-21).
 
         Returns:
             tuple[GroupPage, bool]: The page and whether the caller is linked to a seller.
@@ -982,8 +1210,13 @@ class QuotationService:
         await self._require_manager(principal)
         _page(page, size)
         sales = await self._scope(principal)
+        if scope == "delegated":
+            codes = self._delegated_now(sales)
+            return await self.masters.business_groups(codes, q, page, size), bool(codes)
         if sales is not None:
-            linked = bool(sales.seller_codes or sales.supervisor_codes)
+            linked = bool(
+                sales.seller_codes or sales.supervisor_codes or self._delegated_now(sales)
+            )
             if sales.is_all:
                 codes = list(sales.seller_codes) if scope == "mine" else None
             else:
@@ -1008,13 +1241,14 @@ class QuotationService:
         branches = await self.masters.customer_branches(nit)
         if not branches:
             raise NotFoundError(f"No se encontró el cliente con NIT {nit}")
-        mine = self._seller_scope(await self._scope(principal))
+        sales = await self._scope(principal)
+        mine = self._seller_scope(sales)
         if mine is None:
             return branches
         # A restricted person sees only their own branches of the customer (2026-12-04).
         own = [branch for branch in branches if branch.salesperson_code in mine]
         if not own:
-            raise ForbiddenError(f"El cliente {nit} no está en tu cartera")
+            raise self._outside(f"El cliente {nit}", branches, self._ended(sales))  # type: ignore[arg-type]
         return own
 
     # ------------------------------------------------------------ build
@@ -1026,6 +1260,7 @@ class QuotationService:
         branch_id: str | None = None,
         *,
         choose: bool = False,
+        ended: Mapping[str, date] | None = None,
     ) -> CustomerContext:
         """The customer as one (its branches merged), or one branch of it (``branch_id``,
         2026-11-24): then only that branch decides the list, channel, center and seller.
@@ -1037,6 +1272,7 @@ class QuotationService:
         new quotation): branches with more than one list or channel are not merged by
         majority, the person picks the branch (``elige_sucursal``); several billing centers
         keep their own rule. A refresh keeps merging, so a draft made before never fails.
+        ``ended`` (delegated codes no longer delegated, with their last day) explains a refusal.
 
         Raises:
             NotFoundError: No such customer, or no such branch.
@@ -1049,15 +1285,17 @@ class QuotationService:
             raise NotFoundError(f"No se encontró el cliente con NIT {nit}")
         visible = rules.visible_branches(branches, seller_scope, self.policy.internal_accounts)
         if seller_scope is not None and not visible:
-            raise ForbiddenError(f"El cliente {nit} no está en tu cartera")
+            raise self._outside(f"El cliente {nit}", branches, ended)
         if branch_id is not None:
             # Anyone else picks any branch, the company's own accounts included.
             pool = visible if seller_scope is not None else branches
             chosen = [item for item in pool if item.branch_id == branch_id]
             if not chosen:
                 if any(item.branch_id == branch_id for item in branches):
-                    raise ForbiddenError(
-                        f"La sucursal {branch_id} del cliente {nit} no está en tu cartera"
+                    raise self._outside(
+                        f"La sucursal {branch_id} del cliente {nit}",
+                        [item for item in branches if item.branch_id == branch_id],
+                        ended,
                     )
                 known = ", ".join(sorted({item.branch_id or "" for item in pool} - {""}))
                 raise InvalidInputError(
@@ -1086,13 +1324,17 @@ class QuotationService:
                 context,
                 seller_scope=seller_scope,
                 scope_branches=tuple(item.branch_id for item in deciding if item.branch_id),
+                scope_sellers=_sellers_of(deciding),
             )
         if context.price_list_id == vocabulary.GENERAL_PRICE_LIST:
             context = replace(context, warnings=(*context.warnings, "lista_general"))
         return context
 
     async def _group_context(
-        self, group: str, seller_scope: tuple[str, ...] | None = None
+        self,
+        group: str,
+        seller_scope: tuple[str, ...] | None = None,
+        ended: Mapping[str, date] | None = None,
     ) -> CustomerContext:
         """A business group as one customer (2026-11-19): the branches of every NIT decide
         the list, channel and center by majority (``listas_distintas`` when they differ); the
@@ -1112,7 +1354,7 @@ class QuotationService:
         branches = rules.visible_branches(every, seller_scope, self.policy.internal_accounts)
         if seller_scope is not None:
             if not branches:
-                raise ForbiddenError(f"El grupo empresarial {name} no está en tu cartera")
+                raise self._outside(f"El grupo empresarial {name}", every, ended)
             # Only the NITs where the person has a branch.
             nits = sorted({branch.nit for branch in branches if branch.nit}) or nits
         active: dict[str, int] = {}
@@ -1128,6 +1370,7 @@ class QuotationService:
             business_group=name,
             group_nits=tuple(nits),
             seller_scope=seller_scope,
+            scope_sellers=_sellers_of(branches) if seller_scope is not None else (),
         )
         if context.price_list_id == vocabulary.GENERAL_PRICE_LIST:
             context = replace(context, warnings=(*context.warnings, "lista_general"))
@@ -1604,13 +1847,15 @@ class QuotationService:
                 seeds = await self._seed_skus(context, supplier_seed, category_seed)
                 lines, snapshot = await self._build(context, window_months, seeds, history=False)
         else:
-            mine = self._seller_scope(await self._scope(principal))
+            sales = await self._scope(principal)
+            mine = self._seller_scope(sales)
+            ended = self._ended(sales)
             if group is not None:
-                context = await self._group_context(group, mine)
+                context = await self._group_context(group, mine, ended)
                 nit = context.nit
             else:
                 nit = normalize_nit(customer_nit or "")
-                context = await self._context(nit, mine, branch, choose=True)
+                context = await self._context(nit, mine, branch, choose=True, ended=ended)
             if center is not None:
                 context = replace(
                     context, billing_center_code=center.code, cost_centers=(center.code,)
@@ -1659,6 +1904,12 @@ class QuotationService:
             with_history=with_history and temporary is None,
             seller_scope=context.seller_scope,
             creator_seller_codes=self._own_codes(await self._scope(principal)),
+            # Made by delegation (2026-12-21): the delegated salespeople of its branches.
+            delegated_seller_codes=self._by_delegation(
+                await self._scope(principal), context.scope_sellers
+            )
+            if context.seller_scope is not None
+            else (),
             **fields,  # type: ignore[arg-type]
         )
         return await self.repository.create(quotation, lines)
@@ -1686,7 +1937,7 @@ class QuotationService:
             return [info for info in found if info is not None]
         lists = await self.warehouse.price_lists(text[:80])
         mine = (
-            self._seller_scope(await self._scope(principal))
+            self._seller_scope(await self._scope(principal, kind))
             if kind == vocabulary.LIST_UPDATE
             else None
         )
@@ -1925,11 +2176,13 @@ class QuotationService:
         customer_nit: str | None,
         price_list_id: str | None,
         seller_scope: tuple[str, ...] | None = None,
+        ended: Mapping[str, date] | None = None,
     ) -> tuple[PriceListInfo, str, str | None]:
         """The list a list update starts from, its source and the customer's NIT if any.
 
         A restricted person (``seller_scope``, 2026-12-04) starts from their own branches of
-        the customer: when those carry more than one list, they choose the list.
+        the customer: when those carry more than one list, they choose the list. ``ended``
+        explains a refusal by a delegation that ended (2026-12-21).
 
         Raises:
             NotFoundError: No such customer or list.
@@ -1948,11 +2201,12 @@ class QuotationService:
             if not branches:
                 raise NotFoundError(f"No se encontró el cliente con NIT {nit}")
             if seller_scope is not None:
+                every = branches
                 branches = rules.visible_branches(
                     branches, seller_scope, self.policy.internal_accounts
                 )
                 if not branches:
-                    raise ForbiddenError(f"El cliente {nit} no está en tu cartera")
+                    raise self._outside(f"El cliente {nit}", every, ended)
                 active = [item for item in branches if item.is_active] or branches
                 lists = sorted({item.price_list_id for item in active if item.price_list_id})
                 if len(lists) > 1:
@@ -1999,12 +2253,10 @@ class QuotationService:
         if kind not in vocabulary.LIST_KINDS:
             raise InvalidInputError("Tipo de actualización desconocido: lista o principal")
         await self._require_manager(principal, kind)
-        mine = (
-            self._seller_scope(await self._scope(principal))
-            if kind == vocabulary.LIST_UPDATE
-            else None
-        )
-        info, source, nit = await self._resolve_list(customer_nit, price_list_id, mine)
+        sales = await self._scope(principal, kind) if kind == vocabulary.LIST_UPDATE else None
+        mine = self._seller_scope(sales) if kind == vocabulary.LIST_UPDATE else None
+        ended = self._ended(sales)
+        info, source, nit = await self._resolve_list(customer_nit, price_list_id, mine, ended)
         self._check_list_kind(kind, info.code)
         # Its branches and its prices do not depend on each other: one wait instead of two.
         every, items = await asyncio.gather(
@@ -2013,10 +2265,16 @@ class QuotationService:
         branches = every
         if mine is not None:
             # A restricted person (2026-12-04): a list where they have a branch, never a
-            # general one; it is priced and its sales read from their branches only.
+            # general one; it is priced and its sales read from their branches only. The
+            # delegated salespeople's branches count as their own (2026-12-21).
             branches = rules.visible_branches(every, mine, self.policy.internal_accounts)
             if not branches:
-                raise ForbiddenError(f"La lista {info.code} no tiene sucursales de tu cartera")
+                raise self._outside(
+                    f"La lista {info.code}",
+                    every,
+                    ended,
+                    default=f"La lista {info.code} no tiene sucursales de tu cartera",
+                )
             customers = {item.nit for item in every if item.is_active and item.nit}
             if len(customers) > GROUP_LIST_MAX_CUSTOMERS:
                 raise ForbiddenError(
@@ -2082,6 +2340,10 @@ class QuotationService:
             kind=kind,
             source=source,
             seller_scope=mine,
+            # Made by delegation (2026-12-21): the delegated salespeople of its branches.
+            delegated_seller_codes=self._by_delegation(sales, _sellers_of(branches))
+            if mine is not None
+            else (),
             **fields,  # type: ignore[arg-type]
         )
         created = await self.repository.create(quotation, lines)
@@ -2430,7 +2692,27 @@ class QuotationService:
                 # made as them show up (2026-12-18).
                 scope = await self._scope(principal)
                 if self._coordinates(scope) or (principal.view is not None and scope is not None):
-                    visible_to = (principal.access_user_id, tuple(scope.codes or ()))  # type: ignore[union-attr]
+                    visible_to = (principal.access_user_id, self._base_codes(scope))
+        # Made by delegation (2026-12-21): the holder lists what was made for their customers,
+        # and a coordinator (``mine=false``) what was made for their team's.
+        holder: tuple[str, ...] = ()
+        if (
+            own_only
+            and team is None
+            and visible_to is None
+            and kind
+            in (
+                vocabulary.QUOTATION,
+                vocabulary.LIST_UPDATE,
+            )
+        ):
+            scope = await self._scope(principal, kind)
+            if scope is not None:
+                holder = (
+                    self._base_codes(scope)
+                    if not mine and self._coordinates(scope)
+                    else tuple(scope.seller_codes)
+                )
         return await self.repository.list(
             created_by_id=(
                 principal.access_user_id
@@ -2439,6 +2721,7 @@ class QuotationService:
             ),
             created_by_ids=team,
             visible_to=visible_to,
+            delegated_to=holder or None,
             status=status,
             customer_nit=normalize_nit(customer_nit) if customer_nit else None,
             q=q.strip() if q and q.strip() else None,
@@ -2767,8 +3050,9 @@ class QuotationService:
         if not nit:
             raise InvalidInputError("Escribe el NIT del cliente")
         branch = (customer_branch_id or "").strip() or None
-        mine = self._seller_scope(await self._scope(principal))
-        context = await self._context(nit, mine, branch, choose=True)
+        sales = await self._scope(principal)
+        mine = self._seller_scope(sales)
+        context = await self._context(nit, mine, branch, choose=True, ended=self._ended(sales))
         assigned = replace(
             quotation,
             customer_nit=nit,
@@ -2776,6 +3060,10 @@ class QuotationService:
             temporary_customer=None,
             seller_scope=mine,
             with_history=False,
+            # A customer of a delegated salesperson makes it one made by delegation.
+            delegated_seller_codes=self._by_delegation(sales, context.scope_sellers)
+            if mine is not None
+            else (),
         )
         return await self._rebuilt(principal, replace(detail, quotation=assigned), version, context)
 

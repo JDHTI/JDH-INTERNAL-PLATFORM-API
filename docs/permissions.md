@@ -67,6 +67,7 @@ desactiva en cualquier área desde el panel (ver "Módulos por área").
 | comercial | `cotizador` | cotizaciones, clientes, reglas, exportar | cotizar |
 | bi | `cotizador` | igual | validar, devolver y marcar como cargada |
 | call-center | `cotizador` | sus cotizaciones (el líder, las de todo el área); cualquier cliente | cotizar a cualquier cliente (rol «Operador call center», 2026-11-23) |
+| bi, comercial | `delegacion-clientes` | clasificaciones, personas clasificadas, sus vendedores asignados, buscador de vendedores y bitácora (`/customer-delegations`, 2026-12-21) | crear y editar clasificaciones, clasificar y desclasificar personas, asignar, extender y terminar vendedores. También lo gestiona quien tiene `comercial-director` por nombre (los directores), sin concederlo. Clasificar no da el cotizador. Ver [delegacion-clientes.md](delegacion-clientes.md) |
 | comercial (bloqueado) | `comercial-director` | — (no tiene pantalla) | director (2026-11-23): ve todas las cotizaciones de cliente, clientes y apoyos, y edita solo las suyas. Solo cuenta concedido **por nombre**; `*` no lo da. El líder y el responsable de Comercial lo tienen sin hacer nada. Un coordinador no necesita clave: el maestro comercial `consumo.supervisores` le da su equipo (`consumo.equipos`), por su correo o por un vínculo hecho en `/ti/administracion/vendedores` |
 
 **Roles de Comercial** (migración `0083_commercial_roles`, 2026-11-23):
@@ -96,6 +97,13 @@ maestro comercial, para ver Comercial como esa persona y trabajar como ella. Mie
   de permisos (`commercial_view_started`, `commercial_view_ended`). Quien deja de ser BI o
   administrador sale solo en su siguiente petición. Detalle en
   [vista-comercial.md](vista-comercial.md).
+
+**Delegación de clientes** (`/api/v1/customer-delegations`, 2026-12-21): una persona
+clasificada (supernumerario, reemplazo, asesora del call center) trabaja los clientes de los
+vendedores que se le asignen, o todos en el cotizador con una clasificación `all`. Llega al
+cotizador, a la actualización de listas y a la lectura de apoyos; **nunca al presupuesto
+comercial**, y un vendedor delegado nunca da poderes de coordinador. El titular y su coordinador
+ven y editan lo hecho por delegación. Detalle en [delegacion-clientes.md](delegacion-clientes.md).
 
 **Maestro de productos en Comercial** (migración `0108_comercial_role_grants`, 2026-12-04): los
 asesores veían el histórico de alzas con sus costos.

@@ -108,11 +108,27 @@ del cliente solo ve sus sucursales. La lista de precios nunca decide qué client
 
 Las solicitudes de apoyo no se tocan: no tienen cliente ni vendedor, siguen por quien las pide.
 
+### Delegación de clientes (2026-12-21)
+
+Un reemplazo ya no se hace moviendo el código del titular aquí: se clasifica a la persona y se
+le asignan vendedores con vigencia en Delegación de clientes (ver
+[delegacion-clientes.md](delegacion-clientes.md)). El envoltorio `DelegatedSalesScope` completa
+el alcance de esta tabla:
+
+- suma los vendedores asignados vigentes a `codes` y los deja en `delegated_codes`; `none` pasa
+  a `mine`;
+- la clasificación `all` da `all` **solo en el cotizador** (`list_scope` para las listas);
+- con una vista comercial activa, o si el alcance ya es `all`, no agrega nada.
+
+Lo reciben el cotizador (con la actualización de listas) y los apoyos. **El presupuesto
+comercial no**: sigue con `SalesScopeService`. `GET /salespeople/me` responde el alcance del
+cotizador y trae `delegated_codes`.
+
 ## Endpoints (`/salespeople`)
 
 | Método y ruta | Quién | Uso |
 | --- | --- | --- |
-| `GET /me` | autenticado | `{scope, seller_codes, supervisor_codes, codes}`; `codes` `null` es todo |
+| `GET /me` | autenticado | `{scope, seller_codes, supervisor_codes, codes, delegated_codes}`; `codes` `null` es todo; `delegated_codes`, los vendedores asignados hoy (2026-12-21) |
 | `GET /roster?kind=seller\|supervisor&q=&linked=&active_only=&page=&size=` | admin o moderador | Vendedores o supervisores con quién tiene cada código (`holder_email`, `link`) |
 | `GET /links?email=` | admin o moderador | Usuario y sus vínculos |
 | `POST /links` `{email, kind, code}` | admin | Vincula a mano. 404 si el código no está en SIESA o la persona no existe; 409 si otra persona lo tiene a mano |

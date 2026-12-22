@@ -56,6 +56,7 @@ def _header_values(quotation: Quotation) -> dict[str, Any]:
     values["cost_centers"] = list(quotation.cost_centers)
     values["excluded_skus"] = list(quotation.excluded_skus)
     values["creator_seller_codes"] = list(quotation.creator_seller_codes)
+    values["delegated_seller_codes"] = list(quotation.delegated_seller_codes) or None
     values["seller_scope"] = (
         list(quotation.seller_scope) if quotation.seller_scope is not None else None
     )
@@ -77,6 +78,7 @@ def _quotation(model: QuotationModel) -> Quotation:
     values["cost_centers"] = tuple(model.cost_centers or ())
     values["excluded_skus"] = tuple(model.excluded_skus or ())
     values["creator_seller_codes"] = tuple(model.creator_seller_codes or ())
+    values["delegated_seller_codes"] = tuple(model.delegated_seller_codes or ())
     values["seller_scope"] = tuple(model.seller_scope) if model.seller_scope is not None else None
     for name in _BY_CENTER:
         values[name] = {
@@ -229,6 +231,7 @@ class SqlAlchemyQuotationRepository:
         visible_to: tuple[UUID, Sequence[str]] | None = None,
         kind: str = QUOTATION,
         created_by_ids: Collection[UUID] | None = None,
+        delegated_to: Sequence[str] | None = None,
     ) -> QuotationPage:
         """Quotations of one kind, newest first.
 
@@ -238,8 +241,12 @@ class SqlAlchemyQuotationRepository:
                 call center's leader and its members).
             visible_to (tuple[UUID, Sequence[str]] | None): ``(user, salesperson codes)``:
                 only the ones the user created, whose customer is of those salespeople or
-                that one of those salespeople created (a coordinator's team, 2026-12-10).
-            created_by_id (UUID | None): Only the ones this user created.
+                that one of those salespeople created (a coordinator's team, 2026-12-10), or
+                made by delegation for one of them (2026-12-21).
+            created_by_id (UUID | None): Only the ones this user created, plus, with
+                ``delegated_to``, the ones made by delegation for those salespeople.
+            delegated_to (Sequence[str] | None): Salesperson codes whose holder also lists
+                what was made for them by delegation (2026-12-21).
             status (str | None): Only this status.
             customer_nit (str | None): Only this customer.
             q (str | None): NIT prefix, part of the customer's name or of the price list's
@@ -259,12 +266,20 @@ class SqlAlchemyQuotationRepository:
                     Q.created_by_id == owner,
                     Q.salesperson_code.in_(list(codes)),
                     Q.creator_seller_codes.overlap(list(codes)),
+                    Q.delegated_seller_codes.overlap(list(codes)),
                 )
                 if codes
                 else Q.created_by_id == owner
             )
         if created_by_id is not None:
-            conditions.append(Q.created_by_id == created_by_id)
+            conditions.append(
+                or_(
+                    Q.created_by_id == created_by_id,
+                    Q.delegated_seller_codes.overlap(list(delegated_to)),
+                )
+                if delegated_to
+                else Q.created_by_id == created_by_id
+            )
         if created_by_ids is not None:
             conditions.append(Q.created_by_id.in_(list(created_by_ids)))
         if status:

@@ -56,6 +56,7 @@ def test_fixed_paths_are_not_taken_for_an_id(client) -> None:
         "team_scope": None,
         "seller_linked": True,
         "seller": {"code": "0051", "name": "PEREZ ANA", "email": MANAGER},
+        "delegated_sellers": [],
     }
     # Comercial gets the operating manual; the calculation rules are BI's.
     assert client.get(f"{BASE}/rules").status_code == 403

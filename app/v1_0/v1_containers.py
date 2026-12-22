@@ -99,6 +99,11 @@ from app.modules.costs.infrastructure.increase_repository import SqlAlchemyIncre
 from app.modules.costs.infrastructure.ledger import CommercialIncreaseLedger
 from app.modules.costs.infrastructure.repository import SqlAlchemyNoveltyRepository
 from app.modules.costs.infrastructure.supplier_items import WarehouseSupplierItems
+from app.modules.customer_delegations.application.scope import DelegatedSalesScope
+from app.modules.customer_delegations.application.service import CustomerDelegationService
+from app.modules.customer_delegations.infrastructure.repository import (
+    SqlAlchemyDelegationRepository,
+)
 from app.modules.directory.application.service import DirectoryService
 from app.modules.directory.application.sync import DirectorySyncService
 from app.modules.directory.infrastructure.graph import GraphDirectoryClient
@@ -749,6 +754,56 @@ class V1Container(containers.DeclarativeContainer):
         access=area_service,
         allowed_area_slugs=providers.List(config.quotations.approver_area_slug),
     )
+    # --- Delegación de clientes (2026-12-21): classified people and delegated salespeople ---
+    customer_delegation_repository = providers.Factory(
+        SqlAlchemyDelegationRepository, database=database
+    )
+    # The sales scope with the delegations. Only the quoter (with its list updates) and the
+    # supports take it; the commercial budget keeps ``sales_scope_service``, so a delegate
+    # never sees nor fills the budget of the salesperson they cover.
+    delegated_sales_scope = providers.Factory(
+        DelegatedSalesScope,
+        base=sales_scope_service,
+        delegations=customer_delegation_repository,
+        calendar=pqrsf_calendar,
+        roster=sales_roster,
+    )
+    # The supports: a classification «all» counts only in the quoter.
+    supports_sales_scope = providers.Factory(
+        DelegatedSalesScope,
+        base=sales_scope_service,
+        delegations=customer_delegation_repository,
+        calendar=pqrsf_calendar,
+        roster=sales_roster,
+        all_level=False,
+    )
+    customer_delegation_service = providers.Factory(
+        CustomerDelegationService,
+        repository=customer_delegation_repository,
+        users=user_directory,
+        roster=sales_roster,
+        scopes=sales_scope_service,
+        access=providers.Factory(
+            PermissionPolicy, areas=area_service, area_slug=None, module="delegacion-clientes"
+        ),
+        # Comercial's directors manage it too (``comercial-director`` by name).
+        directors=commercial_director_policy,
+        # Whether a classified person quotes or updates lists (``sin_cotizador``).
+        quoter=providers.Factory(
+            AnyPermissionPolicy,
+            providers.Factory(
+                PermissionPolicy, areas=area_service, area_slug=None, module="cotizador"
+            ),
+            providers.Factory(
+                PermissionPolicy,
+                areas=area_service,
+                area_slug=None,
+                module="actualizacion-listas",
+            ),
+        ),
+        audit=area_service,
+        calendar=pqrsf_calendar,
+    )
     # --- Commercial masters (DWH mirror) and supplier supports ---
     commercial_master_repository = providers.Factory(
         SqlAlchemyCommercialMasterRepository, database=database
@@ -890,7 +945,9 @@ class V1Container(containers.DeclarativeContainer):
         masters=master_lookup,
         managers=supplier_support_manager_policy,
         calendar=pqrsf_calendar,
-        sales=sales_scope_service,
+        # With the delegations (2026-12-21): a delegate reads the supports of the customers
+        # they cover.
+        sales=supports_sales_scope,
         # The general «Mínimo apoyado por proveedor» of the Ajuste de criterios (2026-12-10).
         minimum=cost_settings_service,
         scope_options=providers.Factory(SqlAlchemyScopeOptions, database=database),
@@ -1215,7 +1272,8 @@ class V1Container(containers.DeclarativeContainer):
         QuotationService,
         sales_backfill=quotation_sales_backfill,
         support_requests=internal_support_request_links,
-        sales=sales_scope_service,
+        # With the delegations (2026-12-21): classified people and delegated salespeople.
+        sales=delegated_sales_scope,
         repository=quotation_repository,
         warehouse=quotation_warehouse_source,
         masters=quotation_master_source,
