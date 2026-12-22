@@ -61,6 +61,8 @@ class RosterEntry:
     is_active: bool = True
     # The team's name (``vendedores.equipo``, ``equipos.nombre``).
     team: str | None = None
+    # The salesperson's regional (``vendedores.regional``).
+    regional: str | None = None
 
 
 @dataclass(frozen=True)

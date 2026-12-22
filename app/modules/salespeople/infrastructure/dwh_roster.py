@@ -121,6 +121,7 @@ class WarehouseSalesRoster:
             supervisor_code=_text(row["coordinator"]),
             is_active=row["estado"] == "A",
             team=_text(row["equipo"]),
+            regional=_text(_value(row, "regional")),
         )
 
     def _sellers_query(self, where: str = "", several: bool = False) -> str:
@@ -140,7 +141,8 @@ class WarehouseSalesRoster:
                 f' WHERE e."nombre" = v."equipo" AND {_COORDINATOR}) AS coordinator'
             )
         return (
-            f'SELECT v."codigo", v."nombre", v."correo", v."estado", v."equipo",{coordinator}'
+            f'SELECT v."codigo", v."nombre", v."correo", v."estado", v."equipo",'
+            f' v."regional",{coordinator}'
             f' FROM {self.view} v {where} ORDER BY v."codigo"'
         )
 

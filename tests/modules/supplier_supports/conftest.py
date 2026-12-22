@@ -427,6 +427,9 @@ class FakeSupportRepository:
             if code in codes
         )
 
+    async def seller_codes(self) -> set[str]:
+        return set(self.salespeople.values())
+
     async def customers_of(self, nits, salesperson_codes) -> set[str]:
         return {nit for nit in nits if self._sellers_of(nit) & set(salesperson_codes)}
 

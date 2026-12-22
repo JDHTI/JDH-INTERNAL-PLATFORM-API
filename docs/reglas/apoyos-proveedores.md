@@ -604,6 +604,10 @@ cambia cuando hay un apoyo.
     plantilla completa todos los apoyos que muestran sus filtros (todas las páginas, hasta 20.000),
     para corregirlos y volver a subirlos, con la columna ID apoyo (ver
     [Editar los apoyos con la plantilla](apoyos-proveedores.md#apoyo-edicion-masiva)).
+  - **Filtros por vendedor** (desde el 2026-12-22): el Maestro de apoyos se filtra por la regional
+    y el equipo del vendedor, o por un vendedor. Salen los apoyos de los clientes que hoy tiene
+    asignados: por su NIT, su sucursal o su grupo empresarial. Un apoyo sin cliente no sale. Si un
+    NIT tiene sucursales de varios vendedores, su apoyo sale con todos ellos.
 - **Desde:** 2026-11-17. Decisión de BI: reglas de apoyos v2 (bodegas promocionales). Los apoyos
   de grupo valen para todo el grupo desde el 2026-11-20. La regional, el canal, la unidad de
   negocio y la bodega son parte de la llave de la carga masiva desde el 2026-12-16.

@@ -300,6 +300,11 @@ sola.
   - Volver a subir el mismo archivo encuentra la renovación por su llave: no la duplica.
   - Una fila nueva también se compara con las filas que no cambian (`bulk._crossings`): antes no
     se veían y el archivo podía cargar dos apoyos vigentes el mismo día.
+- **Filtros por vendedor** (2026-12-22): `GET /supplier-supports/salespeople` lista los vendedores
+  con clientes activos (código, nombre, equipo, regional; `consumo.vendedores`), solo los propios
+  para quien no ve todos los apoyos. `seller_codes` filtra por ellos en la búsqueda, los
+  conteos, la descarga y las acciones masivas (`_of_sellers`). La regional y el equipo los
+  resuelve la pantalla a códigos.
 - **Apoyos dobles** (2026-12-22): cada apoyo de la búsqueda trae `customer_level` (`sucursal`,
   `nit`, `grupo`), `double_count` y `doubles` (hasta 20): los de la misma referencia y proveedor
   que su cliente tiene en otro nivel. `has_doubles` los filtra en la búsqueda, la descarga y las

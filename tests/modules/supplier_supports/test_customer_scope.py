@@ -9,7 +9,7 @@ from uuid import uuid4
 import pytest
 
 from app.core.errors import NotFoundError
-from app.modules.salespeople.domain.entities import EVERYTHING, NOTHING, SalesScope
+from app.modules.salespeople.domain.entities import EVERYTHING, NOTHING, RosterEntry, SalesScope
 from app.modules.supplier_supports.application.service import SupplierSupportService
 from app.modules.supplier_supports.domain.entities import SupportData
 from tests.modules.supplier_supports.conftest import FakeManagers, FixedCalendar, person
@@ -154,3 +154,37 @@ async def test_a_branch_support_is_only_for_that_branchs_seller(scoped, repo) ->
     with pytest.raises(NotFoundError):
         await scoped.get(theirs.id, SELLER)
     assert (await scoped.get(whole.id, SELLER)).support.id == whole.id
+
+
+class FakeSalesforce:
+    async def sellers(self):
+        return [
+            RosterEntry("seller", "0099", "ZULUAGA EVA", team="Equipo B", regional="CENTRO"),
+            RosterEntry("seller", "0051", "ARIAS LUZ", team="Equipo A", regional="ANTIOQUIA"),
+            RosterEntry("seller", "0777", "SIN CLIENTES", regional="VARIOS"),
+        ]
+
+
+async def test_the_filters_offer_the_salespeople_with_customers(scoped, repo) -> None:
+    # 2026-12-22: each with their regional and team; a salesperson only finds themselves.
+    scoped.salesforce = FakeSalesforce()
+    repo.salespeople = {"800116299": "0051", "900999999": "0099"}
+
+    everyone = await scoped.salespeople(BI)
+
+    assert [(item.code, item.team, item.regional) for item in everyone] == [
+        ("0051", "Equipo A", "ANTIOQUIA"),
+        ("0099", "Equipo B", "CENTRO"),
+    ]
+    assert [item.code for item in await scoped.salespeople(SELLER)] == ["0051"]
+    assert await scoped.salespeople(NOBODY) == []
+
+
+async def test_the_search_takes_the_salespeople_picked(scoped, repo) -> None:
+    await scoped.search(BI, seller_codes=[" 0051 ", "0051", "0099"])
+    assert repo.last_search.seller_codes == ("0051", "0099")
+    # None is no filter; an empty list matches nothing, it never means everybody.
+    await scoped.search(BI, seller_codes=[])
+    assert repo.last_search.seller_codes == ()
+    await scoped.search(BI)
+    assert repo.last_search.seller_codes is None
