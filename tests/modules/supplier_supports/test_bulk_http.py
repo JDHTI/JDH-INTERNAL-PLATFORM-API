@@ -82,7 +82,7 @@ def upload(client, content=FILE, name="apoyos.csv", **params):
     return client.post(
         f"{BASE}/bulk",
         params={"supplier_code": "233", **params},
-        files={"file": (name, content.encode(), "text/csv")},
+        files={"file": (name, content.encode() if isinstance(content, str) else content)},
     )
 
 
@@ -203,6 +203,25 @@ def test_template_is_a_workbook_that_follows_the_profile(client) -> None:
         "Instrucciones",
         "Valores",
     ]
+
+
+def test_the_template_comes_with_the_current_supports_and_goes_back(client) -> None:
+    params = {"supplier_code": "233", "apply": "true", "confirm_global": "true"}
+    assert upload(client, **params).json()["applied"] is True
+
+    filled = client.get(
+        f"{BASE}/bulk/template", params={"supplier_code": "233", "include_supports": "true"}
+    )
+
+    assert filled.status_code == 200
+    assert 'filename="apoyos-233.xlsx"' in filled.headers["content-disposition"]
+    sheet = openpyxl.load_workbook(io.BytesIO(filled.content))["Apoyos"]
+    assert sheet.max_row == 3
+    assert [cell.value for cell in sheet[1]][-1] == "ID apoyo"
+    back = upload(client, content=filled.content, name="apoyos.xlsx", supplier_code="233").json()
+    assert back["errors"] == [] and back["unchanged"] == 2
+    alone = client.get(f"{BASE}/bulk/template", params={"include_supports": "true"})
+    assert alone.status_code in (400, 422) and "proveedor" in alone.text
 
 
 def test_profile_lifecycle(client) -> None:

@@ -331,7 +331,7 @@ async def test_template_follows_the_profile_layout(profiles, manager) -> None:
         # The price of a «Precio mínimo autorizado» (2026-12-17).
         "Precio mínimo autorizado JDH",
         # The guaranteed margin is the «Valor apoyo» since 2026-12-10.
-        "Margen mínimo garantizado proveedor",
+        "Margen mínimo camarón",
         "Fecha Inicio",
         "Fecha Fin",
         "NIT Cliente",
@@ -340,7 +340,7 @@ async def test_template_follows_the_profile_layout(profiles, manager) -> None:
         "Grupo Empresarial",
         "SKU JDH",
         "SKU Proveedor",
-        "Regional",
+        "C.O.",
         "Unidad Negocio",
         "Canal",
         "Bodega",

@@ -6,6 +6,7 @@ read as a support id.
 
 from __future__ import annotations
 
+import asyncio
 import json
 from datetime import date, datetime
 from decimal import Decimal
@@ -220,17 +221,40 @@ async def bulk_template(
         default=False,
         description="The business-group upload: Grupo Empresarial instead of the customer",
     ),
-    _: Principal = _principal,
+    include_supports: bool = Query(
+        default=False,
+        description="Fill it with the supplier's supports in force or programmed, each with its "
+        "«ID apoyo», to edit and upload again (needs supplier_code; managers only)",
+    ),
+    principal: Principal = _principal,
     service: SupportBulkService = _service,
 ) -> Response:
-    """The bulk file as an ``.xlsx``: columns to fill (Clase, Tipo and Unidad as dropdowns,
-    dates checked), instructions and the valid values."""
+    """The bulk file as an ``.xlsx``: columns to fill (Clase, Tipo, Unidad, C.O., Unidad Negocio
+    and Canal as dropdowns, dates checked), instructions and the valid values.
 
-    profile = await service.template_profile(supplier_code)
+    With ``include_supports`` the general layout comes filled (``full``, ``groups`` and the
+    supplier's profile do not apply). Uploaded back with ``POST /bulk``, a row updates the
+    support of its ID; a later start date creates a new one and expires the previous the day
+    before."""
+
+    options = await service.supports.scope_choices()
+    if include_supports:
+        if not supplier_code or not supplier_code.strip():
+            raise InvalidInputError("Elige el proveedor para descargar sus apoyos actuales")
+        rows = await service.current_rows(principal, supplier_code)
+        # Thousands of rows take seconds to write: in a thread, so the API keeps answering.
+        content = await asyncio.to_thread(
+            template_workbook, None, rows=rows, with_ids=True, scope_options=options
+        )
+        name = f"apoyos-{supplier_code.strip()}.xlsx"
+    else:
+        profile = await service.template_profile(supplier_code)
+        content = template_workbook(profile, full, groups=groups, scope_options=options)
+        name = "carga-apoyos.xlsx"
     return Response(
-        content=template_workbook(profile, full, groups=groups),
+        content=content,
         media_type=_XLSX,
-        headers={"Content-Disposition": 'attachment; filename="carga-apoyos.xlsx"'},
+        headers={"Content-Disposition": f'attachment; filename="{name}"'},
     )
 
 
@@ -277,13 +301,16 @@ async def bulk_export_search(
     customers; paging and sorting ignored), in the full load template without «Validación»,
     to fix and upload again with ``POST /bulk``. Up to 20.000 supports. Managers only.
 
-    A row keeps its key (supplier, customer, SKU, regional, channel, unit, warehouse and start
-    date): changing other columns updates the support; changing the start date makes another
-    one, so the old one is closed or voided with ``on_overlap``."""
+    Each row carries its «ID apoyo» (2026-12-22): changing other columns updates the support; a
+    later start date creates a new one and expires the previous the day before."""
 
     rows = await service.export_filtered(principal, body.model_dump())
+    options = await service.supports.scope_choices()
+    content = await asyncio.to_thread(
+        template_workbook, None, True, rows=rows, with_ids=True, scope_options=options
+    )
     return Response(
-        content=template_workbook(None, True, rows=rows),
+        content=content,
         media_type=_XLSX,
         headers={"Content-Disposition": 'attachment; filename="apoyos-filtrados.xlsx"'},
     )

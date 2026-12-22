@@ -57,7 +57,7 @@ negocio.
 | `umbral_variacion_listas` | Umbral de variación de listas (2026-12-11): variación mínima del precio actual para que una fila de Listas principales salga en «sube» o «baja» (fracción: 0,01 = 1 %) | 0,01 | 0 a 0,1 |
 
 - **Mínimo apoyado por proveedor** (BI, 2026-12-10): fija el precio apoyado de un % Margen
-  Garantizado sin «Margen mínimo garantizado proveedor» propio. Es su margen mínimo en
+  Garantizado sin «Margen mínimo camarón» propio. Es su margen mínimo en
   cotización, liberación de pedidos y actualización de listas. El apoyo que trae su propio
   mínimo (puede ser negativo) usa el suyo.
   - Se lee en vivo, cacheado 30 s. Un cambio llega a todos los apoyos sin mínimo propio en la

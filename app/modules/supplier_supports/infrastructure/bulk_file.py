@@ -212,6 +212,16 @@ _EXPORT_ONLY = ("notes", "promo_warehouses")
 # The «Validación» column the bulk load reads (``application.bulk.VALIDATION``).
 VALIDATION = "validation"
 VALIDATION_HEADER = "Validación"
+# The support behind each row of a download (``application.bulk.SUPPORT_ID``, 2026-12-22): it
+# comes back with the file, so a row is told whatever its dates say. Always the last column.
+SUPPORT_ID = "support_id"
+SUPPORT_ID_HEADER = "ID apoyo"
+_SUPPORT_ID_NOTE = (
+    "Identifica el apoyo al volver a subir el archivo: no lo cambies. Vacío = apoyo nuevo; si "
+    "copias una fila para crear otro, borra el ID de la copia."
+)
+# The scope columns take their list from the customers master.
+_SCOPE_LISTS = ("regionals", "business_units", "channels")
 _UNIT_LABELS = {"unidad": "Unidad", "caja": "Caja", "kg": "Kg"}
 # The dropdowns and date checks cover the whole column (Excel's last row), and the date
 # format is the column's own style: a row typed anywhere below takes it (2026-11-19; it used
@@ -227,9 +237,7 @@ _MARGIN_RANGES = {
     "supplier_min_margin_pct": ("-0.9999", "0.9999"),
 }
 _MARGINS_LINE = (
-    "Los márgenes se escriben en puntos: 15 = 15 %, 0,5 = 0,5 %, -5 = -5 %. El Margen mínimo "
-    "garantizado proveedor es opcional, puede ser 0 o negativo y debe ser menor que el margen "
-    "garantizado óptimo (el Valor apoyo del % Margen Garantizado)."
+    "Márgenes: en puntos. 15 = 15 %, 0,5 = 0,5 %, -5 = -5 %. La celda debe mostrar el margen."
 )
 _MARGIN_NOTES = {
     "supported_margin_pct": "En puntos, entre 0 y 99,99: 15 = 15 %.",
@@ -266,9 +274,9 @@ def template_headers(
     By default the short general template, in BI's order and with nothing else (2026-11-18):
     Clase apoyo, Tipo apoyo, Valor apoyo (in a % Margen Garantizado, its guaranteed optimal
     margin: the Margen garantizado column is gone, 2026-12-10), Unidad valor, Excepción margen
-    mínimo autorizado JDH, Margen mínimo garantizado proveedor (optional), Fecha Inicio,
+    mínimo autorizado JDH, Margen mínimo camarón (optional), Fecha Inicio,
     Fecha Fin, NIT Cliente, Cliente, Sucursal, Grupo Empresarial, SKU JDH, SKU Proveedor,
-    Regional, Unidad Negocio, Canal and Bodega; costs, prices and margins come from the DWH and
+    C.O., Unidad Negocio, Canal and Bodega; costs, prices and margins come from the DWH and
     are never asked. ``validation`` (the download with data) adds
     Observaciones, the reason of a «Validación» No. ``full`` adds every field. ``groups`` is
     the business-group upload: Grupo Empresarial without the customer columns. With a profile
@@ -385,26 +393,35 @@ def template_workbook(
     groups: bool = False,
     rows: Sequence[Mapping[str, Any]] = (),
     validation: bool = False,
+    with_ids: bool = False,
+    scope_options: Mapping[str, Sequence[str]] | None = None,
 ) -> bytes:
     """The bulk template as an ``.xlsx``: the sheet to fill, the instructions and the values.
 
     Clase apoyo, Tipo apoyo and Unidad valor are dropdowns, and the dates only take dates.
     ``rows`` pre-fills it (the download with data: ``field -> stored value``) and
     ``validation`` adds the «Validación» column (Sí / No) for the supplier to confirm each
-    support; the file goes back through the same bulk load.
+    support; the file goes back through the same bulk load. ``with_ids`` adds «ID apoyo» (the
+    row's ``support_id``), to edit the supports and upload them again. ``scope_options`` are the
+    values of C.O., Unidad Negocio and Canal, for their dropdowns.
     """
 
     book = openpyxl.Workbook()
     sheet = book.active
     sheet.title = TEMPLATE_SHEET
     columns = template_headers(profile, full, groups, validation)
+    if with_ids and "promo_warehouses" not in dict(columns):
+        # Without it, the load's own choice would change every support of the file.
+        columns.append(("promo_warehouses", fields.FIELDS["promo_warehouses"].label))
     defaults = profile.data.defaults if profile else {}
     required = column_requirements(columns, defaults, groups)
     headers = [header for _, header in columns]
     if validation:
         headers.append(VALIDATION_HEADER)
-    for index, header in enumerate(headers, start=1):
-        name = columns[index - 1][0] if index <= len(columns) else VALIDATION
+    if with_ids:
+        headers.append(SUPPORT_ID_HEADER)
+    names = [name for name, _ in columns] + [VALIDATION] * validation + [SUPPORT_ID] * with_ids
+    for index, (name, header) in enumerate(zip(names, headers, strict=True), start=1):
         cell = sheet.cell(row=1, column=index, value=header)
         cell.font = _HEADER_FONT
         methods = required.get(name)
@@ -420,6 +437,8 @@ def template_workbook(
         notes = [f"Obligatorio: {_requirement_text(methods)}."] if methods else []
         if name in _MARGIN_NOTES:
             notes.append(_MARGIN_NOTES[name])
+        if name == SUPPORT_ID:
+            notes.append(_SUPPORT_ID_NOTE)
         if notes:
             cell.comment = Comment("\n".join(notes), "Plataforma")
         sheet.column_dimensions[get_column_letter(index)].width = max(14, len(header) + 4)
@@ -428,75 +447,44 @@ def template_workbook(
         for index, (name, _) in enumerate(columns, start=1):
             value = _shown(name, record.get(name))
             cell = sheet.cell(row=row_number, column=index, value=value)
-            if fields.FIELDS[name].type == fields.FRACTION and value is not None:
-                cell.number_format = "0.00%"
+            if value is not None and (
+                fields.FIELDS[name].type == fields.FRACTION
+                or (
+                    name == "supplier_value" and record.get("calc_method") in fields.PERCENT_METHODS
+                )
+            ):
+                cell.number_format = _PERCENT_FORMAT
+        if with_ids and record.get(SUPPORT_ID) is not None:
+            sheet.cell(row=row_number, column=len(headers), value=str(record[SUPPORT_ID]))
 
     guide = book.create_sheet("Instrucciones")
     guide.append(["Carga masiva de apoyos"])
     guide["A1"].font = Font(bold=True, size=14)
     intro = [
-        "Una fila por apoyo. El color del encabezado dice si la columna es obligatoria (ver "
-        "los colores abajo y la columna Obligatorio de la tabla).",
-        "Llave del apoyo: proveedor + NIT cliente (y sucursal) + SKU JDH + Regional + Canal + "
-        "Unidad Negocio + Bodega + fecha inicio. Si la llave ya existe, la fila actualiza ese "
-        "apoyo; si no, lo crea. La misma referencia puede ir en varias filas con distinta "
-        "Regional o Canal: cada una es un apoyo. Una columna que no venga en el archivo "
-        "conserva el valor guardado. La fecha inicio es parte de la llave pero no es "
-        "obligatoria: vacía = desde siempre.",
-        "Desde el NIT se toman del maestro de clientes el nombre del cliente y su grupo "
-        "empresarial; la sucursal debe ser una del NIT (1 y 001 son la misma). El NIT puede "
-        "venir con o sin dígito de verificación.",
-        "Desde el SKU JDH se toman del maestro de productos el SKU Proveedor, la marca y la "
-        "unidad de empaque. Solo si la fila no trae SKU JDH, el SKU Proveedor se usa para "
-        "encontrarlo: si no corresponde a ninguno, o a varios, la fila falla.",
-        "Valor apoyo: el valor de todos los tipos, salvo el Margen mínimo autorizado y el "
-        "Precio mínimo autorizado. En el % Margen Garantizado es el margen garantizado óptimo "
-        "(18 = 18 %).",
-        "La columna Excepción margen mínimo autorizado JDH es el margen del Margen mínimo "
-        "autorizado; en los demás tipos, el margen mínimo que da el precio apoyado mínimo. La "
-        "Excepción vale en cualquier tipo, también en el % Margen Garantizado, pero no en el "
-        "Precio mínimo autorizado: precio o margen, nunca los dos (la fila falla).",
-        "Precio mínimo autorizado JDH: el precio del Tipo apoyo Precio mínimo autorizado, en "
-        "pesos y sin IVA, por la Unidad valor (Unidad o Caja; la caja se divide por la unidad "
-        "de empaque). Es el precio más bajo al que se puede vender la referencia: lleva SKU "
-        "JDH y no usa plata del proveedor. Solo va en ese tipo.",
-        "Margen mínimo garantizado proveedor: solo en el % Margen Garantizado y opcional. Es el "
-        "margen mínimo de la línea en cotización, liberación de pedidos y actualización de "
-        "listas. Vacío = el Mínimo apoyado por proveedor del Ajuste de criterios (13 % hoy).",
-        "Un archivo anterior con la columna Margen garantizado se sigue leyendo: ese margen "
-        "pasa al Valor apoyo.",
+        "Una fila por apoyo. El color del encabezado dice si la columna es obligatoria.",
+        "Al subir el archivo primero se simula: nada se guarda hasta que lo apliques.",
+        "Apoyo existente (descarga con los apoyos actuales): la columna ID apoyo lo identifica. "
+        "Cambia el valor o la Fecha Fin y se actualiza. Una celda que vacíes queda vacía.",
+        "Fecha Inicio más tarde: crea un apoyo nuevo y vence el anterior el día antes. Más "
+        "temprano, o si el apoyo aún no empieza: corrige el mismo apoyo.",
+        "Sin ID apoyo: la fila actualiza el apoyo con el mismo proveedor, cliente, SKU JDH, C.O., "
+        "Unidad Negocio, Canal, Bodega y Fecha Inicio; si no existe, lo crea.",
+        "Valor apoyo: el porcentaje o los pesos del apoyo. En el % Margen Garantizado es el "
+        "margen garantizado óptimo.",
+        "Excepción margen mínimo autorizado JDH: el margen del tipo Margen mínimo autorizado; en "
+        "los demás tipos, el margen mínimo que acepta JDH.",
+        "Precio mínimo autorizado JDH: el precio en pesos y sin IVA, solo en ese tipo y con SKU "
+        "JDH.",
+        "Margen mínimo camarón: opcional, solo en el % Margen Garantizado y menor que el Valor "
+        "apoyo. Vacío = el Mínimo apoyado por proveedor del Ajuste de criterios.",
         _MARGINS_LINE,
-        "Las columnas de margen tienen formato de porcentaje: escribe 15 y la celda muestra "
-        "15,00 %. Revisa que el porcentaje que ves sea el margen; una celda con formato de "
-        "porcentaje se lee tal como se ve.",
-        "Grupo Empresarial (sin NIT): la fila crea un apoyo por cada cliente activo del grupo.",
-        "Solo se escribe lo que se negocia: el costo, el precio lista, el margen y los nombres "
-        "salen del DWH y se calculan en la plataforma.",
-        "Clase apoyo: "
-        + "; ".join(vocabulary.KIND_LABELS[kind] for kind in vocabulary.ACTIVE_KINDS)
-        + ". Tipo apoyo: "
-        + "; ".join(_active_methods())
-        + " (listas desplegables).",
         "Unidad valor: Unidad, Caja o Kg, obligatoria en la fila que crea un apoyo (salvo el "
-        "Margen mínimo autorizado). Un valor en pesos por caja se divide por la unidad de "
-        "empaque del maestro de productos (vacía = 1). La fila que actualiza un apoyo y la "
-        "deja vacía conserva la guardada.",
-        "No se permiten dos apoyos de la misma clase, cliente, sucursal y referencia con "
-        "vigencias que se cruzan: al cargar se elige si se vence o se anula el anterior.",
-        "Validación (descarga con datos): Sí = el proveedor lo confirma (se actualiza con lo "
-        "que traiga la fila), No = se vence ayer con la observación de la fila, vacía = no se "
-        "toca.",
-        "Antes de guardar se simula: si una sola fila tiene un error no se guarda ninguna, "
-        "y el reporte dice qué corregir y en qué fila, y qué apoyos se crean, cambian, "
-        "quedan igual o ya no vienen.",
-        "Los demás porcentajes (Valor apoyo de un tipo en %) pueden escribirse como 5 %, 5 o "
-        "0,05; los márgenes no: 0,05 es 0,05 %. Los campos de alcance vacíos significan "
-        "«todos».",
-        "Fechas: las columnas de fecha ya tienen formato dd/mm/aaaa; también se lee "
-        "aaaa-mm-dd. Fecha Fin vacía, INDEFINIDO o UFN = sin fecha final.",
-        "SKU JDH, NIT y proveedor deben existir en los maestros; si no, la fila falla. El "
-        "proveedor es el que se elige al subir (o la columna Cod. Proveedor si el archivo la "
-        "trae).",
+        "Margen mínimo autorizado). Un valor por caja se divide por la unidad de empaque.",
+        "C.O., Unidad Negocio y Canal: elige de la lista, o escribe varios separados por coma. "
+        "Vacío = todos.",
+        "Grupo Empresarial sin NIT: crea un apoyo por cada cliente activo del grupo.",
+        "Fechas: dd/mm/aaaa. Fecha Inicio vacía = desde siempre; Fecha Fin vacía = sin fin.",
+        "Cliente, grupo, SKU Proveedor, costos y precios salen de los maestros.",
     ]
     if profile is not None:
         intro.insert(
@@ -546,7 +534,7 @@ def template_workbook(
     for letter, width in zip("ABCDE", (22, 26, 30, 70, 60), strict=True):
         guide.column_dimensions[letter].width = width
 
-    _add_checks(book, sheet, columns, validation, len(rows))
+    _add_checks(book, sheet, columns, validation, len(rows), scope_options or {})
     buffer = io.BytesIO()
     book.save(buffer)
     return buffer.getvalue()
@@ -579,7 +567,12 @@ def _list_values(name: str) -> list[str]:
 
 
 def _add_checks(
-    book: Any, sheet: Any, columns: Sequence[tuple[str, str]], validation: bool, filled: int
+    book: Any,
+    sheet: Any,
+    columns: Sequence[tuple[str, str]],
+    validation: bool,
+    filled: int,
+    scope_options: Mapping[str, Sequence[str]],
 ) -> None:
     """Dropdowns from the «Valores» sheet, and date and margin checks with their format on the
     whole column, so a typed date is a date and a typed margin a percentage in any row. The
@@ -588,8 +581,9 @@ def _add_checks(
 
     values = book.create_sheet("Valores")
     ranges: dict[str, str] = {}
-    for column, (name, title) in enumerate(_LISTS, start=1):
-        items = _list_values(name)
+    scopes = [(name, fields.FIELDS[name].label) for name in _SCOPE_LISTS if scope_options.get(name)]
+    for column, (name, title) in enumerate((*_LISTS, *scopes), start=1):
+        items = list(scope_options[name]) if name in _SCOPE_LISTS else _list_values(name)
         letter = get_column_letter(column)
         values.cell(row=1, column=column, value=title).font = Font(bold=True)
         values.column_dimensions[letter].width = 30
@@ -609,6 +603,11 @@ def _add_checks(
                 errorTitle="Valor no válido",
                 error="Elige un valor de la lista",
             )
+            if name in _SCOPE_LISTS:
+                # Excel's list picks one value: a warning lets several be typed.
+                check.errorStyle = "warning"
+                check.errorTitle = "No está en la lista"
+                check.error = "Elige un valor de la lista. Varios: escríbelos separados por coma."
         elif fields.FIELDS.get(name) is not None and fields.FIELDS[name].type == fields.DATE:
             sheet.column_dimensions[letter].number_format = _DATE_FORMAT
             for row in range(2, filled + 2):

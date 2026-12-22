@@ -1323,6 +1323,18 @@ class SupplierSupportService:
 
         return filters.catalog()
 
+    async def scope_choices(self) -> dict[str, list[str]]:
+        """C.O. (``regionals``), business units and channels a support may take: the active
+        customers' plus the ones a stored support already uses. Empty without the masters."""
+
+        options = await self.scope_options.scope_options() if self.scope_options else {}
+        if not options:
+            return {}
+        used = await self.repository.scope_values()
+        return {
+            name: sorted({*used.get(name, ()), *options.get(name, ())}) for name in _ARRAY_FIELDS
+        }
+
     async def catalogs(self) -> dict[str, Any]:
         """Closed vocabularies plus the scope values of the masters.
 

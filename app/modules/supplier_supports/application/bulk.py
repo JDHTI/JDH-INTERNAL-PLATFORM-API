@@ -14,7 +14,7 @@ import asyncio
 import hashlib
 from collections.abc import Callable, Collection, Mapping, Sequence
 from dataclasses import dataclass, replace
-from datetime import UTC, datetime, time, timedelta
+from datetime import UTC, date, datetime, time, timedelta
 from decimal import Decimal, InvalidOperation
 from typing import Any
 from uuid import UUID, uuid4
@@ -82,6 +82,35 @@ _KIND_LABELS = {n.fold(label): code for code, label in vocabulary.KIND_LABELS.it
 # expires it, blank leaves the row alone. Not a field of the support.
 VALIDATION = "validation"
 _VALIDATION_HEADERS = ("Validación", "Validacion proveedor", "Validado proveedor")
+# The «ID apoyo» column of a download to edit (2026-12-22): the stored support the row is, so
+# its dates can change. Not a field of the support.
+SUPPORT_ID = "support_id"
+_SUPPORT_ID_HEADERS = ("ID apoyo", "Id del apoyo")
+# What an ID never changes: whose support it is and for which reference.
+_IDENTITY = frozenset(
+    {
+        "customer_nit",
+        "customer_name",
+        "customer_branch_id",
+        "customer_group",
+        "product_sku",
+        "supplier_sku",
+        "brand",
+    }
+)
+# A row with an ID comes from a download, which shows all the support holds: emptying one of
+# these cells clears it. In any other file a blank cell keeps what is stored.
+_CLEARABLE = (
+    "valid_from",
+    "valid_to",
+    "supported_margin_pct",
+    "supplier_min_margin_pct",
+    "regionals",
+    "business_units",
+    "channels",
+    "warehouse",
+)
+_SCOPE_FIELDS = ("regionals", "business_units", "channels")
 _YES = {"si", "s", "x", "ok", "yes"}
 _NO = {"no", "n"}
 # Fields whose change makes an updated row check crossings again.
@@ -122,6 +151,8 @@ class _Row:
     given: frozenset[str]
     verdict: str | None = None
     from_group: bool = False
+    # The stored support the row is («ID apoyo»).
+    support_id: UUID | None = None
 
 
 def _verdict(raw: Any) -> tuple[str | None, str | None]:
@@ -145,6 +176,7 @@ def _header_lookup(*column_maps: Mapping[str, Sequence[str]]) -> dict[str, str]:
     """Folded header -> field. The template's names first; each saved mapping overrides."""
 
     lookup: dict[str, str] = {n.fold(text): VALIDATION for text in _VALIDATION_HEADERS}
+    lookup.update({n.fold(text): SUPPORT_ID for text in _SUPPORT_ID_HEADERS})
     for spec in fields.FIELD_SPECS:
         for text in (spec.label, spec.name, *spec.aliases):
             lookup.setdefault(n.fold(text), spec.name)
@@ -201,7 +233,63 @@ def _default_value(name: str, value: Any) -> Any:
     return value
 
 
-def _convert(name: str, raw: Any, calc: str | None, values: dict[str, Any]) -> Any:
+def _support_id(raw: Any) -> tuple[UUID | None, str | None]:
+    """``(id, problem)`` of an «ID apoyo» cell."""
+
+    if _blank(raw):
+        return None, None
+    try:
+        return UUID(str(raw).strip()), None
+    except ValueError:
+        return None, (
+            f"ID apoyo: {str(raw).strip()!r} no es un ID. No lo cambies; vacío crea un apoyo nuevo"
+        )
+
+
+def _scope_values(
+    raw: Any, options: Sequence[str], parse: Callable[[object], tuple[str, ...]]
+) -> tuple[str, ...]:
+    """The scope values of a cell, as the customers master writes them.
+
+    A value of the list is taken whole, even when it holds a comma («PANADERIAS, REPOSTERIAS Y
+    HELADERIAS»); the rest is split and read as before. A singular or a shorter form of a value
+    is kept (a support matches it: ``order_validation.rules.scope_of``).
+
+    Raises:
+        _BadCell: A value no customer has: the support would cover nobody (2026-12-22).
+    """
+
+    if not options:
+        return parse(raw)
+    known = {n.fold(option): option for option in options}
+    text = " ".join(str(raw or "").upper().split())
+    if (whole := known.get(n.fold(text))) is not None:
+        return (whole,)
+    found = []
+    for option in options:
+        if any(mark in option for mark in ",/;") and option.upper() in text:
+            found.append(option)
+            text = text.replace(option.upper(), ",")
+    for value in parse(text):
+        key = n.fold(value)
+        if key in known:
+            found.append(known[key])
+        elif any(item.startswith(key) or key.startswith(item) for item in known):
+            found.append(value)
+        else:
+            raise _BadCell(
+                f"«{value}» no está en el maestro de clientes (válidos: {', '.join(options)})"
+            )
+    return tuple(dict.fromkeys(found))
+
+
+def _convert(
+    name: str,
+    raw: Any,
+    calc: str | None,
+    values: dict[str, Any],
+    options: Mapping[str, Sequence[str]],
+) -> Any:
     """One cell as the value of its field.
 
     Raises:
@@ -269,11 +357,17 @@ def _convert(name: str, raw: Any, calc: str | None, values: dict[str, Any]) -> A
             raise _BadCell(f"no es un número: {raw!r}")
         return number
     if name == "regionals":
-        return n.parse_regions(raw)
+        return _scope_values(raw, options.get(name, ()), n.parse_regions)
     if name == "channels":
-        return n.parse_channels(raw)
+        return _scope_values(raw, options.get(name, ()), n.parse_channels)
+    if (
+        unit := {n.fold(item): item for item in options.get(name, ())}.get(n.fold(raw))
+    ) is not None:
+        return (unit,)
     units, channels = n.parse_units_and_channels(raw)
     if channels:
+        # Suppliers write the channel here too; one of neither list covers nobody.
+        channels = _scope_values(", ".join(channels), options.get("channels", ()), n.parse_channels)
         values["channels"] = tuple(dict.fromkeys((*values.get("channels", ()), *channels)))
     return units
 
@@ -330,6 +424,17 @@ class SupportBulkService:
         The download with data: the supplier confirms each one in the «Validación» column and
         the file comes back through :meth:`load`. Voided and expired supports, the classes
         kept apart and the supports born from internal requests are left out.
+
+        Raises:
+            ForbiddenError: If the caller is not a manager.
+            InvalidInputError: If the supplier does not exist.
+        """
+
+        return await self.current_rows(principal, supplier_code)
+
+    async def current_rows(self, principal: Principal, supplier_code: str) -> list[dict[str, Any]]:
+        """The supports in force or programmed of one supplier, each with its ``support_id``:
+        the template «con los apoyos actuales», to edit and upload again (2026-12-22).
 
         Raises:
             ForbiddenError: If the caller is not a manager.
@@ -427,6 +532,14 @@ class SupportBulkService:
         for support, code in supports:
             row = {spec.name: getattr(support.data, spec.name, None) for spec in fields.FIELD_SPECS}
             row["supplier_code"] = code
+            row[SUPPORT_ID] = support.id
+            if support.data.calc_method == "margen_minimo":
+                # The short template shows an exception's margin in this column.
+                row["supported_margin_pct"] = (
+                    row["supported_margin_pct"]
+                    if row["supported_margin_pct"] is not None
+                    else row["min_margin_pct"]
+                )
             if support.data.calc_method == vocabulary.PRICE_FLOOR_METHOD:
                 # The price goes out in its own column, as the template asks it.
                 row[fields.BULK_PRICE_FIELD] = row.pop("supplier_value")
@@ -588,6 +701,7 @@ class SupportBulkService:
         today = self.supports.calendar.today()
         last_day = today - timedelta(days=1)
 
+        options = await self.supports.scope_choices()
         issues: list[RowIssue] = []
         rows_in: list[_Row] = []
         skipped = 0
@@ -601,6 +715,10 @@ class SupportBulkService:
                 if verdict is None:
                     skipped += 1  # a blank «Validación» leaves the row alone
                     continue
+            support_id, problem = _support_id(row_cells.pop(SUPPORT_ID, None))
+            if problem is not None:
+                issues.append(RowIssue(number, SUPPORT_ID, problem))
+                continue
             support, row_supplier, problems, given = self._support(
                 number,
                 row_cells,
@@ -609,6 +727,7 @@ class SupportBulkService:
                 filename,
                 "kind" in positions,
                 positions.keys(),
+                options,
             )
             issues.extend(problems)
             if support is not None and not problems:
@@ -617,7 +736,11 @@ class SupportBulkService:
                         RowIssue(number, "customer_nit", "En la subida por grupo deja el NIT vacío")
                     )
                     continue
-                rows_in.append(_Row(number, support, row_supplier, given, verdict))
+                if support_id is not None:
+                    given |= {name for name in _CLEARABLE if name in positions}
+                rows_in.append(
+                    _Row(number, support, row_supplier, given, verdict, support_id=support_id)
+                )
         rows_in, group_issues = await self._expand_groups(rows_in, groups)
         issues.extend(group_issues)
 
@@ -631,6 +754,7 @@ class SupportBulkService:
             else:
                 accepted[index] = replace(row, data=result.data)
         issues.extend(self._repeated(accepted))
+        issues.extend(self._repeated_ids(accepted))
 
         stored = await self.supports.live_for_suppliers(
             principal,
@@ -644,6 +768,7 @@ class SupportBulkService:
             if support.internal_request_id is not None:
                 continue  # an internal request's support is never matched by a file
             by_key[support_key(support.data)] = support
+        by_id = {support.id: support for support in stored}
         actions: dict[int, tuple[str, Support | None, SupportData]] = {}
         retirements: dict[UUID, Supersede] = {}
         # The file row behind each retirement, so a row left out takes its retirement along.
@@ -653,7 +778,16 @@ class SupportBulkService:
         held: dict[int, UUID] = {}
         for index, row in accepted.items():
             item, number = row.data, row.number
-            match = by_key.get(support_key(item))
+            given = row.given
+            if row.support_id is None:
+                match = by_key.get(support_key(item))
+            else:
+                match = by_id.get(row.support_id)
+                problem = _wrong_id(row, match, positions.keys())
+                if match is None or problem is not None:
+                    issues.append(RowIssue(number, SUPPORT_ID, problem or ""))
+                    continue
+                given -= _IDENTITY
             if match is not None:
                 held.setdefault(number, match.id)
             if row.verdict == "no":
@@ -678,7 +812,38 @@ class SupportBulkService:
                     continue
                 actions[index] = (CREATE, None, item)
                 continue
-            merged = merge(match.data, item, row.given)
+            merged = merge(match.data, item, given)
+            if row.support_id is not None:
+                # The file says nothing about the review of a support it brings back.
+                merged = replace(merged, status=match.data.status, issues=match.data.issues)
+                if _renews(match.data, merged, today):
+                    renewed = by_key.get(support_key(merged))
+                    if renewed is None or renewed.id == match.id:
+                        problem = missing_on_create(merged)
+                        if problem is not None:
+                            issues.append(RowIssue(number, problem.field, problem.detail))
+                            continue
+                        try:
+                            self.supports.validate(merged)
+                        except InvalidInputError as exc:
+                            issues.append(RowIssue(number, getattr(exc, "field", None), exc.detail))
+                            continue
+                        actions[index] = (CREATE, None, merged)
+                        if overlap.dates_cross(merged, match.data):
+                            assert merged.valid_from is not None  # _renews needs a start
+                            retirements[match.id] = Supersede(
+                                match.id,
+                                match.version,
+                                merged.valid_from - timedelta(days=1),
+                                "Renovado con otra vigencia en una carga masiva",
+                            )
+                            retiring_rows[match.id] = number
+                        continue
+                    # The file was already loaded: the row is the renewal it created.
+                    match = renewed
+                    held[number] = match.id
+                    merged = merge(match.data, item, given)
+                    merged = replace(merged, status=match.data.status, issues=match.data.issues)
             if same_support(merged, match.data):
                 actions[index] = (UNCHANGED, match, match.data)
                 continue
@@ -920,6 +1085,7 @@ class SupportBulkService:
 
         labels = {spec.name: spec.label for spec in fields.FIELD_SPECS}
         labels[VALIDATION] = "Validación"
+        labels[SUPPORT_ID] = None
         header = rows[header_row]
         reasons: dict[int, list[str]] = {}
         for issue in issues:
@@ -979,7 +1145,7 @@ class SupportBulkService:
             else {
                 row.data.customer_group
                 for row in rows
-                if row.data.customer_group and not row.data.customer_nit
+                if row.data.customer_group and not row.data.customer_nit and row.support_id is None
             }
         )
         members = await self.supports.group_members(names) if names else {}
@@ -988,7 +1154,7 @@ class SupportBulkService:
         issues: list[RowIssue] = []
         for row in rows:
             group = row.data.customer_group
-            if not group or row.data.customer_nit:
+            if not group or row.data.customer_nit or row.support_id is not None:
                 if required:
                     issues.append(RowIssue(row.number, "customer_group", "Falta el grupo"))
                 else:
@@ -1144,6 +1310,7 @@ class SupportBulkService:
         filename: str,
         kind_column: bool = False,
         columns: Collection[str] = (),
+        options: Mapping[str, Sequence[str]] | None = None,
     ) -> tuple[SupportData | None, str | None, list[RowIssue], frozenset[str]]:
         """The support of one row, its supplier, its problems and the fields it gives.
 
@@ -1151,7 +1318,8 @@ class SupportBulkService:
         it clears that field when the row updates a stored support. The class is deduced only
         when the file has no Clase apoyo column (a supplier's own layout); with the column
         (the template) a blank class is an error, as the template marks it required.
-        ``columns`` are the fields the file has a column for (blank or not in this row).
+        ``columns`` are the fields the file has a column for (blank or not in this row) and
+        ``options`` the scope values of the customers master.
         """
 
         values: dict[str, Any] = {}
@@ -1161,7 +1329,7 @@ class SupportBulkService:
             # The calc method may come from the profile, not from a column of the file.
             calc = values.get("calc_method") or defaults.get("calc_method")
             try:
-                values[name] = _convert(name, row_cells[name], calc, values)
+                values[name] = _convert(name, row_cells[name], calc, values, options or {})
             except _BadCell as exc:
                 problems.append(RowIssue(number, name, f"{fields.FIELDS[name].label}: {exc}"))
 
@@ -1256,6 +1424,27 @@ class SupportBulkService:
         return issues
 
     @staticmethod
+    def _repeated_ids(accepted: Mapping[int, _Row]) -> list[RowIssue]:
+        """Rows with the ID of an earlier one: a copied row that should create a support."""
+
+        seen: dict[UUID, int] = {}
+        issues: list[RowIssue] = []
+        for row in accepted.values():
+            if row.support_id is None:
+                continue
+            first = seen.setdefault(row.support_id, row.number)
+            if first != row.number:
+                issues.append(
+                    RowIssue(
+                        row.number,
+                        SUPPORT_ID,
+                        f"ID apoyo repetido: ya está en la fila {first}. Para crear otro apoyo, "
+                        "borra el ID de esta fila",
+                    )
+                )
+        return issues
+
+    @staticmethod
     def _preview(
         number: int,
         item: SupportData,
@@ -1277,6 +1466,40 @@ class SupportBulkService:
             action=action,
             support_id=support.id if support is not None else None,
         )
+
+
+def _wrong_id(row: _Row, match: Support | None, columns: Collection[str]) -> str | None:
+    """Why a row's «ID apoyo» is not its support, or ``None``. The ID keeps its customer and
+    reference: a row with others is another support, so it must come without the ID."""
+
+    if match is None:
+        return (
+            "ID apoyo: no existe, está anulado o es de otro proveedor. Descarga la plantilla otra "
+            "vez, o borra el ID para crear el apoyo"
+        )
+    if match.internal_request_id is not None:
+        return "ID apoyo: nace de una solicitud interna y no se cambia por carga masiva"
+    stored, item = match.data, row.data
+    if ("customer_nit" in columns and item.customer_nit != stored.customer_nit) or (
+        "customer_branch_id" in columns
+        and (item.customer_branch_id or "") != (stored.customer_branch_id or "")
+    ):
+        return "ID apoyo: es de otro cliente. Para crear un apoyo nuevo, borra el ID de la fila"
+    if "product_sku" in columns and item.product_sku != stored.product_sku:
+        return "ID apoyo: es de otra referencia. Para crear un apoyo nuevo, borra el ID de la fila"
+    return None
+
+
+def _renews(stored: SupportData, item: SupportData, today: date) -> bool:
+    """Whether a new start date makes another support (2026-12-22): a later one than a support
+    that already started. An earlier start corrects the same support, and so does moving one
+    that has not started: closing it the day before would put it in force until then."""
+
+    if item.valid_from is None:
+        return False
+    if stored.valid_from is None:
+        return True
+    return stored.valid_from < item.valid_from and stored.valid_from <= today
 
 
 def _authorized_price(number: int, values: dict[str, Any], problems: list[RowIssue]) -> None:

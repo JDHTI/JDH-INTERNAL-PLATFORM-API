@@ -169,7 +169,7 @@ async def test_the_download_with_data_carries_the_guaranteed_margin(bulk, repo, 
     # The guaranteed margin goes in the «Valor apoyo» (2026-12-10); its own column is gone.
     assert "Margen garantizado óptimo" not in headers
     guaranteed = sheet.cell(row=2, column=headers.index("Valor apoyo") + 1)
-    minimum = sheet.cell(row=2, column=headers.index("Margen mínimo garantizado proveedor") + 1)
+    minimum = sheet.cell(row=2, column=headers.index("Margen mínimo camarón") + 1)
     assert guaranteed.value == 0.18
     assert (minimum.value, minimum.number_format) == (-0.005, "0.00%")
     # The row comes back with another start date: it creates a support, and its margins read
