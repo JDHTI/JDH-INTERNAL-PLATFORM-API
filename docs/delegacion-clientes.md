@@ -12,7 +12,7 @@ cotizador y en la actualización de listas, sin mover el código del vendedor ti
   - `all`: todos los clientes, **solo en el cotizador**;
   - `assigned`: los clientes de los vendedores que se le asignen.
 
-  Semillas de la migración `0136`: «Supernumerario» (`assigned`), «Reemplazo» (`assigned`) y
+  Semillas de la migración `0137`: «Supernumerario» (`assigned`), «Reemplazo» (`assigned`) y
   «Asesora de call center» (`all`). Desactivar una clasificación le quita el acceso a quienes la
   tienen y ya no se puede asignar.
 - **Persona clasificada.** Una clasificación vigente por persona (`classified_users`), con
@@ -121,7 +121,7 @@ terminar) y además `before` y `after`. Delegaciones: `seller_code`, `seller_nam
 
 ## Despliegue
 
-Migración `0136_customer_delegations` (sobre la `0135` del validador de pedidos, #234): tres tablas, sus
+Migración `0137_customer_delegations` (sobre la `0136` de Seguimiento de ventas, #237): tres tablas, sus
 semillas y la columna de cotizaciones. No llena datos. Después: confirmar quién tiene `manage` en
 BI y en Comercial, y avisar a TI que los reemplazos ya no se hacen moviendo el código en
 TI › Vendedores.

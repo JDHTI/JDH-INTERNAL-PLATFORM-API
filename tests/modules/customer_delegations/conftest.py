@@ -221,6 +221,8 @@ class World:
             audit=self.areas,
             calendar=self.calendar,
         )
+        # What ends, ends on the calendar's day, whatever day the tests run.
+        self.service._now = lambda: datetime.combine(self.calendar.day, NOW.timetz())
         self._roles: dict[tuple[str, str], uuid.UUID] = {}
 
     def member(self, area: str, email: str, grants: list[tuple[str, str]], role: str = ""):

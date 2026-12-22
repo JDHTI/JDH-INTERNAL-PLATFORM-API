@@ -1,4 +1,4 @@
-"""Tables of the customer delegations module (migration ``0136``)."""
+"""Tables of the customer delegations module (migration ``0137``)."""
 
 from __future__ import annotations
 
