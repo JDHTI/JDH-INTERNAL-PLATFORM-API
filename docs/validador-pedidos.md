@@ -98,9 +98,14 @@ devuelve un apoyo es
 margen con apoyo = margen + apoyo / precio = margen + (apoyo / costo) × (1 − margen)
 ```
 
-Cada apoyo se reduce a **apoyo / costo**, así la unidad del apoyo (caja o unidad) nunca se mezcla
-con la del pedido.
-- **El costo** es el costo DWH del apoyo (`supplier_support_costs`), el mismo del cotizador, con el
+Cada apoyo se reduce a **apoyo / costo**.
+- **Apoyos en pesos** (`valor_unidad`, `valor_precio_lista`, `costo_neto`, 2026-12-22): el costo es
+  el de la línea del pedido (`comparable_cost`), así los pesos del proveedor cuentan completos:
+  `costo_neto` deja `1 − costo apoyado / precio neto`. El costo DWH trae el incremento de la
+  familia y el del pedido no; usar su proporción movía el margen (17,33 % en vez de 17,00 %). Si
+  un costo es más de 1,4 veces el otro (`UNIT_RATIO`), el pedido está en otra unidad y se usa la
+  proporción del costo DWH.
+- **El costo** de los demás es el costo DWH del apoyo (`supplier_support_costs`), el mismo del cotizador, con el
   factor de la familia de lista. Sin él, valen las referencias guardadas en el apoyo.
 - **El precio de lista (PL)** es ese costo al margen del producto: `costo / (1 − margen)`.
 - Los valores por caja se dividen por el factor de empaque del maestro de productos (vacío = 1).

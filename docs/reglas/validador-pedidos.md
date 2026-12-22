@@ -143,30 +143,47 @@ liberación automática) o **informa** (solo muestra un dato).
 
 ## Apoyo completo de la línea {#validador-apoyo-completo}
 
-- **Qué hace:** convierte el apoyo en puntos de margen sobre el precio de la línea. El reporte
-  trae precio y margen, no costo, así que cada apoyo se lleva a una proporción del costo y nunca
-  se mezcla la unidad del apoyo (caja o unidad) con la del pedido. Efecto: informa.
+- **Qué hace:** convierte el apoyo en puntos de margen sobre el precio de la línea. Un apoyo en
+  pesos cuenta con los pesos que pactó el proveedor; uno en porcentaje, como proporción del
+  costo. Efecto: informa.
 - **Dónde aplica:** Validador de pedidos › detalle del pedido (margen con apoyo de cada apoyo
   evaluado).
 - **Cálculo:**
   ```formula
-  costo de la línea = precio × (1 − margen de la línea)
-  apoyo completo (puntos sobre el precio) = (apoyo / costo) × (1 − margen de la línea)
+  precio del pedido = precio × (1 − descuento)
+  costo de la línea = precio del pedido × (1 − margen de la línea)
+  $ Costo Apoyado:
+    margen con apoyo = 1 − costo apoyado / precio del pedido
+  $ Apoyo en Costo y $ Apoyo en Precio Lista:
+    margen con apoyo = margen de la línea + $ apoyo por unidad / precio del pedido
+  apoyos en %:
+    apoyo completo (puntos sobre el precio) = (apoyo / costo) × (1 − margen de la línea)
   ```
 - **Excepciones:**
-  - El costo con el que se calcula el apoyo es el costo DWH del apoyo, el mismo del cotizador.
-    Sin él, valen el costo y el precio de lista guardados en el apoyo. Cómo vale cada tipo de
-    apoyo está en [Apoyos de proveedores](apoyos-proveedores.md).
+  - Un apoyo en pesos no depende del costo DWH, que trae el incremento de costo de la familia y el
+    del pedido no. Si el pedido viene en otra unidad que el apoyo (caja contra unidad: un costo es
+    más de 1,4 veces el otro), los pesos no son comparables y se usa la proporción apoyo / costo
+    DWH, como en los apoyos en %.
+  - Los apoyos en % se calculan con el costo DWH del apoyo, el mismo del cotizador. Sin él, valen
+    el costo y el precio de lista guardados en el apoyo, también para los apoyos en pesos. Cómo
+    vale cada tipo de apoyo está en [Apoyos de proveedores](apoyos-proveedores.md).
+  - El margen puede diferir del margen recompuesto del maestro de apoyos: el maestro lo mide al
+    precio apoyado y el validador, al precio del pedido.
   - % Margen Garantizado: paga la proporción fija (margen garantizado − mínimo del proveedor) /
     (1 − mínimo del proveedor) del costo. Si el apoyo no trae su propio mínimo, usa el mínimo
     apoyado por proveedor de Ajuste de criterios. Una línea vendida por debajo de ese mínimo queda
     por debajo del margen garantizado.
 - **Parámetro:** Mínimo apoyado por proveedor: {{parametro:minimo_apoyado_proveedor}} (Ajuste de
   criterios).
-- **Ejemplo:** línea al 10 % de margen con un apoyo del 10 % sobre el costo: el apoyo completo es
-  0,10 × 0,90 = 9 puntos.
+- **Ejemplo:**
+  - Línea al 10 % de margen con un apoyo del 10 % sobre el costo: el apoyo completo es
+    0,10 × 0,90 = 9 puntos.
+  - PV-00004043, referencia 1419 (Familia): costo apoyado de $237.418 por caja de 6, $39.569,67
+    por unidad, vendido a $47.674: 1 − 39.569,67 / 47.674 = 17,00 %.
 - **Desde:** Sin fecha registrada. El mínimo del proveedor en el % Margen Garantizado rige desde
-  2026-11-23, y el mínimo general de Ajuste de criterios desde 2026-12-10.
+  2026-11-23, y el mínimo general de Ajuste de criterios desde 2026-12-10. Los apoyos en pesos
+  cuentan con sus pesos desde 2026-12-22, decisión de BI (antes se llevaban a una proporción del
+  costo DWH y el ejemplo de la 1419 daba 17,33 %).
 
 ## Recomposición del margen según cómo liquida el proveedor {#validador-recomposicion-liquidacion}
 
@@ -193,6 +210,8 @@ liberación automática) o **informa** (solo muestra un dato).
     [Liquidación de apoyos](liquidacion-apoyos.md), así que lo que el validador reconoce es lo
     que después se le cobra al proveedor.
   - Un % Margen Garantizado cuenta completo: el proveedor garantiza su margen a cualquier precio.
+  - En los apoyos en valor, el precio negociado se calcula con el costo DWH del apoyo: es el mismo
+    precio apoyado sugerido que muestra el maestro de apoyos (desde 2026-12-22).
   - El mínimo autorizado JDH del apoyo no cambia el precio negociado: es el piso de margen que la
     línea debe alcanzar con el apoyo. Entre el precio apoyado mínimo y el sugerido el apoyo cuenta
     completo.

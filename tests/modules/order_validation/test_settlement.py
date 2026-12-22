@@ -136,6 +136,101 @@ def test_a_line_sold_less_than_a_peso_below_the_supported_price_meets_it() -> No
     assert result.effective_margin_pct == D("0.169059")
 
 
+def test_1419_a_supported_cost_is_the_suppliers_pesos_not_a_share_of_another_cost() -> None:
+    """PV-00004043 (2026-12-22): $237.418 per box of 6 is $39.569,67 per unit. The support's DWH
+    cost carries the family's cost increase (52.582 x 1,004) and the order's does not: sold at
+    $47.674 the margin is 1 - 39.569,67 / 47.674 = 17,00 %, as the supports master shows, and
+    not the 17,33 % of applying the DWH proportion to the order's cost."""
+
+    familia = agreement(
+        calc_method="costo_neto",
+        supplier_value=D("237418"),
+        value_unit="caja",
+        pack_factor=D("6"),
+        dwh_unit_cost=D("52792.328"),
+        supported_margin_pct=D("0.17"),
+    )
+
+    result = decide(
+        True, support=familia, sku="1419", unit_price=D("47674"), margin_pct=D("-0.102945")
+    )
+
+    assert result.reason == "cumple_con_apoyo"
+    assert result.effective_margin_pct == D("0.169995")
+
+
+def test_a_supported_cost_no_longer_releases_a_line_under_its_target() -> None:
+    # Cost 1.000 in the order and 1.004 in the DWH, supported at 900: sold at 1.080 the margin
+    # with the support is 16,67 %. The proportion of the DWH cost gave 17,00 %.
+    support = agreement(
+        calc_method="costo_neto",
+        supplier_value=D("900"),
+        dwh_unit_cost=D("1004"),
+        supported_margin_pct=D("0.17"),
+    )
+
+    result = decide(True, support=support, unit_price=D("1080"), margin_pct=D("0.074074"))
+
+    assert result.reason == "no_cumple_acuerdo"
+    assert result.effective_margin_pct == D("0.166667")
+
+
+def test_money_per_unit_adds_its_pesos_over_the_net_price() -> None:
+    # $100 per unit on a net price of 1.000 (1.250 less 20 %) are 10 points, whatever the DWH
+    # cost is.
+    for method in ("valor_unidad", "valor_precio_lista"):
+        support = agreement(
+            calc_method=method,
+            supplier_value=D("100"),
+            dwh_unit_cost=D("950"),
+            target_margin_pct=D("0.15"),
+        )
+
+        result = decide(
+            True,
+            support=support,
+            unit_price=D("1250"),
+            discount_pct=D("0.20"),
+            margin_pct=D("0.10"),
+        )
+
+        assert result.effective_margin_pct == D("0.200000")
+
+
+def test_the_negotiated_price_of_a_money_support_is_the_one_of_the_supports_master() -> None:
+    # Cost 1.000 in the order and 1.004 in the DWH, $100 per unit and 20 % optimal: the supports
+    # master suggests 1.004 / 0,80 - 100 = 1.155. Sold at 1.153 the customer got the support,
+    # although the order's own cost would put that price at 1.150.
+    support = agreement(
+        calc_method="valor_precio_lista",
+        supplier_value=D("100"),
+        dwh_unit_cost=D("1004"),
+        target_margin_pct=D("0.17"),
+    )
+
+    kept = decide(False, support=support, unit_price=D("1153"), margin_pct=D("0.132697"))
+    lost = decide(False, support=support, unit_price=D("1160"), margin_pct=D("0.137931"))
+
+    assert kept.reason == "cumple_con_apoyo"
+    assert kept.effective_margin_pct == D("0.219427")
+    assert lost.checks[0].no_effect is True
+
+
+def test_an_order_in_another_unit_keeps_the_proportion_of_the_support() -> None:
+    # The order is per box of 6 (cost 5.400) and the support per unit (cost 900 to 810): its
+    # pesos are not comparable, the 10 % of the cost is.
+    support = agreement(
+        calc_method="costo_neto",
+        supplier_value=D("810"),
+        dwh_unit_cost=D("900"),
+        target_margin_pct=D("0.15"),
+    )
+
+    result = decide(True, support=support, unit_price=D("6000"), margin_pct=D("0.10"))
+
+    assert result.effective_margin_pct == D("0.190000")
+
+
 TEMPORARY = agreement(
     kind="actividad_temporal", supplier_value=D("0.05"), target_margin_pct=D("0.14")
 )
