@@ -11,6 +11,7 @@ monthly totals of 2025-09, 2026-06 and 2026-08 match to the peso.
 
 from __future__ import annotations
 
+import asyncio
 import re
 from dataclasses import replace
 from datetime import date
@@ -82,6 +83,25 @@ def _added(first: SaleLine, second: SaleLine) -> SaleLine:
     )
 
 
+def _sale_lines(rows) -> list[SaleLine]:
+    found: dict[tuple[str, str, str], SaleLine] = {}
+    for row in rows:
+        line = SaleLine(
+            customer_key=str(row["cliente_key"]),
+            sku=str(row["sku"] or ""),
+            co=normalize_co(row["co"]) or "",
+            net=Decimal(str(row["net"] or 0)),
+            cost=Decimal(str(row["cost"] or 0)),
+            quantity=Decimal(str(row["quantity"] or 0)),
+            lines=int(row["lines"] or 0),
+        )
+        key = (line.customer_key, line.sku, line.co)
+        other = found.get(key)
+        # «1» and «001» are the same operation center.
+        found[key] = line if other is None else _added(other, line)
+    return list(found.values())
+
+
 class WarehouseBudgetSource:
     """Sales and reps from ``consumo``."""
 
@@ -119,22 +139,8 @@ class WarehouseBudgetSource:
         """The month's sales by customer branch, reference and operation center."""
 
         rows = await self._fetch(_MONTH, start, following)
-        found: dict[tuple[str, str, str], SaleLine] = {}
-        for row in rows:
-            line = SaleLine(
-                customer_key=str(row["cliente_key"]),
-                sku=str(row["sku"] or ""),
-                co=normalize_co(row["co"]) or "",
-                net=Decimal(str(row["net"] or 0)),
-                cost=Decimal(str(row["cost"] or 0)),
-                quantity=Decimal(str(row["quantity"] or 0)),
-                lines=int(row["lines"] or 0),
-            )
-            key = (line.customer_key, line.sku, line.co)
-            other = found.get(key)
-            # «1» and «001» are the same operation center.
-            found[key] = line if other is None else _added(other, line)
-        return list(found.values())
+        # About 110,000 rows: off the event loop, so the API goes on answering.
+        return await asyncio.to_thread(_sale_lines, rows)
 
     async def collection(self, start: date, following: date) -> list[CustomerCollection]:
         """Every customer branch's cash receipts of the month."""

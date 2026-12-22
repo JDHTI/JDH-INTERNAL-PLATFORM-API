@@ -580,7 +580,7 @@ async def unhide_rep(
     summary="A month's board: reps with their cuts and budget, totals and groups",
 )
 @inject
-async def getboard_response(
+async def get_board(
     period: str = _PERIOD,
     regional: list[str] = Query(default=[], max_length=50),  # noqa: B008
     business_unit: list[str] = Query(default=[], max_length=50),  # noqa: B008

@@ -80,6 +80,13 @@ def customer_months(lines: Iterable[SaleLine]) -> list[CustomerMonth]:
     return [CustomerMonth(key, net, cost, count) for key, (net, cost, count) in found.items()]
 
 
+def is_partial(sales: Iterable[CustomerMonth], copied: Decimal) -> bool:
+    """Whether a new read of a month has less than half of the sale already copied: the
+    warehouse was reloading it. A month only grows, but for some returns."""
+
+    return copied > 0 and sum((item.net for item in sales), ZERO) < copied / 2
+
+
 def rep_of(customer_key: str, assignments: Mapping[str, Assignment]) -> str:
     """The rep a customer branch's sales go to: its current rep, or :data:`NO_REP`."""
 
@@ -363,13 +370,14 @@ def matches(
     salespeople: Sequence[str] = (),
     query: str | None = None,
 ) -> bool:
-    """Whether a row passes the board's filters (each filter takes several values)."""
+    """Whether a row passes the board's filters (each filter takes several values; blank is a
+    row without it)."""
 
-    if regionals and row.regional not in regionals:
+    if regionals and (row.regional or "") not in regionals:
         return False
-    if business_units and row.business_unit not in business_units:
+    if business_units and (row.business_unit or "") not in business_units:
         return False
-    if teams and row.team not in teams:
+    if teams and (row.team or "") not in teams:
         return False
     if salespeople and row.code not in salespeople:
         return False
@@ -387,6 +395,7 @@ __all__ = [
     "customer_months",
     "group",
     "has_movement",
+    "is_partial",
     "is_parked",
     "margin",
     "margin_gap",

@@ -9,7 +9,6 @@
 
 from __future__ import annotations
 
-import asyncio
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Protocol
@@ -54,6 +53,16 @@ class TrackingSource(Protocol):
         limit: int = 100,
         offset: int = 0,
     ) -> list[LevelRow]: ...
+
+    async def first_page(
+        self,
+        query: LineQuery,
+        field: str,
+        *,
+        sort: str = "net",
+        descending: bool = True,
+        limit: int = 100,
+    ) -> tuple[list[LevelRow], Measures]: ...
 
     async def total(self, query: LineQuery) -> Measures: ...
 
@@ -256,17 +265,18 @@ class TrackingService:
         lines = self._lines(context, filters)
         level = levels[len(path)] if levels else None
 
-        async def rows() -> list[LevelRow]:
-            if level is None:
-                return []
-            return await self.source.level(
+        found: list[LevelRow] = []
+        whole: Measures | None = None
+        if level is None:
+            whole = await self.source.total(lines)
+        elif path or offset:
+            found = await self.source.level(
                 lines, level, sort=sort, descending=descending, limit=limit + 1, offset=offset
             )
-
-        async def total() -> Measures | None:
-            return None if path or offset else await self.source.total(lines)
-
-        found, whole = await asyncio.gather(rows(), total())
+        else:
+            found, whole = await self.source.first_page(
+                lines, level, sort=sort, descending=descending, limit=limit + 1
+            )
         return LevelView(
             level=level,
             rows=found[:limit],

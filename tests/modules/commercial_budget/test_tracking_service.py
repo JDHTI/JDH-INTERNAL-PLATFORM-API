@@ -56,6 +56,9 @@ class FakeSource:
         self.asked.append({"field": field, **options})
         return [LevelRow(str(i), f"Fila {i}", Measures(D(i))) for i in range(self.rows)]
 
+    async def first_page(self, query, field, **options):
+        return await self.level(query, field, **options), Measures(D(99))
+
     async def total(self, query):
         self.queries.append(query)
         return Measures(D(99))
@@ -224,6 +227,11 @@ async def test_the_cards_follow_the_reps_filters(service) -> None:
     assert everyone.board.totals.budget_sales == D(1000)
     assert one.board.totals.current.net == D(200) and one.board.totals.budget_sales == D(500)
     assert everyone.missing_months == [] and not everyone.comparisons_today
+    # «(sin dato)»: Eva, without a team, and the unassigned, as in the table.
+    blank = await service.summary(BI, PERIOD, teams=[""])
+    assert blank.board.totals.current.net == D(700)
+    both = await service.summary(BI, PERIOD, teams=["Zona 1", ""])
+    assert both.board.totals.current.net == D(900)
 
 
 async def test_a_closed_month_reads_its_own_assignment(service, source) -> None:

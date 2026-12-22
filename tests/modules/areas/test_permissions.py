@@ -192,7 +192,11 @@ async def test_a_stored_grant_on_a_retired_module_is_ignored(
     ana = await login("ana@jdh.com.co")
     await areas.add_member("bi", ana.email, role.id, admin)
 
-    assert (await areas.get_area("bi", ana)).my_modules == {"cotizador": "read"}
+    # Every member of BI also reads Seguimiento de ventas (``member_read``).
+    assert (await areas.get_area("bi", ana)).my_modules == {
+        "cotizador": "read",
+        "seguimiento-ventas": "read",
+    }
     assert await areas.allows(ana, "bi", "productos-solicitados") is False
     _, grants = await areas.get_role_permissions("bi", role.id, admin)
     assert [(g.module, g.action) for g in grants] == [("cotizador", "read")]

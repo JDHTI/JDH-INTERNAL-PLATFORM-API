@@ -80,6 +80,9 @@ def test_every_member_of_comercial_follows_their_own_sales(client, world) -> Non
     assert body["items"][1]["label"] == "Fila 1" and "references" in body["items"][1]
     assert {item.code for item in world.source.queries[-1].reps} == {"102"}
 
+    blank = client.get(f"{BASE}/2026-09/summary", params={"team": ""}).json()
+    assert float(blank["totals"]["current"]["net"]) == 0
+
     options = client.post(f"{BASE}/2026-09/options", json={"field": "cliente", "q": "hot"})
     assert options.json() == [{"value": "900", "label": "Hotel", "net": "1"}]
 

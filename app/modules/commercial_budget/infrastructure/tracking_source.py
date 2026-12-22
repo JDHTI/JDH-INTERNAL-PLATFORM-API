@@ -134,6 +134,19 @@ _COUNT = """
     ) each_one
     group by value
 )"""
+# The same over everything the question reads.
+_WHOLE_COUNT = """
+{name} as (
+    select count(*) filter (where net > 0) as current,
+           count(*) filter (where last_year > 0) as last_year
+    from (
+        select sum(net) filter (where period = :period) as net,
+               sum(net) filter (where period = :last_year) as last_year
+        from lines
+        where period in (:period, :last_year) and coalesce({column}, '') <> ''
+        group by {column}
+    ) each_one
+)"""
 _COUNTED = {"references": "sku", "customers": "customer_key", "suppliers": "supplier"}
 
 _SOLD_MONTHS = "((before_1 <> 0)::int + (before_2 <> 0)::int + (before_3 <> 0)::int)"
@@ -152,8 +165,22 @@ _ORDER = {
 }
 assert set(_ORDER) == set(SORTS)
 
+_SUMMED = (
+    "net",
+    "cost",
+    "quantity",
+    "last_year_net",
+    "last_year_cost",
+    "last_year_quantity",
+    "before_1",
+    "before_2",
+    "before_3",
+)
+# The sums of every value, also the ones out of the page: the total without reading again.
+_TOTALS = "".join(f", sum({name}) over () as total_{name}" for name in _SUMMED)
+
 _PAGE = """
-select g.*, {label} as label
+select g.*, {label} as label {totals}
 from sums g {ranked}
 where net <> 0 or last_year_net <> 0 or before_1 <> 0 or before_2 <> 0 or before_3 <> 0
 order by {order} {direction} nulls last, value
@@ -227,8 +254,11 @@ def _lines(query: LineQuery, field: str | None) -> tuple[str, dict[str, Any]]:
     return statement, params | sums
 
 
-def _measures(row: Mapping[str, Any], counts: Mapping[str, tuple[int, int]]) -> Measures:
+def _measures(
+    row: Mapping[str, Any], counts: Mapping[str, tuple[int, int]], prefix: str = ""
+) -> Measures:
     none = (0, 0)
+    row = {name: row[prefix + name] for name in _SUMMED}
     references, customers, suppliers = (counts.get(name, none) for name in _COUNTED)
     return measures(
         Sums(
@@ -249,6 +279,13 @@ def _measures(row: Mapping[str, Any], counts: Mapping[str, tuple[int, int]]) -> 
     )
 
 
+def _level_rows(field: str, rows: list[tuple[Mapping[str, Any], Measures]]) -> list[LevelRow]:
+    return [
+        LevelRow(row["value"], _label(field, row["value"], row["label"]), figures)
+        for row, figures in rows
+    ]
+
+
 class SqlTrackingSource:
     """The month's sales by any field, from ``sales_month_lines``."""
 
@@ -262,8 +299,9 @@ class SqlTrackingSource:
 
         async with self.database.session_factory() as session, session.begin():
             await session.connection(execution_options={"isolation_level": "REPEATABLE READ"})
-            # The sorts and hashes of half a million lines in memory, for this question only.
-            await session.execute(text("set local work_mem = '64MB'"))
+            # The sorts and hashes of the lines in memory, for this question only. It counts per
+            # step and per worker: 16 MB took the same time as 64.
+            await session.execute(text("set local work_mem = '16MB'"))
             await session.execute(text("set local jit = off"))
             yield session
 
@@ -275,7 +313,8 @@ class SqlTrackingSource:
         descending: bool,
         limit: int,
         offset: int,
-    ) -> list[tuple[Mapping[str, Any], Measures]]:
+        with_total: bool = False,
+    ) -> tuple[list[tuple[Mapping[str, Any], Measures]], Measures]:
         lines, params = _lines(query, field)
         label = _name(field)
         counted = _COUNTED.get(sort)
@@ -285,31 +324,45 @@ class SqlTrackingSource:
             ranked="left join ranked using (value)" if counted else "",
             order=_ORDER[sort].format(label=label),
             direction="desc" if descending else "asc",
+            totals=_TOTALS if with_total else "",
         )
-        counts = ",".join(
+        counts = [
             _COUNT.format(
                 name=f"counted_{name}", column=column, only="and value = any(cast(:page as text[]))"
             )
             for name, column in _COUNTED.items()
-        )
-        union = " union all ".join(
+        ]
+        union = [
             f"select '{name}' as name, value, current, last_year from counted_{name}"
             for name in _COUNTED
-        )
+        ]
+        if with_total:
+            counts += [
+                _WHOLE_COUNT.format(name=f"whole_{name}", column=column)
+                for name, column in _COUNTED.items()
+            ]
+            union += [
+                f"select '{name}', null, current, last_year from whole_{name}" for name in _COUNTED
+            ]
         async with self._reading() as session:
             found = await session.execute(
                 text(f"{lines}{_SUMS}{ranked}{page}"), {**params, "limit": limit, "offset": offset}
             )
             rows = list(found.mappings())
             values = [row["value"] for row in rows]
-            by_value: dict[str, dict[str, tuple[int, int]]] = {value: {} for value in values}
+            # ``None`` is the total: no field has it as a value.
+            by_value: dict[str | None, dict[str, tuple[int, int]]] = {
+                value: {} for value in [None, *values]
+            }
             if rows:
                 found = await session.execute(
-                    text(f"{lines}{counts}\n{union}"), {**params, "page": values}
+                    text(f"{lines}{','.join(counts)}\n{' union all '.join(union)}"),
+                    {**params, "page": values},
                 )
                 for item in found.mappings():
                     by_value[item["value"]][item["name"]] = (item["current"], item["last_year"])
-        return [(row, _measures(row, by_value[row["value"]])) for row in rows]
+        total = _measures(rows[0], by_value[None], "total_") if with_total and rows else Measures()
+        return [(row, _measures(row, by_value[row["value"]])) for row in rows], total
 
     async def level(
         self,
@@ -326,18 +379,31 @@ class SqlTrackingSource:
 
         if not query.reps:
             return []
-        rows = await self._rows(query, field, sort, descending, limit, offset)
-        return [
-            LevelRow(row["value"], _label(field, row["value"], row["label"]), figures)
-            for row, figures in rows
-        ]
+        rows, _ = await self._rows(query, field, sort, descending, limit, offset)
+        return _level_rows(field, rows)
+
+    async def first_page(
+        self,
+        query: LineQuery,
+        field: str,
+        *,
+        sort: str = "net",
+        descending: bool = True,
+        limit: int = 100,
+    ) -> tuple[list[LevelRow], Measures]:
+        """The first rows of :meth:`level` with :meth:`total`, in one read of the lines."""
+
+        if not query.reps:
+            return [], Measures()
+        rows, total = await self._rows(query, field, sort, descending, limit, 0, with_total=True)
+        return _level_rows(field, rows), total
 
     async def total(self, query: LineQuery) -> Measures:
         """The figures of everything the question reads."""
 
         if not query.reps:
             return Measures()
-        rows = await self._rows(query, None, "net", True, 1, 0)
+        rows, _ = await self._rows(query, None, "net", True, 1, 0)
         return rows[0][1] if rows else Measures()
 
     async def values(

@@ -114,7 +114,8 @@ venta sin vendedor sale como «Sin vendedor asignado», como en el presupuesto.
 - El cierre y el reabrir deben hacerlo en la misma transacción que el presupuesto.
 - **Copia única:** la venta detallada de un mes se copia y luego solo se vuelve a copiar mientras el
   mes no esté cerrado (el actual y el anterior abierto). Un mes que falta se copia una vez por la
-  carga de historia, aunque esté cerrado, y después ya no cambia. Así «un mes cerrado no cambia» se
+  carga de historia, aunque esté cerrado, junto con su venta por cliente (la del tablero cerrado es la
+  foto), y después ya no cambia. Así «un mes cerrado no cambia» se
   cumple desde que existe su detalle.
 - **Cerrar exige el detalle:** desde este módulo, cerrar un mes del presupuesto exige que estén
   copiados los detalles de sus 5 meses de cortes (el mes, los 3 anteriores y el del año anterior). Si

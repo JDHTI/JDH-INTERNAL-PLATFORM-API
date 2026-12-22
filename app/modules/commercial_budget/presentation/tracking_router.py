@@ -33,8 +33,8 @@ _service = Depends(Provide[ApplicationContainer.v1_container.sales_tracking_serv
 _principal = Depends(get_current_principal)
 _PERIOD = Path(pattern=r"^\d{4}-(0[1-9]|1[0-2])$", description="Month, YYYY-MM")
 _REPS = Query(default=[], description="Rep codes; ``sin-vendedor`` is the unassigned")
-_TEAMS = Query(default=[])
-_REGIONALS = Query(default=[])
+_TEAMS = Query(default=[], description="Blank is «(sin dato)»")
+_REGIONALS = Query(default=[], description="Blank is «(sin dato)»")
 _Value = Annotated[str, Field(max_length=300)]
 _Name = Annotated[str, Field(min_length=1, max_length=40)]
 Sort = Literal[
@@ -237,8 +237,8 @@ async def tracking_summary(
         principal,
         period,
         salespeople=[item for item in salesperson if item],
-        teams=[item for item in team if item],
-        regionals=[item for item in regional if item],
+        teams=team,
+        regionals=regional,
     )
     board = board_response(found.board)
     return SummaryResponse(

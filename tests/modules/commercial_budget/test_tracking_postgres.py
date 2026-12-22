@@ -244,6 +244,9 @@ async def test_every_field_is_a_level_a_filter_and_a_list(source, field) -> None
 
     assert sum(row.measures.net for row in rows) == D(275)
     assert {row.value for row in rows} == {item.value for item in values}
+    # The first page brings the total of every row, also of the ones out of it.
+    first, whole = await source.first_page(_query(), field, limit=1)
+    assert first == rows[:1] and whole == await source.total(_query())
     for row in rows:
         only = replace(_query(), filters={field: (row.value,)})
         assert (await source.total(only)).net == row.measures.net

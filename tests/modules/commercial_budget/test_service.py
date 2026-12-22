@@ -147,11 +147,12 @@ async def test_a_month_copied_before_the_collection_is_copied_again_unless_close
     service, repository, warehouse
 ) -> None:
     for month in ("2026-03", "2026-04"):
-        repository.load_by_month[month] = MonthLoad(month, NOW, 1, 1, D(1))
+        repository.load_by_month[month] = MonthLoad(month, NOW, 1, 1, D(1), None, 1)
     repository.period_map["2026-04"] = BudgetPeriod("2026-04", status=CLOSED)
+    warehouse.months["2026-03"] = [sold("c1", "2", "1")]
     repository.load_by_month.update(
         {
-            month: MonthLoad(month, NOW, 1, 1, D(1), D(0))
+            month: MonthLoad(month, NOW, 1, 1, D(1), D(0), 1)
             for month in periods.months_between("2025-01", "2026-10")
             if month not in ("2026-03", "2026-04")
         }
@@ -162,10 +163,12 @@ async def test_a_month_copied_before_the_collection_is_copied_again_unless_close
     assert "2026-03" in report["meses"] and "2026-04" not in report["meses"]
 
 
-async def test_a_month_without_its_lines_is_completed_and_a_closed_one_only_gets_them(
+async def test_a_month_without_its_lines_is_copied_whole_once_also_closed(
     service, repository, warehouse
 ) -> None:
-    """Seguimiento de ventas (2026-12-21): the months copied before it have no lines."""
+    """Seguimiento de ventas (2026-12-21): the months copied before it have no lines. A closed
+    one is copied whole, so its totals and its lines are the same sales; its board is the
+    picture it was closed with."""
 
     repository.load_by_month.update(
         {
@@ -173,22 +176,47 @@ async def test_a_month_without_its_lines_is_completed_and_a_closed_one_only_gets
             for month in periods.months_between("2025-01", "2026-10")
         }
     )
-    # 2026-03 is open; 2026-04 and 2026-05 are closed, and 2026-05 already has its lines.
-    for month in ("2026-03", "2026-04"):
-        repository.load_by_month[month] = MonthLoad(month, NOW, 7, 7, D(77), D(0))
+    repository.load_by_month["2026-04"] = MonthLoad("2026-04", NOW, 7, 7, D(77), D(0))
     for month in ("2026-04", "2026-05"):
         repository.period_map[month] = BudgetPeriod(month, status=CLOSED)
     warehouse.months["2026-04"] = [sold("c1", "80", "60")]
 
     report = await service.refresh()
 
-    assert "2026-03" in report["meses"] and report["detalle"] == {"2026-04": 1}
-    assert "2026-05" not in warehouse.reads
-    # The closed month's own figures are the ones it was closed with.
-    assert repository.load_by_month["2026-04"].net == D(77)
-    assert repository.load_by_month["2026-04"].detail_lines == 1
+    assert "2026-04" in report["meses"] and "2026-05" not in warehouse.reads
+    assert repository.load_by_month["2026-04"].net == D(80)
     assert repository.lines_by_month["2026-04"][0].net == D(80)
-    assert (await service.refresh())["detalle"] == {}
+    assert "2026-04" not in (await service.refresh())["meses"]
+
+
+async def test_a_partial_read_of_the_warehouse_never_replaces_a_month(
+    service, repository, warehouse
+) -> None:
+    await service.refresh()
+    good = repository.load_by_month["2026-09"]
+    for partial in ([], [sold("c1", "100", "80")]):
+        warehouse.months["2026-09"] = partial
+        report = await service.refresh()
+        assert repository.load_by_month["2026-09"] == good
+        assert report["revisar"] == ["2026-09"] and "2026-09" not in report["meses"]
+
+
+async def test_a_copy_during_the_close_refuses_it(loaded, repository) -> None:
+    """The rows of the picture and the frozen lines have to be the same copy."""
+
+    live_rows = loaded.live_rows
+
+    async def copied_meanwhile(period):
+        rows = await live_rows(period)
+        await loaded.refresh()
+        return rows
+
+    loaded.live_rows = copied_meanwhile
+    with pytest.raises(ConflictError, match="ventas"):
+        await loaded.close(LEADER, "2026-09")
+
+    loaded.live_rows = live_rows
+    assert (await loaded.close(LEADER, "2026-09")).status == CLOSED
 
 
 def test_compliance_of_every_figure() -> None:
@@ -494,7 +522,7 @@ async def test_a_month_closes_only_with_the_lines_of_its_five_months(loaded, rep
     month, the three before and the same month last year."""
 
     for month in ("2026-07", "2025-09"):
-        repository.load_by_month[month] = MonthLoad(month, NOW, 1, 1, D(1), D(0))
+        repository.load_by_month[month] = MonthLoad(month, NOW, 0, 0, D(0), D(0))
 
     with pytest.raises(InvalidInputError, match="2025-09, 2026-07.*sincroniza"):
         await loaded.close(LEADER, "2026-09")

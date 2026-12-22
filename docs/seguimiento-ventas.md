@@ -19,8 +19,13 @@ en los niveles que cada persona elige (2026-12-21). Las reglas de negocio están
   misma lectura del DWH de la que sale `sales_month_customers`: por eso el detalle y el tablero
   cuadran.
 - **`sales_month_loads.detail_lines`**: filas del detalle de cada mes. `NULL` es un mes copiado antes de
-  este módulo; las corridas siguientes lo completan, hasta `COMMERCIAL_BUDGET_BACKFILL_MONTHS` por
-  corrida. Un mes cerrado recibe solo el detalle, una vez, y conserva los totales de su cierre.
+  este módulo; las corridas siguientes lo copian completo una vez, hasta
+  `COMMERCIAL_BUDGET_BACKFILL_MONTHS` por corrida, también si está cerrado (su tablero es la foto del
+  cierre). Un mes cerrado que ya tiene detalle no cambia.
+- **Lectura parcial:** si el DWH trae menos de la mitad de lo ya copiado, el mes conserva su copia y la
+  corrida lo reporta en `revisar`.
+- **Cierre y copia a la vez:** los dos toman el mismo candado por mes. Si las ventas se copiaron después de
+  armar la foto, el cierre responde 409 y se intenta de nuevo.
 - **`sales_tracking_assignments`**: quién tenía cada cliente al cerrar un mes, para todos los clientes
   de sus 5 meses. Se escribe en la transacción del cierre y se borra al reabrir.
 
@@ -33,10 +38,12 @@ Los nombres y los demás campos salen de `customers`, `products`, `commercial_su
    cerrado, sus equipos. Los filtros de vendedor, equipo y regional se resuelven ahí.
 2. Las ventas se unen a esos vendedores en SQL. Un vendedor fuera del alcance nunca entra a la consulta.
 3. Un nivel son dos sentencias sobre la misma foto de la base (`REPEATABLE READ`): las sumas de todos
-   los valores, ordenadas y cortadas a la página, y los conteos solo de esa página.
+   los valores, ordenadas y cortadas a la página, y los conteos solo de esa página. En la primera
+   página las mismas dos traen el total, y usan una sola conexión.
 
-Medido el 2026-12-21 con 5 meses de 112.000 filas sintéticas, 74.000 clientes y 28.000 productos: menos
-de 2 s con todos los vendedores y menos de 0,8 s con uno.
+Medido el 2026-12-21 en un equipo de desarrollo, con 5 meses de 112.000 filas sintéticas, 74.000 clientes y
+28.000 productos: de 1 a 2 s con todos los vendedores y menos de 1 s con uno. Con el equipo sin memoria
+libre llegó a 5 s. Falta medirlo en el servidor.
 
 ## API (`/api/v1/sales-tracking`)
 

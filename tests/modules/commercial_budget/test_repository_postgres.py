@@ -136,30 +136,57 @@ async def _nets(repository, period: str) -> dict[tuple[str, str], Decimal]:
         return {(item.customer_key, item.sku): item.net for item in models}
 
 
-async def test_the_lines_of_a_month_are_replaced_and_a_closed_one_keeps_its_own(
+async def test_the_lines_of_a_month_are_replaced_and_a_closed_one_changes_nothing(
     repository,
 ) -> None:
-    async def copy(*lines: SaleLine) -> None:
-        await repository.replace_month(PERIOD, rules.customer_months(lines), NOW, (), lines)
+    async def copy(*lines: SaleLine):
+        return await repository.replace_month(
+            PERIOD, rules.customer_months(lines), NOW, [paid(C1, "1")], lines
+        )
 
     await copy(_line(C1, "a", "10"), _line(C1, "b", "5"))
     await copy(_line(C1, "a", "12"), _line(C2, "", "3"))
-    assert await _nets(repository, PERIOD) == {(C1, "a"): D(12), (C2, ""): D(3)}
-    assert (await repository.loads())[PERIOD].detail_lines == 2
+    kept = {(C1, "a"): D(12), (C2, ""): D(3)}
+    assert await _nets(repository, PERIOD) == kept
+    load = (await repository.loads())[PERIOD]
+    assert load.detail_lines == 2 and load.net == D(15)
 
-    # Copied before Seguimiento de ventas: the sales by customer, no detail.
-    await repository.replace_month(BEFORE, [sold(C1, "7", "6")], NOW)
-    assert (await repository.loads())[BEFORE].detail_lines is None
-    for month in (PERIOD, BEFORE):
-        await repository.close(month, Picture([]), 0, "lider", NOW)
-    assert await repository.replace_lines(BEFORE, [_line(C1, "a", "8")], NOW) == 1
-    assert (await repository.loads())[BEFORE].net == D(7)
+    # A copy that arrives after the close: neither the lines nor the totals move.
+    await repository.close(PERIOD, Picture([]), 0, "lider", NOW)
+    assert (await copy(_line(C1, "a", "99"))).net == D(15)
+    assert await _nets(repository, PERIOD) == kept
+    assert (await repository.loads())[PERIOD] == load
+    months = await repository.rep_months([PERIOD])
+    assert sum(item.net for item in months) == D(15)
 
-    # A copy that arrives after the close changes no line.
-    await copy(_line(C1, "a", "99"))
-    assert await repository.replace_lines(BEFORE, [], NOW) == 1
-    assert await _nets(repository, PERIOD) == {(C1, "a"): D(12), (C2, ""): D(3)}
-    assert await _nets(repository, BEFORE) == {(C1, "a"): D(8)}
+
+async def test_a_month_closed_without_lines_gets_them_with_its_totals(repository) -> None:
+    await repository.replace_month(PERIOD, [sold(C1, "7", "6")], NOW)
+    assert (await repository.loads())[PERIOD].detail_lines is None
+    await repository.close(PERIOD, Picture([]), 0, "lider", NOW)
+
+    lines = [_line(C1, "a", "8")]
+    await repository.replace_month(PERIOD, rules.customer_months(lines), NOW, (), lines)
+
+    assert await _nets(repository, PERIOD) == {(C1, "a"): D(8)}
+    assert sum(item.net for item in await repository.rep_months([PERIOD])) == D(8)
+
+
+async def test_a_close_over_another_copy_is_refused(repository) -> None:
+    lines = [_line(C1, "a", "8")]
+    await repository.replace_month(BEFORE, rules.customer_months(lines), NOW, (), lines)
+    await repository.replace_month(PERIOD, rules.customer_months(lines), NOW, (), lines)
+    seen = {month: load.loaded_at for month, load in (await repository.loads()).items()}
+    copied = {month: seen[month] for month in (PERIOD, BEFORE)}
+    later = datetime(2001, 4, 3, tzinfo=UTC)
+    await repository.replace_month(BEFORE, rules.customer_months(lines), later, (), lines)
+
+    with pytest.raises(ConflictError, match="ventas"):
+        await repository.close(PERIOD, Picture([]), 0, "lider", NOW, copied)
+    assert (await repository.period(PERIOD)).status == OPEN
+    copied[BEFORE] = later
+    closed = await repository.close(PERIOD, Picture([]), 0, "lider", NOW, copied)
+    assert closed.status == CLOSED
 
 
 async def _frozen(repository) -> dict[str, str | None]:
@@ -224,7 +251,7 @@ async def test_months_budgets_close_and_reopen(repository) -> None:
         actor="bi",
         source=FILE,
         note="Ppto.xlsx",
-        now=NOW,
+        now=datetime(2001, 4, 2, 1, tzinfo=UTC),
     )
     assert first[0].version == 1 and {b.version for b in second} == {2, 1}
     budgets = await repository.budgets(PERIOD)

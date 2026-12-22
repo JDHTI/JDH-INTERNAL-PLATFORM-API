@@ -149,11 +149,6 @@ class FakeRepository:
         self.load_by_month[period] = load
         return load
 
-    async def replace_lines(self, period, lines, now) -> int:
-        self.lines_by_month[period] = list(lines)
-        self.load_by_month[period] = replace(self.load_by_month[period], detail_lines=len(lines))
-        return len(lines)
-
     async def loads(self) -> dict[str, MonthLoad]:
         return dict(self.load_by_month)
 
@@ -233,8 +228,13 @@ class FakeRepository:
         ]
         return found[:limit]
 
-    async def close(self, period, snapshot, expected_version, actor, now) -> BudgetPeriod:
+    async def close(
+        self, period, snapshot, expected_version, actor, now, copied=None
+    ) -> BudgetPeriod:
         month = await self.period(period)
+        for name, loaded_at in (copied or {}).items():
+            if self.load_by_month[name].loaded_at != loaded_at:
+                raise ConflictError("Las ventas cambiaron")
         if month.status == CLOSED:
             raise ConflictError("ya cerrado")
         if month.version != expected_version:

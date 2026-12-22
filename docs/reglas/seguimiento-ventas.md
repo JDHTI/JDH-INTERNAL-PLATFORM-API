@@ -114,6 +114,7 @@ vendió cada vendedor; esta vista dice qué vendió y a quién.
   - Un mes abierto usa la asignación de hoy en todos sus cortes, para comparar igual con igual.
   - En los meses cerrados antes del 2026-12-21, los clientes del mes tienen el vendedor de la foto del
     presupuesto y los que solo aparecen en las comparaciones, el de hoy. La pantalla lo avisa. Su
-    detalle se copió después del cierre, así que puede diferir un poco del tablero.
+    detalle se copió después del cierre, así que puede diferir un poco del tablero; y si el vendedor
+    de hoy no estaba en esa foto, la venta de comparación de su cliente no se muestra.
   - Un mes cuyo detalle no se ha copiado se avisa: su cifra falta, no es 0.
 - **Desde:** 2026-12-21.

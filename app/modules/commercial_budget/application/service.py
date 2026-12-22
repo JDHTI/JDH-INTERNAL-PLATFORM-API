@@ -14,6 +14,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import logging
 import unicodedata
 from collections.abc import Callable, Mapping, Sequence
@@ -585,7 +586,8 @@ class BudgetService:
         Raises:
             InvalidInputError: The month has not finished, or its sales or the detail of its
                 five months are not copied.
-            ConflictError: It is closed already, or the budget changed while closing.
+            ConflictError: It is closed already, or the budget or the sales changed while
+                closing.
         """
 
         await self._require_leader(principal, "cierran")
@@ -607,6 +609,7 @@ class BudgetService:
                 f"Falta el detalle de ventas de {', '.join(missing)} para congelar Seguimiento de "
                 "ventas; sincroniza antes de cerrar"
             )
+        copied = {month: loads[month].loaded_at for month in periods.window(period)}
         rows = [row for row in await self.live_rows(period) if not rules.is_parked(row)]
         return await self.repository.close(
             period,
@@ -614,6 +617,7 @@ class BudgetService:
             stored.version,
             principal.email,
             datetime.now(UTC),
+            copied,
         )
 
     async def reopen(self, principal: Principal, period: str) -> BudgetPeriod:
@@ -677,8 +681,10 @@ class BudgetService:
         """Copy the rep master, the sales and the collection: the current month, the previous
         one when not closed, and up to ``backfill_months`` missing months of the history (the
         newest first), from a year before the start. A month copied before the collection
-        (2026-12-17) or the detail (2026-12-21) counts as missing; a closed one only gets its
-        detail, once, and keeps the totals it was closed with."""
+        (2026-12-17) counts as missing unless it is closed; one without its detail (2026-12-21)
+        always does, once: its board is the picture it was closed with, and the months that
+        compare with it read the same sales in the budget and in Seguimiento de ventas. A read
+        with less than half of what was copied is left out («revisar»)."""
 
         today = self._today()
         now = datetime.now(UTC)
@@ -701,16 +707,19 @@ class BudgetService:
         ]
         targets += [month for month in missing if month not in targets][: self.backfill_months]
         done: dict[str, Any] = {}
-        detail: dict[str, int] = {}
+        doubtful: list[str] = []
         for month in targets:
             start, following = periods.bounds(month)
             lines = await self.warehouse.month_lines(start, following)
-            if month in closed and month in loads:
-                detail[month] = await self.repository.replace_lines(month, lines, datetime.now(UTC))
+            sales = await asyncio.to_thread(rules.customer_months, lines)
+            if month in loads and rules.is_partial(sales, loads[month].net):
+                # The warehouse was reloading the month: the copy it has stays.
+                logger.warning("commercial budget: partial sales of %s not copied", month)
+                doubtful.append(month)
                 continue
             collections = await self.warehouse.collection(start, following)
             load = await self.repository.replace_month(
-                month, rules.customer_months(lines), datetime.now(UTC), collections, lines
+                month, sales, datetime.now(UTC), collections, lines
             )
             done[month] = {
                 "clientes": load.customers,
@@ -718,8 +727,13 @@ class BudgetService:
                 "venta": str(load.net),
                 "recaudo": str(load.collection),
             }
-        pending = [month for month in missing if month not in done and month not in detail]
-        return {"vendedores": saved_reps, "meses": done, "detalle": detail, "pendientes": pending}
+        pending = [month for month in missing if month not in done]
+        return {
+            "vendedores": saved_reps,
+            "meses": done,
+            "revisar": doubtful,
+            "pendientes": pending,
+        }
 
     async def sync(self, principal: Principal) -> JobRun:
         """Queue the copy now (``manage``) as the background job ``commercial-budget-sales``.
