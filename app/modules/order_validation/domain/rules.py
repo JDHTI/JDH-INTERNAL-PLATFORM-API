@@ -6,9 +6,10 @@ and the margin a support brings back is
 
     effective margin = 1 - (cost - supplier amount) / price = margin + supplier amount / price
 
-Every per-unit method is reduced to the supplier amount as a share of the cost (``share``),
-so the box/unit question of the support never meets the unit of the order: only ratios
-taken inside the support itself are used. Then ``amount / price = share x (1 - margin)``.
+Every per-unit method is reduced to the supplier amount as a share of the cost (``share``).
+Then ``amount / price = share x (1 - margin)``. A percentage support uses ratios taken inside
+the support itself; one written in pesos uses the order's own cost when it is in the same unit
+(:func:`comparable_cost`), so its pesos count whole, and else the support's ratio too.
 """
 
 from __future__ import annotations
@@ -68,6 +69,8 @@ FREE_PRICE = "precio_libre"
 COST_MISMATCH = "costo_distinto"
 # The cost the file implies and the warehouse's average cost differ when more than 1 % apart.
 COST_TOLERANCE = Decimal("0.01")
+# Two costs further apart than this are in different units: a box holds at least two units.
+UNIT_RATIO = Decimal("1.4")
 DEFAULT_POLICY = OrderPolicy()
 
 BASIS = {
@@ -349,9 +352,9 @@ def share_of_cost(
 
     Rules v2: the amount is :func:`unit_amount` per inventory unit, with the list price at
     the customer's optimal margin (``target``: list price = cost / (1 − target)). The cost is
-    the line's when it is known (the quoter), else the support's DWH cost (the validator, whose
-    file prices are not in inventory units). Without either, the references stored with the
-    support decide, as before.
+    the line's when it is known (the quoter, and the validator for a support in pesos:
+    :func:`comparable_cost`), else the support's DWH cost. Without either, the references stored
+    with the support decide, as before.
 
     A % Margen Garantizado pays what is missing to reach its margin at the price sold: from
     the line's ``margin`` without the support it is ``max(0, (g − m) / (1 − m))`` of the cost
@@ -404,6 +407,30 @@ def share_of_cost(
             how = _HOW[method].format(value=pct(value), money=f"{shown:,.2f}")
             return max(ZERO, amount / base), how
     return _share_from_references(agreement)
+
+
+def comparable_cost(agreement: Agreement, line: OrderLine) -> Decimal | None:
+    """The order line's own cost per unit, for a support written in pesos (BI, 2026-12-22).
+
+    The supplier's pesos are fixed: a supported cost of $39.569,67 is that, whatever cost the
+    order carries. The support's DWH cost has the family's cost increase and the order's does
+    not, so the DWH proportion applied to the order's cost moved the margin (1419, Familia,
+    PV-00004043: 17,33 % instead of 17,00 %). Taken over the line's cost the pesos stay whole.
+
+    ``None`` keeps the proportion of the DWH cost: a percentage support (the same proportion on
+    any cost), no cost to compare with, or an order in another unit (box against unit), told by
+    a cost more than :data:`UNIT_RATIO` times the other.
+    """
+
+    dwh = agreement.dwh_unit_cost
+    if agreement.calc_method not in pricing.MONEY_METHODS or dwh is None or dwh <= ZERO:
+        return None
+    if line.unit_price is None or line.margin_pct is None:
+        return None
+    cost = line.unit_price * (ONE - (line.discount_pct or ZERO)) * (ONE - line.margin_pct)
+    if cost <= ZERO or max(cost / dwh, dwh / cost) > UNIT_RATIO:
+        return None
+    return cost
 
 
 def floor_price(agreement: Agreement) -> Decimal | None:
@@ -614,6 +641,7 @@ def transferred_support(
     share: Decimal,
     margin: Decimal,
     optimal: Decimal | None,
+    cost: Decimal | None = None,
 ) -> tuple[Decimal, str | None]:
     """The part of a support the customer got, as a fraction of the line's net price.
 
@@ -636,6 +664,9 @@ def transferred_support(
         share (Decimal): The supplier's money as a share of the cost (:func:`share_of_cost`).
         margin (Decimal): The line's margin without the support, on its net price.
         optimal (Decimal | None): The product's optimal margin for the customer.
+        cost (Decimal | None): The line's own cost when the pesos of the support were taken over
+            it (:func:`comparable_cost`). The negotiated price stays the suggested one of the
+            supports master, on the support's DWH cost.
 
     Returns:
         tuple[Decimal, str | None]: The fraction recognized and why it is less than the whole.
@@ -647,6 +678,10 @@ def transferred_support(
         return full, None
     listed = ONE / (ONE - optimal) if optimal is not None and optimal < ONE else None
     negotiated = negotiated_price(share, listed)
+    if cost is not None and agreement.dwh_unit_cost is not None:
+        on_dwh, _ = share_of_cost(agreement, target=optimal)
+        master = negotiated_price(on_dwh, listed) if on_dwh is not None else None
+        negotiated = master * agreement.dwh_unit_cost / cost if master is not None else None
     if negotiated is None or negotiated <= ZERO:
         return full, None
     sold = ONE / (ONE - margin)
@@ -755,7 +790,8 @@ def check(
     if method not in AMOUNT_METHODS:
         return _outcome(agreement, "no_evaluable", f"Método {method} no evaluable por pedido")
 
-    share, how = share_of_cost(agreement, target=reference, margin=margin)
+    cost = comparable_cost(agreement, line)
+    share, how = share_of_cost(agreement, cost, target=reference, margin=margin)
     if share is None:
         return _outcome(agreement, "no_evaluable", f"No se puede evaluar: {how}")
     required = required_margin(agreement, reference)
@@ -775,7 +811,7 @@ def check(
     elif full_support:
         recognized, why = full, None
     else:
-        recognized, why = transferred_support(agreement, share, margin, reference)
+        recognized, why = transferred_support(agreement, share, margin, reference, cost)
     effective = margin + recognized
     what = f"Margen con apoyo ({how}; {why})" if why else f"Margen con apoyo ({how})"
     result = _compare(
