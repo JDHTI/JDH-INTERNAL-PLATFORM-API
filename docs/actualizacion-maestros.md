@@ -17,6 +17,11 @@ maestro, sin esperar la carga programada. Los primeros maestros son Clientes y P
   datos anteriores hasta que los nuevos están listos.
 - **Solo es manual.** No hay horarios ni sincronización automática.
 
+- **Solo de DWH a plataforma:** si el dato ya está en el DWH, el maestro de productos tiene su propio
+  botón (2026-12-22). `POST /commercial/products/sync` encola `commercial-sync-products` y
+  `GET /commercial/products/sync` da la última corrida. Pide gestión de `maestros`, no la clave de
+  este panel, y no lanza nada en el DWH.
+
 ## Permisos
 
 - La clave es `actualizacion-maestros`, encendida por defecto en BI. Un administrador la

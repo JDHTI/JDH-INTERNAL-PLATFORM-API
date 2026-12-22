@@ -60,6 +60,7 @@ from app.modules.commercial_masters.application.price_increases import (
     AnalysisCache,
     PriceIncreaseService,
 )
+from app.modules.commercial_masters.application.product_sync import ProductSyncService
 from app.modules.commercial_masters.application.service import (
     CommercialMasterService,
     MasterLookup,
@@ -1875,6 +1876,10 @@ class V1Container(containers.DeclarativeContainer):
         settings=job_settings,
         request_run=job_request.provided.set,
         wait_for_dwh_seconds=config.jobs.wait_for_dwh,
+    )
+    # «Actualizar productos» in the products master (2026-12-22): the daily copy, on demand.
+    product_sync_service = providers.Factory(
+        ProductSyncService, jobs=job_service, managers=commercial_master_manager_policy
     )
     # --- Actualización de maestros: dwh-api launches a DWH master's sequence; a success queues
     # the platform's own copies of that master (the jobs above) ---

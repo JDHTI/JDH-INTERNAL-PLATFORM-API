@@ -388,3 +388,19 @@ apoyos (ver [Costos y márgenes](costos-y-margenes.md)).
     (configuración del servidor; la cambia TI).
   - Productos no trae precios de lista.
 - **Desde:** 2026-12-07.
+
+## Actualizar productos desde el DWH {#maestros-actualizar-productos}
+
+- **Qué hace:** copia a la plataforma los productos y los proveedores comerciales que el DWH tiene en
+  ese momento, sin esperar la tarea diaria. Corre en segundo plano y recalcula los márgenes de los
+  productos que cambiaron.
+- **Dónde aplica:** Maestros › Productos › botón «Actualizar productos».
+- **Excepciones:**
+  - Lo usa quien gestiona los maestros. Los demás ven cuándo fue la última actualización.
+  - No consulta SIESA. Un producto recién creado en el ERP llega con la carga del DWH o con la
+    [actualización a pedido](maestros.md#maestros-actualizacion-a-pedido), que recarga el DWH y luego
+    hace esta misma copia.
+  - Un producto que el DWH ya no trae queda inactivo; no se borra.
+  - No trae el costo promedio, que tiene su propia tarea.
+  - Con una actualización en curso no se lanza otra.
+- **Desde:** 2026-12-22.

@@ -11,6 +11,7 @@ from uuid import UUID
 
 from dependency_injector.wiring import Provide, inject
 from fastapi import APIRouter, Depends, File, Query, Response, UploadFile
+from fastapi import status as http_status
 from pydantic import BaseModel, ConfigDict, Field
 
 from app.app_container import ApplicationContainer
@@ -28,6 +29,7 @@ from app.modules.commercial_masters.application.price_increases import (
 from app.modules.commercial_masters.application.price_increases import (
     MAX_PAGE_SIZE as PRICE_INCREASES_MAX_PAGE,
 )
+from app.modules.commercial_masters.application.product_sync import ProductSyncService
 from app.modules.commercial_masters.application.service import (
     MAX_PAGE_SIZE,
     CommercialMasterService,
@@ -71,6 +73,7 @@ from app.modules.commercial_masters.domain.sites import (
 from app.modules.commercial_masters.infrastructure.margins_file import template_workbook
 from app.modules.identity.domain.principal import Principal
 from app.modules.identity.presentation.principal import get_current_principal
+from app.modules.jobs.domain.entities import JobRun
 
 router = APIRouter(
     dependencies=[
@@ -124,6 +127,7 @@ _increases = Depends(Provide[ApplicationContainer.v1_container.price_increase_se
 _changes = Depends(Provide[ApplicationContainer.v1_container.price_change_service])
 _employee_prices = Depends(Provide[ApplicationContainer.v1_container.employee_price_service])
 _loads = Depends(Provide[ApplicationContainer.v1_container.siesa_load_service])
+_product_sync = Depends(Provide[ApplicationContainer.v1_container.product_sync_service])
 _principal = Depends(get_current_principal)
 
 
@@ -2074,6 +2078,76 @@ async def set_price_increase_system_date(
     managers only."""
 
     return _increase(await service.set_system_date(principal, increase_id, body.system_updated_on))
+
+
+class ProductSyncResponse(BaseModel):
+    """A copy of the products from the DWH (background job ``commercial-sync-products``)."""
+
+    id: UUID
+    status: Literal["queued", "running", "success", "partial", "failed"]
+    # ``manual`` (someone asked for it), ``dwh`` (the day's load), ``scheduled`` or ``startup``.
+    trigger: Literal["dwh", "scheduled", "manual", "startup"]
+    triggered_by: str | None
+    queued_at: datetime
+    started_at: datetime | None
+    finished_at: datetime | None
+    error: str | None
+    # Products copied, and the ones the DWH no longer has (kept, inactive); null until it ends.
+    products: int | None
+    deactivated: int | None
+
+
+def _product_sync_run(run: JobRun) -> ProductSyncResponse:
+    copied = next(
+        (item for item in run.detail.get("masters", ()) if item.get("master") == "products"), {}
+    )
+    return ProductSyncResponse(
+        id=run.id,
+        status=run.status.value,
+        trigger=run.trigger.value,
+        triggered_by=run.triggered_by,
+        queued_at=run.queued_at,
+        started_at=run.started_at,
+        finished_at=run.finished_at,
+        error=run.error,
+        products=copied.get("upserted"),
+        deactivated=copied.get("deactivated"),
+    )
+
+
+@router.get(
+    "/products/sync",
+    response_model=ProductSyncResponse | None,
+    summary="The latest copy of the products from the DWH",
+)
+@inject
+async def latest_product_sync(
+    service: ProductSyncService = _product_sync,
+) -> ProductSyncResponse | None:
+    """By hand or the daily one: when the products were last updated, and how to follow a copy
+    in course. Null when none has run."""
+
+    run = await service.latest()
+    return _product_sync_run(run) if run else None
+
+
+@router.post(
+    "/products/sync",
+    response_model=ProductSyncResponse,
+    status_code=http_status.HTTP_202_ACCEPTED,
+    summary="Copy the products from the DWH now (in the background)",
+)
+@inject
+async def start_product_sync(
+    principal: Principal = _principal, service: ProductSyncService = _product_sync
+) -> ProductSyncResponse:
+    """``manage`` on the masters. Copies the products and their commercial suppliers with what
+    the DWH has now, and recomputes the margins of the ones that changed; follow it with
+    ``GET /products/sync``. It does not ask SIESA: a product just created there comes with the
+    DWH's own load or with «Actualización de maestros». 409 when a copy is in course or the
+    background jobs are off."""
+
+    return _product_sync_run(await service.start(principal))
 
 
 @router.get("/products/{sku}", response_model=ProductResponse, summary="Get a product")
