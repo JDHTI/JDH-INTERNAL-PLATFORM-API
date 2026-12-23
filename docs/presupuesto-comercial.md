@@ -41,7 +41,7 @@ Comprobadas contra la plantilla de BI de septiembre de 2026 (piloto en el DWH, 2
 | % var. venta LY | presupuesto de venta / venta del mismo mes del año anterior − 1 |
 | Cumplimiento | venta / presupuesto de venta. Desde 2026-12-17 también margen / ppto de margen (`margin_compliance`), clientes / ppto de clientes (`customers_compliance`) y recaudo / ppto de recaudo (`collection_compliance`, con `collection_gap` = recaudo − ppto) |
 | Margen contra ppto | margen − presupuesto de margen (fracción: 0,01 = un punto) |
-| Recaudo (2026-12-17) | `sum(valor_recibo)` de `consumo.recaudos` por `fecha_recaudo`, sin anulados y una fila por recibo (`es_primer_medio`). Va al vendedor actual de la sucursal, como la venta. Se copia con la venta a `collection_month_customers` (migración 0132); `sales_month_loads.collection` nulo = mes copiado antes, que la tarea vuelve a copiar salvo que esté cerrado |
+| Recaudo (2026-12-23) | `sum(valor_credito − valor_debito)` de `consumo.recaudos_cuentas` por `fecha_docto`, cuentas 130505 y 280505, documentos RC, RCI y NCC, sin anulados. Va al vendedor actual de la sucursal, como la venta. Se copia con la venta a `collection_month_customers` (migración 0132). `sales_month_loads.collection_rule` (0138) dice con qué regla se copió: si es anterior, la tarea vuelve a leer solo el recaudo de ese mes, una vez. La foto de un mes cerrado no cambia |
 | Totales (equipo, regional, unidad, compañía) | venta, clientes, recaudo y presupuestos se suman. El margen real se pondera por venta y el presupuestado por presupuesto (`SUMAPRODUCTO`), como la plantilla |
 | Precisión | las fracciones se guardan con 6 decimales; la pantalla y el Excel muestran 2 (`0.00%`) desde 2026-12-17 |
 

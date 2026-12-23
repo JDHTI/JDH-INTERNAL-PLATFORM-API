@@ -19,6 +19,7 @@ from app.infrastructure.database import Database
 from app.modules.commercial_budget.domain import rules
 from app.modules.commercial_budget.domain.entities import (
     CLOSED,
+    COLLECTION_RULE,
     FILE,
     MANUAL,
     NO_REP,
@@ -120,6 +121,12 @@ async def test_the_collection_is_grouped_with_the_sales_by_current_rep(repositor
     assert months[(PERIOD, "102")].net == 0 and months[(PERIOD, "102")].collection == D(9)
     assert months[(PERIOD, "102")].customers == 0
     assert months[(PERIOD, NO_REP)].collection == D(1)
+
+    # The collection alone, with the rule by account: the sales stay.
+    await repository.replace_collection(PERIOD, [paid(C1, "4")])
+    again = (await repository.loads())[PERIOD]
+    assert again.collection == D(4) and again.net == load.net
+    assert again.collection_rule == COLLECTION_RULE
 
 
 def _line(customer: str, sku: str, net: str, co: str = "001") -> SaleLine:

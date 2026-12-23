@@ -13,6 +13,7 @@ from app.modules.commercial_budget.domain import rules
 from app.modules.commercial_budget.domain.entities import (
     BUDGET_FIELDS,
     CLOSED,
+    COLLECTION_RULE,
     OPEN,
     Assignment,
     Budget,
@@ -143,11 +144,20 @@ class FakeRepository:
             sum((i.net for i in sales), D(0)),
             sum((i.amount for i in collections), D(0)),
             None if lines is None else len(lines),
+            COLLECTION_RULE,
         )
         if lines is not None:
             self.lines_by_month[period] = list(lines)
         self.load_by_month[period] = load
         return load
+
+    async def replace_collection(self, period, collections) -> None:
+        self.collections_by_month[period] = list(collections)
+        self.load_by_month[period] = replace(
+            self.load_by_month[period],
+            collection=sum((i.amount for i in collections), D(0)),
+            collection_rule=COLLECTION_RULE,
+        )
 
     async def loads(self) -> dict[str, MonthLoad]:
         return dict(self.load_by_month)

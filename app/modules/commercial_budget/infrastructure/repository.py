@@ -9,7 +9,7 @@ from decimal import Decimal
 from typing import Any
 from uuid import uuid4
 
-from sqlalchemy import delete, func, insert, select, text
+from sqlalchemy import delete, func, insert, select, text, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -18,6 +18,7 @@ from app.infrastructure.database import Database
 from app.modules.commercial_budget.domain.entities import (
     BUDGET_FIELDS,
     CLOSED,
+    COLLECTION_RULE,
     NO_REP,
     OPEN,
     Budget,
@@ -99,7 +100,20 @@ def _load(model: SalesMonthLoadModel) -> MonthLoad:
         model.net,
         model.collection,
         model.detail_lines,
+        model.collection_rule,
     )
+
+
+def _receipts(period: str, collections: Sequence[CustomerCollection]) -> list[dict]:
+    return [
+        {
+            "period": period,
+            "customer_key": item.customer_key,
+            "amount": item.amount,
+            "receipts": item.receipts,
+        }
+        for item in collections
+    ]
 
 
 async def _insert(session: AsyncSession, table: Any, rows: list[dict]) -> None:
@@ -225,15 +239,7 @@ class SqlAlchemyBudgetRepository:
             }
             for item in sales
         ]
-        receipts = [
-            {
-                "period": period,
-                "customer_key": item.customer_key,
-                "amount": item.amount,
-                "receipts": item.receipts,
-            }
-            for item in collections
-        ]
+        receipts = _receipts(period, collections)
         load = {
             "period": period,
             "loaded_at": now,
@@ -241,6 +247,7 @@ class SqlAlchemyBudgetRepository:
             "lines": sum(item.lines for item in sales),
             "net": sum((item.net for item in sales), ZERO),
             "collection": sum((item.amount for item in collections), ZERO),
+            "collection_rule": COLLECTION_RULE,
         }
         async with self.database.session_factory() as session, session.begin():
             # Two copies of the same month at once (the job and a person, 2026-11-26) both
@@ -274,6 +281,26 @@ class SqlAlchemyBudgetRepository:
                 )
             )
         return MonthLoad(**load)
+
+    async def replace_collection(
+        self, period: str, collections: Sequence[CustomerCollection]
+    ) -> None:
+        """Store only the collection of a month already copied, also a closed one: its sales
+        and its picture do not change."""
+
+        C = CollectionMonthCustomerModel
+        async with self.database.session_factory() as session, session.begin():
+            await _lock(session, f"sales_month:{period}")
+            await session.execute(delete(C).where(C.period == period))
+            await _insert(session, C, _receipts(period, collections))
+            await session.execute(
+                update(SalesMonthLoadModel)
+                .where(SalesMonthLoadModel.period == period)
+                .values(
+                    collection=sum((item.amount for item in collections), ZERO),
+                    collection_rule=COLLECTION_RULE,
+                )
+            )
 
     async def loads(self) -> dict[str, MonthLoad]:
         async with self.database.session_factory() as session:
