@@ -131,7 +131,24 @@ Desde el 2026-11-19 una actualización sigue el flujo de la cotización, entera:
 3. **Pendiente de carga.** Quien valida el tipo la aprueba (`POST /validate`, sin código: la
    lista es la suya). Se liberan los archivos de SIESA: `GET /quotations/{id}/export.xlsx|txt`
    (las dos hojas, `Precios` e `Impuestos en valor`, o el plano con `0126` y `0127`).
-4. **Cargada.** Quien valida la marca cargada (`POST /uploaded`).
+4. **Cargada.** Quien valida la marca cargada (`POST /uploaded`). A quien la creó (y a quien la
+   envió, si es otra persona) le llega el aviso «Lista X cargada en SIESA» en la campana.
+
+**Varias a la vez (2026-12-23).** Lo que se acumula en `pendiente_carga` se carga con un solo
+archivo; el proceso de una en una sigue igual. Sirve para actualizaciones de lista y para
+cotizaciones de cliente, juntas o por separado. Solo para quien valida cada tipo.
+
+| Endpoint | Qué hace |
+| --- | --- |
+| `GET /quotations/to-load/file.xlsx\|txt?id=…&id=…` | Un Excel o un plano con las actualizaciones pedidas (1 a 200) |
+| `POST /quotations/to-load/uploaded` `{items: [{id, version}]}` | Las marca cargadas, todas o ninguna, y avisa a cada quien. Responde los resúmenes |
+
+- Cada actualización conserva su fecha de activación (hoy, si ya pasó).
+- Una referencia repetida en la misma lista y la misma fecha sale una vez, con el precio que se
+  validó de último. Con fechas distintas salen las dos.
+- Las listas nuevas (`0112`) van primero en el plano. El Excel no las crea, igual que el de una
+  sola cotización.
+- 409 si alguna ya no está pendiente de carga o cambió de versión: no se marca ninguna.
 
 Una actualización **pendiente de carga o cargada está cerrada**: sus datos no cambian, ni con
 un refresco. Para volver a actualizar la lista se crea una nueva. Las pendientes de validación

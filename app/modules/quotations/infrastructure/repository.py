@@ -407,6 +407,31 @@ class SqlAlchemyQuotationRepository:
                     L.__table__.insert(), [_line_values(quotation.id, line) for line in inserted]
                 )
 
+    async def write_headers(self, headers: Sequence[tuple[Quotation, int]]) -> None:
+        """Write several headers, each if nobody changed it meanwhile, all in one
+        transaction: one that changed refuses them all.
+
+        Args:
+            headers (Sequence[tuple[Quotation, int]]): Each new header with the version the
+                caller read.
+
+        Raises:
+            ConflictError: One is gone or its version is not the expected one any more.
+        """
+
+        async with self.database.session_factory() as session, session.begin():
+            # In id order: two people marking the same ones never wait for each other.
+            for quotation, expected_version in sorted(headers, key=lambda item: item[0].id):
+                values = _header_values(quotation)
+                values.pop("id")
+                result = await session.execute(
+                    update(Q)
+                    .where(Q.id == quotation.id, Q.version == expected_version)
+                    .values(**values)
+                )
+                if result.rowcount == 0:
+                    raise ConflictError(_CHANGED)
+
     async def delete(self, quotation_id: UUID) -> bool:
         """Delete a quotation and its lines.
 

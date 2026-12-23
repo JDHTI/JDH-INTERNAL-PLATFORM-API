@@ -106,6 +106,29 @@ async def test_one_notice_per_person_never_to_who_raised_it(world) -> None:
     assert notice.actor_user_id == jefe.user_id and notice.created_by == jefe.email
 
 
+async def test_a_notice_for_one_person_reaches_nobody_else(world) -> None:
+    ana = principal("ana@jdh.com.co")
+    luis = principal("luis@jdh.com.co")
+    guest = principal("fuera@jdh.com.co")
+    jefe = principal("jefe@jdh.com.co")
+    world.areas.area(
+        "comercial",
+        (ana.user_id, "productos-alzas"),
+        (luis.user_id, "productos-alzas"),
+        (jefe.user_id, "productos-alzas"),
+    )
+
+    result = await _notify(world, actor=jefe, only=[ana.user_id, guest.user_id, jefe.user_id])
+
+    assert result.recipients == 2
+    assert (await world.service.feed(luis)).total == 0
+    assert (await world.service.feed(jefe)).total == 0
+    feed = await world.service.feed(ana)
+    assert feed.items[0].href == "/comercial/maestros/productos?vista=alzas"
+    # Outside the areas of the type they are told all the same, without a page.
+    assert (await world.service.feed(guest)).items[0].href == "/"
+
+
 async def test_the_key_makes_a_repeat_harmless(world) -> None:
     ana = principal("ana@jdh.com.co")
     world.areas.area("comercial", (ana.user_id, "productos-alzas"))

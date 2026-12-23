@@ -146,8 +146,12 @@ por [Listas principales](listas-principales.md).
   - Al enviarla a validación, BI recibe una notificación en la campana de la plataforma
     («Actualización de lista por validar») que abre la actualización. Las Listas principales no
     avisan: son de BI.
+  - Al marcarla cargada, quien la creó recibe en su campana «Lista … cargada en SIESA», con las
+    referencias y la fecha de vigencia. Si otra persona la envió a validación, también le llega.
+    Quien la cargó no recibe su propio aviso.
 - **Desde:** 2026-11-19. Decisión de BI: la actualización se valida completa; la revisión por
-  ítem queda solo en Listas principales. La notificación a BI rige desde el 2026-12-18.
+  ítem queda solo en Listas principales. La notificación a BI rige desde el 2026-12-18 y la de
+  lista cargada desde el 2026-12-23.
 
 ## Actualización de lista de precios para los clientes {#actualizacion-aviso-clientes}
 
@@ -199,6 +203,23 @@ por [Listas principales](listas-principales.md).
   - El plano es texto ASCII: una descripción o referencia con tildes o más larga que su campo no
     se puede escribir.
 - **Desde:** Sin fecha registrada. La fecha de activación vencida se corrige desde el 2026-11-20.
+
+## Un solo archivo para varias listas {#actualizacion-archivo-combinado}
+
+- **Qué hace:** cuando hay varias listas validadas por cargar, se descarga un solo Excel o un solo
+  plano con todas las que se elijan y se marcan cargadas juntas. Cada una se puede seguir
+  descargando y marcando por separado.
+- **Dónde aplica:** Actualización de listas › «Por cargar» (actualizaciones y cotizaciones
+  validadas).
+- **Excepciones:**
+  - Cada lista conserva la fecha de activación con que se validó; si ya pasó, sale la de hoy.
+  - Si una referencia está en dos actualizaciones de la misma lista con la misma fecha, va el
+    precio que se validó de último. Con fechas distintas van los dos precios.
+  - Se marcan todas o ninguna: si una cambió o alguien ya la marcó, hay que recargar y descargar
+    el archivo de nuevo.
+  - El Excel no crea listas nuevas en SIESA. Si el archivo lleva una creación, se carga el plano.
+  - Máximo 200 listas por archivo.
+- **Desde:** 2026-12-23.
 
 ## Impuesto al licor en los archivos {#actualizacion-impuesto-licor}
 

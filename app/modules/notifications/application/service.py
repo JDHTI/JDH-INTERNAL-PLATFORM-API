@@ -34,7 +34,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import uuid
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime, time, timedelta
 from typing import Any
@@ -505,6 +505,7 @@ class NotificationService:
         params: Mapping[str, Any] | None = None,
         data: Mapping[str, Any] | None = None,
         actor: Principal | None = None,
+        only: Sequence[UUID] | None = None,
     ) -> NotifyResult:
         """Tell the areas TI routes this type to what a module just did.
 
@@ -518,6 +519,9 @@ class NotificationService:
             params (Mapping[str, Any] | None): Values of the type's link paths.
             data (Mapping[str, Any] | None): Values the UI may show with the notice.
             actor (Principal | None): Who did it; they are not told.
+            only (Sequence[UUID] | None): Just these people (the ones who asked for it).
+                The areas say which page each one opens; one found in none of them is
+                told without a page.
 
         Returns:
             NotifyResult: The notification (``None`` when nobody had to receive it),
@@ -545,12 +549,17 @@ class NotificationService:
             for user_id, module in audience.members:
                 if user_id in recipients or (actor is not None and user_id == actor.user_id):
                     continue
+                if only is not None and user_id not in only:
+                    continue
                 recipients[user_id] = (
                     audience.area_id,
                     path_for(kind, module, audience.slug, params),
                 )
                 if audience.slug not in reached:
                     reached.append(audience.slug)
+        for user_id in only or ():
+            if actor is None or user_id != actor.user_id:
+                recipients.setdefault(user_id, (None, None))
         if not recipients:
             return NotifyResult(None, False, 0)
         notification = self._platform_notice(

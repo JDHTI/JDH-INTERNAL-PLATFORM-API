@@ -61,6 +61,7 @@ from app.modules.quotations.domain.export import (
     ExportTaxRow,
     NewPriceList,
     PriceListExport,
+    combined,
     loadable_date,
 )
 from app.modules.quotations.domain.list_notice import list_notice
@@ -74,6 +75,7 @@ from app.modules.quotations.domain.ports import (
     MasterSource,
     Notifier,
     OfferWriter,
+    People,
     QuotationRepository,
     SalesScope,
     SalesScopeResolver,
@@ -89,6 +91,8 @@ logger = logging.getLogger(__name__)
 # The salespeople module's scope of a person linked to SIESA supervisor codes: a coordinator.
 TEAM_SCOPE = "team"
 MAX_PAGE_SIZE = 100
+# Updates one combined SIESA file may take: what «Por cargar» shows of each kind.
+MAX_COMBINED = 200
 MAX_PRICE = Decimal(10) ** 15
 # Most SKUs of a list update: list 1 (GENERAL) has about 7,600.
 LIST_MAX_LINES = 10_000
@@ -507,6 +511,7 @@ class QuotationService:
         cost_rules: CostRules | None = None,
         notifier: Notifier | None = None,
         notice_writer: ListNoticeWriter | None = None,
+        people: People | None = None,
     ) -> None:
         """Create the service.
 
@@ -553,12 +558,16 @@ class QuotationService:
                 negotiation threshold and the cost factor of each list family in force.
                 Without it, ``policy`` and the code's factors.
             notifier (Notifier | None): Tells BI that a quotation or a list update went to
-                validation (2026-12-18). Without it nobody is told.
+                validation (2026-12-18), and whoever asked for it that it was loaded in
+                SIESA (2026-12-23). Without it nobody is told.
             notice_writer (ListNoticeWriter | None): Writes the «Actualización de lista de
                 precios» workbook of a list update (2026-12-18).
+            people (People | None): Finds who sent an update to validation when another
+                person created it. Without it only the creator is told.
         """
 
         self.notifier = notifier
+        self.people = people
         self.notice_writer = notice_writer
         self.cost_rules = cost_rules
         self.template_reader = template_reader
@@ -4451,17 +4460,122 @@ class QuotationService:
         self._check_version(quotation, version)
         if quotation.status != vocabulary.UPLOAD_PENDING:
             raise ConflictError("Solo se marca como cargada una cotización pendiente de carga")
-        now = datetime.now(UTC)
-        uploaded = replace(
-            quotation,
-            status=vocabulary.UPLOADED,
-            uploaded_at=now,
-            uploaded_by=principal.email,
-            version=quotation.version + 1,
-            updated_by=principal.email,
-            updated_at=now,
+        saved = await self.repository.save(_uploaded(quotation, principal), [], version)
+        await self._notify_uploaded([saved.quotation], principal)
+        return saved
+
+    async def mark_all_uploaded(
+        self, principal: Principal, items: Sequence[tuple[UUID, int]]
+    ) -> list[Quotation]:
+        """Mark every update of a combined file as loaded in SIESA (2026-12-23), all or none.
+
+        Args:
+            principal (Principal): Who loaded the file; validates each kind.
+            items (Sequence[tuple[UUID, int]]): Each update with the version the caller saw.
+
+        Returns:
+            list[Quotation]: Their headers, in the order given.
+
+        Raises:
+            ForbiddenError: The caller does not validate one of them.
+            ConflictError: One changed, or does not wait to be loaded any more.
+        """
+
+        versions = dict(items)
+        details = await self._to_load(principal, list(versions), skus=())
+        for detail in details:
+            self._check_version(detail.quotation, versions[detail.quotation.id])
+        uploaded = [_uploaded(detail.quotation, principal) for detail in details]
+        await self.repository.write_headers([(item, versions[item.id]) for item in uploaded])
+        await self._notify_uploaded(uploaded, principal)
+        return uploaded
+
+    async def _to_load(
+        self,
+        principal: Principal,
+        quotation_ids: Sequence[UUID],
+        skus: Sequence[str] | None = None,
+    ) -> list[QuotationDetail]:
+        """The updates of a combined file, in the order given: the caller validates each one
+        and all of them wait to be loaded. ``skus`` as in :meth:`get` (none: the headers)."""
+
+        wanted = list(dict.fromkeys(quotation_ids))
+        if not wanted:
+            raise InvalidInputError("Elige las listas que van en el archivo")
+        if len(wanted) > MAX_COMBINED:
+            raise InvalidInputError(f"Un archivo lleva máximo {MAX_COMBINED} listas")
+        details = []
+        for quotation_id in wanted:
+            detail = await self.get(principal, quotation_id, skus)
+            quotation = detail.quotation
+            _whole_review(quotation)
+            if not await self.can_validate(principal, quotation.kind):
+                raise ForbiddenError("Solo quien valida las listas las descarga y las carga juntas")
+            if quotation.status != vocabulary.UPLOAD_PENDING:
+                raise ConflictError(
+                    f"La lista {quotation.export_price_list_id or quotation.price_list_id or ''} "
+                    "ya no está por cargar: recarga la página y descarga el archivo de nuevo"
+                )
+            details.append(detail)
+        return details
+
+    async def _notify_uploaded(self, quotations: Sequence[Quotation], principal: Principal) -> None:
+        """Tell whoever created each update, and whoever sent it to validation, that its prices
+        are in SIESA (2026-12-23). Never the person who loaded it.
+
+        The notice never undoes the load: a failure is only logged.
+        """
+
+        if self.notifier is None:
+            return
+        for quotation in quotations:
+            try:
+                await self._notify_loaded(self.notifier, quotation, principal)
+            except Exception as exc:  # noqa: BLE001 - the notice never blocks the load
+                logger.warning("quotations: load notice of %s not sent: %s", quotation.id, exc)
+
+    async def _notify_loaded(
+        self, notifier: Notifier, quotation: Quotation, principal: Principal
+    ) -> None:
+        code = quotation.export_price_list_id or quotation.price_list_id or ""
+        if quotation.is_list_update:
+            type_key = "listas.actualizacion-cargada"
+            name = quotation.price_list_name
+        else:
+            type_key = "cotizaciones.lista-cargada"
+            name = quotation.customer_name or quotation.customer_nit
+        count = quotation.changed_count
+        summary = f"{count} {'referencia' if count == 1 else 'referencias'} con precio nuevo"
+        activation = quotation.activation_date
+        # A past date went to the file as the day it was downloaded: it is not said.
+        if activation is not None and activation >= self.calendar.today():
+            summary += f", vigencia desde {activation.strftime('%d/%m/%Y')}"
+        await notifier.notify(
+            type_key,
+            key=f"{type_key}:{quotation.id}",
+            title=f"Lista {code} cargada en SIESA" + (f": {name}" if name else ""),
+            summary=summary,
+            params={"quotation_id": str(quotation.id)},
+            data={
+                "cotizacion_id": str(quotation.id),
+                "accion": quotation.list_action,
+                "lista": code,
+                "referencias": count,
+            },
+            actor=principal,
+            only=await self._requesters(quotation),
         )
-        return await self.repository.save(uploaded, [], version)
+
+    async def _requesters(self, quotation: Quotation) -> list[UUID]:
+        """Who created the update and, when it was another person, who sent it to validation."""
+
+        found = [quotation.created_by_id]
+        sender = (quotation.confirmed_by or "").strip().lower()
+        if self.people is not None and sender and sender != quotation.created_by.strip().lower():
+            user_id = (await self.people.active_emails()).get(sender)
+            if user_id is not None and user_id not in found:
+                found.append(user_id)
+        return found
 
     async def delete(self, principal: Principal, quotation_id: UUID) -> None:
         """Delete a quotation: its creator, or BI and admins. A finished one stays for good."""
@@ -4525,10 +4639,41 @@ class QuotationService:
                         line.value_tax_amount,
                     )
                 )
-        new_list = None
+        new_lists: tuple[NewPriceList, ...] = ()
         if quotation.list_action == vocabulary.CREATE_LIST:
-            new_list = NewPriceList(list_id, quotation.new_list_name or list_name(list_id))
-        return PriceListExport(tuple(rows), tuple(taxes), new_list)
+            new_lists = (NewPriceList(list_id, quotation.new_list_name or list_name(list_id)),)
+        return PriceListExport(tuple(rows), tuple(taxes), new_lists)
+
+    async def export_to_load(
+        self, principal: Principal, quotation_ids: Sequence[UUID], fmt: str
+    ) -> ExportFile:
+        """Several updates waiting to be loaded as one SIESA workbook (``xlsx``) or import file
+        (``txt``) (2026-12-23). Each keeps its activation date; a reference repeated on the
+        same list and date takes the price validated last.
+
+        Raises:
+            ForbiddenError: The caller does not validate one of them.
+            ConflictError: One does not wait to be loaded any more.
+        """
+
+        if fmt not in ("xlsx", "txt"):
+            raise InvalidInputError("Formato desconocido: xlsx o txt")
+        details = await self._to_load(principal, quotation_ids)
+        oldest = datetime.min.replace(tzinfo=UTC)
+        details.sort(key=lambda item: item.quotation.validated_at or oldest)
+        export = combined([self._export(detail) for detail in details])
+        stamp = self.calendar.today().strftime("%Y%m%d")
+        if fmt == "xlsx":
+            return ExportFile(
+                await asyncio.to_thread(self.workbook.write, export),
+                f"ACTUALIZACION LISTAS_{stamp}.xlsx",
+                _XLSX,
+            )
+        return ExportFile(
+            await asyncio.to_thread(self.flat_file.write, export),
+            f"precios-listas-{stamp}.txt",
+            "text/plain; charset=us-ascii",
+        )
 
     async def export(self, principal: Principal, quotation_id: UUID, fmt: str) -> ExportFile:
         """The update as the SIESA workbook (``xlsx``) or import file (``txt``)."""
@@ -4630,6 +4775,21 @@ def _whole_review(quotation: Quotation) -> None:
         raise InvalidInputError(
             "Una lista principal se valida por ítem y se carga desde «Por cargar»"
         )
+
+
+def _uploaded(quotation: Quotation, principal: Principal) -> Quotation:
+    """The header once its prices were loaded in SIESA."""
+
+    now = datetime.now(UTC)
+    return replace(
+        quotation,
+        status=vocabulary.UPLOADED,
+        uploaded_at=now,
+        uploaded_by=principal.email,
+        version=quotation.version + 1,
+        updated_by=principal.email,
+        updated_at=now,
+    )
 
 
 def _unreviewed(line: QuotationLine) -> QuotationLine:

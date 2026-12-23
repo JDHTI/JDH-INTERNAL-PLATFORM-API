@@ -95,7 +95,7 @@ def test_workbook_has_both_sheets_of_the_template() -> None:
 def test_a_new_list_goes_first_as_record_0112() -> None:
     export = PriceListExport(
         rows=(ExportRow("C01", "22858", date(2026, 11, 4), "UNID", Decimal("53958")),),
-        new_list=NewPriceList("C01", "COTIZADOR DISTRI CARPO FOODS"),
+        new_lists=(NewPriceList("C01", "COTIZADOR DISTRI CARPO FOODS"),),
     )
 
     lines = SiesaPriceFileWriter().write(export).decode("ascii").split("\r\n")

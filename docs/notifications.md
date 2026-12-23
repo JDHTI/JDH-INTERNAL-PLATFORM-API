@@ -46,6 +46,11 @@ Los módulos avisan a otras áreas con `NotificationService.notify(tipo, ...)` (
     Actualización de listas › Cotizaciones (o en el Cotizador, para quien solo lo tiene).
   - `listas.solicitud-actualizacion` (2026-12-18), cuando se envía a validación una
     actualización de lista (nunca las Listas principales). Por defecto va a BI.
+  - `listas.actualizacion-cargada` y `cotizaciones.lista-cargada` (2026-12-23), cuando BI marca
+    cargada en SIESA una actualización o la lista de una cotización, sola o con otras. Son
+    **personales** (`notify(only=...)`): le llegan solo a quien la creó y a quien la envió a
+    validación, nunca a quien la cargó. Las áreas del tipo (Comercial y BI) solo definen qué
+    página abre cada persona; apagar el tipo en el ruteo las calla.
   - Si el aviso falla, la solicitud queda igual: solo se anota en el log.
 - **Tiempo real.** `WS /notifications/live` empuja `notification.created`, `notification.read` y
   `notification.dismissed` a las pestañas abiertas. `ambito=workspace|general` separa las dos

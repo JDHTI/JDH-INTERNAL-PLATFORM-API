@@ -590,6 +590,14 @@ class FakeRepository:
     ):
         await self.save(quotation, lines, expected_version, replace_lines, inserted, removed)
 
+    async def write_headers(self, headers):
+        for quotation, expected in headers:
+            current = self.items.get(quotation.id)
+            if current is None or current.quotation.version != expected:
+                raise ConflictError("La cotización cambió")
+        for quotation, _ in headers:
+            self.items[quotation.id] = QuotationDetail(quotation, self.items[quotation.id].lines)
+
     async def delete(self, quotation_id):
         return self.items.pop(quotation_id, None) is not None
 
