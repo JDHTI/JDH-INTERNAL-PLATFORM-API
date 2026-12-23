@@ -108,14 +108,17 @@ el gasto logístico ni el margen después de logística.
 
 ## Período consultado {#ventas-periodo}
 
-- **Qué hace:** por defecto muestra del 1 de enero del año en curso a hoy. La serie agrupa por
-  día, mes o año.
-- **Dónde aplica:** Ventas e inventarios › Ventas y márgenes (fechas y agrupación).
+- **Qué hace:** se elige un año completo o un mes de ese año, en dos listas. Por defecto muestra
+  el año en curso hasta hoy. La serie va por mes cuando se mira un año y por día cuando se mira
+  un mes.
+- **Dónde aplica:** Ventas e inventarios › Ventas y márgenes, Compras ingresadas y ODC
+  pendientes (en ODC pendientes, el año y el mes son los de la fecha de la orden).
 - **Excepciones:**
-  - La fecha final nunca pasa de hoy, y la inicial no va antes de enero de 2025, el inicio de la
-    copia.
-  - Se consultan a lo sumo 1.100 días (configuración del servidor; la cambia TI).
-- **Desde:** 2026-12-07.
+  - El año o el mes en curso llegan hasta hoy. No se puede elegir un mes que no ha empezado.
+  - En Ventas y márgenes nada va antes de enero de 2025, el inicio de la copia.
+  - Inventarios no tiene filtro de fecha: es la foto de hoy contra la venta de los últimos 30
+    días calendario.
+- **Desde:** 2026-12-07. Año y mes en lugar del rango de días desde 2026-12-23.
 
 ## Frescura de los datos {#ventas-frescura}
 

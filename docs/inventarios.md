@@ -56,10 +56,12 @@ Acordadas con el área el 2026-12-07.
 
 **Canal:** es el canal **actual** del cliente (`consumo.clientes.canal`). Solo filtra la venta: el inventario no tiene canal. Con un canal, los días de inventario dicen cuánto dura todo el inventario al ritmo de ese canal.
 
-**Días de inventario** = inventario ÷ (venta a costo ÷ días de la ventana):
-- **Días calendario** por defecto, como el tablero del área.
-- **Días hábiles** a pedido (`basis=habiles`): lunes a sábado, sin festivos de Colombia.
+**Ventana de venta:** siempre los **últimos 30 días completos** (2026-12-23). La pantalla ya no la elige.
+
+**Días de inventario** = inventario ÷ (venta a costo ÷ 30):
+- Siempre en **días calendario**, como el tablero del área (2026-12-23: se quitó la opción de días hábiles).
 - Sin venta a costo no hay días.
+- La respuesta conserva `working_days` (días en hábiles) por compatibilidad; la pantalla no lo muestra.
 
 **Festivos.** Salen de la librería `holidays`, la misma de PQRSF. El 2026-12-07 se cruzó con Nager.Date y con api-colombia.com: coinciden de 2023 a 2027 (19 festivos en 2026 y 19 en 2027).
 - Hábiles de 2026: ene 25, feb 24, mar 25, abr 24, may 24, jun 23, jul 25, ago 24, sep 26, oct 26, nov 23 y dic 25.
@@ -86,9 +88,9 @@ Los tres comparten los filtros:
 | `channel` | canal del cliente |
 | `segments` | segmentos completos; se repite: `segments=bp&segments=bsp` |
 | `warehouses` | bodegas sueltas por código, hasta 100; se repite |
-| `window_days` | 1 a 365, 90 por defecto |
 | `overstock_days` | 60 por defecto |
-| `basis` | `calendario` o `habiles` |
+
+`window_days` y `basis` ya no existen (2026-12-23): si una pantalla vieja los manda, se ignoran. La ventana es siempre de 30 días calendario.
 
 | Método y ruta | Qué devuelve |
 | --- | --- |
@@ -125,7 +127,7 @@ Cada fila de `GET /inventory/items` trae el producto (proveedor, categoría, sub
   - si el DWH no responde, la API devuelve 503.
 - **Trazabilidad:** cada consulta empieza con `/* plataforma:inventarios */`, visible en `pg_stat_activity`.
 
-Configuración: `INVENTORY_DWH_TIMEOUT_SECONDS`, `INVENTORY_CACHE_SECONDS`, `INVENTORY_DEFAULT_WINDOW_DAYS`, `INVENTORY_MAX_WINDOW_DAYS` y `INVENTORY_DEFAULT_OVERSTOCK_DAYS`.
+Configuración: `INVENTORY_DWH_TIMEOUT_SECONDS`, `INVENTORY_CACHE_SECONDS`, `INVENTORY_DEFAULT_WINDOW_DAYS` (30, la ventana fija), `INVENTORY_MAX_WINDOW_DAYS` y `INVENTORY_DEFAULT_OVERSTOCK_DAYS`.
 
 ## Validación (2026-12-07)
 

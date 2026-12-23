@@ -34,6 +34,8 @@ Cualquiera de las dos claves abre también:
 
 **Valor pendiente** = (`valor_neto` − `valor_impuestos`) × pendiente ÷ ordenada. Es el valor de la línea después de descuentos y antes de IVA. Difiere del bruto en 28 líneas. Se entrega también el valor con IVA (`valor_neto_pendiente`).
 
+**Período** (2026-12-23): `year` y `month` filtran las órdenes por su fecha (`fecha_orden`), por ejemplo los pendientes de órdenes de 2025. Sin ellos entran todas las órdenes; la pantalla manda el año en curso por defecto.
+
 **Antigüedad:** días desde la orden, en cuatro tramos: 0–15, 16–30, 31–60 y más de 60. Cada tramo trae valor, líneas y participación.
 
 **Lead time pactado:**
@@ -72,7 +74,8 @@ Cualquiera de las dos claves abre también:
 **Fuente:** `consumo.entradas_compras`.
 - Cuenta las entradas de almacén (`EA-`) menos las devoluciones a proveedores (`DE-`, que vienen negativas), sin anuladas, con `valor_subtotal_local` (antes de IVA).
 - No entran los traslados `SB-` ni los `ED-`.
-- **Rango:** de día a día (`since` y `until` como `AAAA-MM-DD`, como los manda el selector de rango de fechas compartido): un solo día, una semana o varios meses. También acepta meses completos (`AAAA-MM`). Por defecto va del 1 de enero del año en curso a hoy, y abarca hasta 24 meses del calendario.
+- **Período:** un año completo (`year`) o un mes de ese año (`month`), como los eligen las dos listas de la pantalla (2026-12-23). Por defecto, el año en curso hasta hoy; un mes sin año es del año en curso.
+- `since` y `until` (días `AAAA-MM-DD` o meses `AAAA-MM`, hasta 24 meses) siguen funcionando para quien los mande, pero `year` y `month` ganan y la pantalla ya no los usa.
 
 **Desglose** (`by`): `mes` (por defecto), `proveedor`, `nit`, `co`, `bodega`, `categoria`, `subcategoria`, `linea` o `fabricante`.
 - Meses, C.O. y bodegas van en orden; el resto, de mayor a menor neto.
@@ -102,6 +105,7 @@ Filtros comunes:
 | `warehouse` | una bodega, por código; abre las líneas de una fila «por bodega» |
 | `document` | una orden de compra exacta (`ODC-64102`); abre las líneas de una fila «por orden». En compras ingresadas filtra la orden de la entrada (`docto_orden`) |
 | `q` | búsqueda; solo aplica a pendientes |
+| `year`, `month` | el año (2000 en adelante) y el mes (1 a 12). En pendientes, por fecha de la orden; en compras ingresadas, el período leído |
 
 | Método y ruta | Qué devuelve |
 | --- | --- |
@@ -120,6 +124,11 @@ Los CSV van separados por `;`, con coma decimal y en UTF-8 con BOM, para que Exc
 - Corren a lo sumo dos consultas a la vez.
 - Las consultas van marcadas `/* plataforma:compras */`.
 - Si el DWH no responde, la API devuelve 503.
+
+### ODC pendientes y el corte de 30 s del proxy
+
+- Las líneas pendientes, los días pactados y las entradas recientes (lead time real) se leen a la vez, con un límite común de 25 s. Antes se leían una tras otra: el 2026-12-23, a las 09:10, el resumen tardó 34,5 s y el proxy lo cortó.
+- Si el DWH tarda más, la API responde 503 con «intenta de nuevo en un momento». Las lecturas siguen y dejan la respuesta en caché para el reintento.
 
 ### Compras ingresadas y el corte de 30 s del proxy
 
