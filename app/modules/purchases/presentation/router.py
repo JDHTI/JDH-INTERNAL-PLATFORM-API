@@ -41,8 +41,19 @@ PendingBy = Literal[
     "proveedor", "nit", "co", "bodega", "categoria", "subcategoria", "linea", "fabricante", "orden"
 ]
 ReceivedBy = Literal[
-    "mes", "proveedor", "nit", "co", "bodega", "categoria", "subcategoria", "linea", "fabricante"
+    "mes",
+    "proveedor",
+    "nit",
+    "co",
+    "bodega",
+    "categoria",
+    "subcategoria",
+    "linea",
+    "fabricante",
+    "origen",
+    "motivo",
 ]
+Origin = Literal["nacional", "importacion", "gastos_importacion", "sobrecostos"]
 AgeBucket = Literal["0-15", "16-30", "31-60", "61+"]
 PendingSort = Literal["value", "days", "order_date", "document", "co", "supplier", "sku"]
 Order = Literal["asc", "desc"]
@@ -58,6 +69,10 @@ _DOCUMENT = Query(
 )
 _SEARCH = Query(
     default=None, max_length=100, description="Supplier, NIT, order or reference (pending only)"
+)
+_ORIGIN = Query(default=None, description="Purchases received of one origin")
+_REASON = Query(
+    default=None, max_length=120, description="Purchases received of one reason (desc_motivo)"
 )
 _PENDING_BY = Query(default="proveedor")
 _RECEIVED_BY = Query(default="mes")
@@ -98,10 +113,14 @@ class FilterParams:
         q: str | None = _SEARCH,
         year: int | None = _YEAR,
         month: int | None = _MONTH,
+        origin: Origin | None = _ORIGIN,
+        reason: str | None = _REASON,
     ) -> None:
         self.year = year
         self.month = month
         self.values = {
+            "origin": origin,
+            "reason": reason,
             "co": co,
             "category": category,
             "subcategory": subcategory,
@@ -213,14 +232,23 @@ class EntryGroupResponse(BaseModel):
 
     key: str | None = Field(description="Month YYYY-MM, supplier code, NIT, C.O., warehouse...")
     name: str | None
-    entries: Decimal = Field(description="Warehouse entries (EA) before VAT")
+    entries: Decimal = Field(
+        description="Warehouse entries (EA) and imported goods (EAI) before VAT"
+    )
     returns: Decimal = Field(description="Returns to suppliers (DE) before VAT, positive")
-    net: Decimal = Field(description="Entries minus returns")
-    documents: int = Field(description="Entry documents (EA)")
-    orders: int = Field(description="Purchase orders the entries came from")
+    net: Decimal = Field(description="Entries minus returns: the total of «compras»")
+    imports: Decimal = Field(description="The imported goods, inside entries and net")
+    import_costs: Decimal = Field(
+        description="The import's other invoices (freight, port, customs, taxes), outside net"
+    )
+    surcharges: Decimal = Field(description="Purchase cost adjustments (SBC), outside net")
+    documents: int = Field(description="Entry documents (EA and EAI of goods)")
+    orders: int = Field(description="Purchase orders the national entries came from")
     references: int
     suppliers: int
-    real_lead_days: Decimal | None = Field(description="Average days from order to entry")
+    real_lead_days: Decimal | None = Field(
+        description="Average days from order to entry, national entries"
+    )
 
 
 class ReceivedSummaryResponse(BaseModel):
@@ -330,6 +358,9 @@ _RECEIVED_HEADER = (
     "Entradas",
     "Devoluciones",
     "Neto",
+    "Importación (mercancía)",
+    "Gastos e impuestos de importación",
+    "Sobrecostos",
     "Documentos",
     "Órdenes",
     "Referencias",
@@ -455,10 +486,11 @@ async def received_summary(
     until: str | None = _UNTIL,
     service: PurchasesService = _service,
 ) -> ReceivedSummaryResponse:
-    """The warehouse entries minus the returns to suppliers, before VAT, of a range of months
-    (up to 24) by month (default), supplier, NIT, C.O., warehouse, category, subcategory, line
-    or manufacturer, with the total: documents, orders, references, suppliers and the real
-    lead time. The search ``q`` does not apply here."""
+    """The national entries and the imported goods minus the returns to suppliers, before VAT,
+    of a year or a month by month (default), supplier, NIT, C.O., warehouse, category,
+    subcategory, line, manufacturer, origin or reason, with the total: documents, orders,
+    references, suppliers and the real lead time. The import's costs and the surcharges come
+    apart, outside the net. The search ``q`` does not apply here."""
 
     filters, first, last = params.received(service, since, until)
     result = await service.received(filters, first, last, by)
@@ -497,6 +529,9 @@ async def received_export(
             row.entries,
             row.returns,
             row.net,
+            row.imports,
+            row.import_costs,
+            row.surcharges,
             row.documents,
             row.orders,
             row.references,

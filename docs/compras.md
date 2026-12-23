@@ -71,19 +71,33 @@ Cualquiera de las dos claves abre también:
 
 ## Compras ingresadas
 
-**Fuente:** `consumo.entradas_compras`.
-- Cuenta las entradas de almacén (`EA-`) menos las devoluciones a proveedores (`DE-`, que vienen negativas), sin anuladas, con `valor_subtotal_local` (antes de IVA).
-- No entran los traslados `SB-` ni los `ED-`.
+**Fuente:** `consumo.entradas_compras`, con `valor_subtotal_local` (antes de IVA) y sin anuladas.
+
+**Origen** de cada línea (2026-12-23, validado con dwh-agent):
+
+| Origen | Documentos | 2026 (al 2026-12-23) | ¿Suma al total? |
+| --- | --- | --- | --- |
+| `nacional` | entradas de almacén (`EA-`) menos devoluciones a proveedores (`DE-`, negativas) | $285.343 M | sí |
+| `importacion` | mercancía importada: entradas automáticas de importación (`EAI-`) sobre una referencia | $3.559 M | sí |
+| `gastos_importacion` | las demás facturas de la importación (`EAI-` sobre referencias `SERVICIO…`): fletes, puerto, aduana e impuestos | $2.763 M | no, va aparte |
+| `sobrecostos` | ajustes de valor de compras (`SBC-`, cantidad 0) | $837 M | no, va aparte |
+
+- **Total de «compras»** = nacional + mercancía importada (decisión del área, 2026-12-23): $288.902 M en 2026. Antes la vista contaba solo `EA` y `DE` y dejaba fuera las importaciones.
+- Gran parte de los gastos de importación son impuestos: $1.328 M de impuesto al consumo de licores y $432 M de «IMPUESTO DE IMPORTACION» 19 % y 5 %.
+- No entran `EDI-` (la cantidad física de la importación, en $0) ni los traslados.
+- Noviembre 2026 no tuvo importaciones: si el área ve un descuadre en ese mes, no viene de ahí.
+- Cada línea trae su **motivo** de SIESA (`desc_motivo`): ENTRADA POR COMPRAS, ENTRADAS POR IMPORTACIONES, GASTOS DE IMPORTACION 5 %, MERCANCIA AVERIADA…
 - **Período:** un año completo (`year`) o un mes de ese año (`month`), como los eligen las dos listas de la pantalla (2026-12-23). Por defecto, el año en curso hasta hoy; un mes sin año es del año en curso.
 - `since` y `until` (días `AAAA-MM-DD` o meses `AAAA-MM`, hasta 24 meses) siguen funcionando para quien los mande, pero `year` y `month` ganan y la pantalla ya no los usa.
 
-**Desglose** (`by`): `mes` (por defecto), `proveedor`, `nit`, `co`, `bodega`, `categoria`, `subcategoria`, `linea` o `fabricante`.
-- Meses, C.O. y bodegas van en orden; el resto, de mayor a menor neto.
+**Desglose** (`by`): `mes` (por defecto), `proveedor`, `nit`, `co`, `bodega`, `categoria`, `subcategoria`, `linea`, `fabricante`, `origen` o `motivo`.
+- Meses, C.O. y bodegas van en orden; los orígenes, en el orden de la tabla de arriba; los motivos, de mayor a menor valor (neto más gastos y sobrecostos); el resto, de mayor a menor neto.
 - Cada fila y el total traen:
-  - entradas, devoluciones (positivas) y neto;
-  - documentos EA y órdenes de compra;
-  - referencias y proveedores;
-  - lead time real (orden → entrada).
+  - entradas (EA y mercancía importada), devoluciones (positivas) y neto;
+  - la mercancía importada (`imports`, dentro del neto), los gastos de importación (`import_costs`) y los sobrecostos (`surcharges`), estos dos fuera del neto;
+  - documentos (EA y EAI de mercancía) y órdenes de compra (de las EA);
+  - referencias y proveedores del neto;
+  - lead time real (orden → entrada), de las entradas nacionales.
 - `data_until` es el último día con entradas en el DWH.
 
 **Validación** (2026, al 2026-12-07):
@@ -106,6 +120,9 @@ Filtros comunes:
 | `document` | una orden de compra exacta (`ODC-64102`); abre las líneas de una fila «por orden». En compras ingresadas filtra la orden de la entrada (`docto_orden`) |
 | `q` | búsqueda; solo aplica a pendientes |
 | `year`, `month` | el año (2000 en adelante) y el mes (1 a 12). En pendientes, por fecha de la orden; en compras ingresadas, el período leído |
+| `origin` | solo compras ingresadas: `nacional`, `importacion`, `gastos_importacion` o `sobrecostos` |
+| `reason` | solo compras ingresadas: un motivo exacto de SIESA (`desc_motivo`) |
+| C.O. «Nacional» | la pantalla lo ofrece en el filtro de C.O.: equivale a no mandar `co` |
 
 | Método y ruta | Qué devuelve |
 | --- | --- |

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
 from datetime import UTC, date, datetime
 from decimal import Decimal
 
@@ -94,6 +95,12 @@ class FakePurchaseSource:
             return [entry("20", "2026-02"), entry("10", "2026-01")], total
         if by == "co":
             return [entry("5", "003"), entry("30", "001")], total
+        if by == "origen":
+            costs = replace(entry("0", "gastos_importacion"), import_costs=Decimal(7))
+            return [costs, entry("2", "importacion"), entry("28", "nacional")], total
+        if by == "motivo":
+            costs = replace(entry("0", "GASTOS DE IMPORTACION 5%"), import_costs=Decimal(40))
+            return [entry("2", "ENTRADAS POR IMPORTACIONES"), costs, entry("28", None)], total
         rows = [entry("5", None), entry("10", "8", "TEAM FOODS"), entry("15", "233", "FAMILIA")]
         return rows, total
 

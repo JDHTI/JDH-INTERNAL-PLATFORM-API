@@ -17,9 +17,12 @@ from app.modules.purchases.domain.entities import (
     BY_CO,
     BY_MONTH,
     BY_ORDER,
+    BY_ORIGIN,
+    BY_REASON,
     BY_WAREHOUSE,
     ENTRY_DIMENSIONS,
     OLD_AFTER_DAYS,
+    ORIGINS,
     PENDING_DIMENSIONS,
     PENDING_SORTS,
     ZERO,
@@ -174,15 +177,21 @@ class PurchasesService:
         search: str | None = None,
         year: int | None = None,
         month: int | None = None,
+        origin: str | None = None,
+        reason: str | None = None,
     ) -> PurchaseFilters:
         """The filters trimmed; the C.O. and the NIT as the warehouse writes them. ``year`` and
-        ``month`` narrow the pending orders by the day they were placed (none: every order).
+        ``month`` narrow the pending orders by the day they were placed (none: every order);
+        ``origin`` and ``reason`` narrow the purchases received.
 
         Raises:
-            InvalidInputError: A year or month out of range.
+            InvalidInputError: A year or month out of range, or an unknown origin.
         """
 
         ordered = year_month(year, month, self.today())
+        chosen = _text(origin)
+        if chosen is not None and chosen not in ORIGINS:
+            raise InvalidInputError(f"Origen desconocido: {chosen}")
         return PurchaseFilters(
             co=normalize_co(_text(co)),
             category=_text(category),
@@ -194,6 +203,8 @@ class PurchasesService:
             warehouse=_text(warehouse),
             document=_text(document),
             search=_text(search),
+            origin=chosen,
+            reason=_text(reason),
             ordered_since=ordered[0] if ordered else None,
             ordered_until=ordered[1] if ordered else None,
         )
@@ -455,6 +466,19 @@ class PurchasesService:
             rows = [replace(row, name=labels.get(row.key or "", row.name)) for row in rows]
         if by in (BY_MONTH, BY_CO, BY_WAREHOUSE):
             rows = sorted(rows, key=lambda row: row.key or "")
+        elif by == BY_ORIGIN:
+            order = {origin: index for index, origin in enumerate(ORIGINS)}
+            rows = sorted(rows, key=lambda row: order.get(row.key or "", len(ORIGINS)))
+        elif by == BY_REASON:
+            # A reason of the import's costs or of the surcharges has no net: it goes by its value.
+            rows = sorted(
+                rows,
+                key=lambda row: (
+                    row.key is None,
+                    -(row.net + row.import_costs + row.surcharges),
+                    row.key or "",
+                ),
+            )
         else:
             rows = sorted(rows, key=lambda row: (row.key is None, -row.net, row.key or ""))
         return EntrySummary(since, until, data_until, by, rows, total)

@@ -13,9 +13,20 @@ purchase order lines (``ODC`` and ``OCI``, no requisitions) with quantity still 
 - **Real lead time:** the days between the order and the warehouse entry (EA) of the entries of
   the last 90 days, averaged by line, in the same group.
 
-**Compras ingresadas** is ``consumo.entradas_compras``: the warehouse entries (``EA-``) minus the
-returns to suppliers (``DE-``, negative), before VAT (``valor_subtotal_local``); other documents
-(``SB-`` transfers, ``ED-``) stay out. November 2026: entries $27 387 M, returns $502 M.
+**Compras ingresadas** is ``consumo.entradas_compras``, before VAT (``valor_subtotal_local``),
+by origin (2026-12-23, with dwh-agent):
+
+- ``nacional``: the warehouse entries (``EA-``) minus the returns to suppliers (``DE-``,
+  negative). November 2026: entries $27 387 M, returns $502 M.
+- ``importacion``: the imported goods, the automatic import entries (``EAI-``) on a reference
+  (2026: $3 559 M).
+- ``gastos_importacion``: the import's other invoices (``EAI-`` on a ``SERVICIO…`` reference:
+  freight, port, customs and taxes; 2026: $2 763 M).
+- ``sobrecostos``: the purchase cost adjustments (``SBC-``, quantity 0; 2026: $837 M).
+
+The total of «compras» is the national and the imported goods (the area, 2026-12-23); the import
+costs and the surcharges are shown apart and stay out of it. ``EDI-`` (the import's quantities,
+at $0) and the transfers stay out.
 
 In both, the operation center is the document's, and the supplier of a line is the commercial
 supplier of its reference (``consumo.productos.cod_proveedor``, the same the views print as
@@ -49,7 +60,32 @@ PENDING_DIMENSIONS = (
     *PRODUCT_DIMENSIONS,
     BY_ORDER,
 )
-ENTRY_DIMENSIONS = (BY_MONTH, BY_SUPPLIER, BY_NIT, BY_CO, BY_WAREHOUSE, *PRODUCT_DIMENSIONS)
+BY_ORIGIN = "origen"
+BY_REASON = "motivo"
+ENTRY_DIMENSIONS = (
+    BY_MONTH,
+    BY_SUPPLIER,
+    BY_NIT,
+    BY_CO,
+    BY_WAREHOUSE,
+    *PRODUCT_DIMENSIONS,
+    BY_ORIGIN,
+    BY_REASON,
+)
+
+ORIGIN_NATIONAL = "nacional"
+ORIGIN_IMPORT = "importacion"
+ORIGIN_IMPORT_COSTS = "gastos_importacion"
+ORIGIN_SURCHARGES = "sobrecostos"
+ORIGINS = (ORIGIN_NATIONAL, ORIGIN_IMPORT, ORIGIN_IMPORT_COSTS, ORIGIN_SURCHARGES)
+ORIGIN_LABELS = {
+    ORIGIN_NATIONAL: "Nacional",
+    ORIGIN_IMPORT: "Importación (mercancía)",
+    ORIGIN_IMPORT_COSTS: "Gastos e impuestos de importación",
+    ORIGIN_SURCHARGES: "Sobrecostos",
+}
+# The origins the total of «compras» adds up; the others are shown apart.
+COUNTED_ORIGINS = (ORIGIN_NATIONAL, ORIGIN_IMPORT)
 
 # Days since the order: (label, first day, last day or None).
 AGE_BUCKETS: tuple[tuple[str, int, int | None], ...] = (
@@ -136,6 +172,9 @@ class PurchaseFilters:
     warehouse: str | None = None
     document: str | None = None
     search: str | None = None
+    # Compras ingresadas: one origin (``importacion``...) and one reason (``desc_motivo``).
+    origin: str | None = None
+    reason: str | None = None
     # ODC pendientes: the orders placed between these days (a year or a month, both included).
     ordered_since: date | None = None
     ordered_until: date | None = None
@@ -230,3 +269,8 @@ class EntryGroup:
     references: int
     suppliers: int
     real_lead_days: Decimal | None
+    # Inside ``entries``: the imported goods.
+    imports: Decimal = ZERO
+    # Outside the net: the import's costs and taxes, and the purchase cost adjustments.
+    import_costs: Decimal = ZERO
+    surcharges: Decimal = ZERO

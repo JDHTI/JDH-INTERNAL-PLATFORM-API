@@ -215,6 +215,34 @@ def test_received_months_in_order_and_the_rest_by_net() -> None:
     ]
 
 
+def test_received_by_origin_in_its_order_and_by_reason_by_value() -> None:
+    service = _service()
+    year = (date(2026, 1, 1), TODAY)
+
+    origins = asyncio.run(service.received(service.filters(), *year, "origen"))
+    reasons = asyncio.run(service.received(service.filters(), *year, "motivo"))
+
+    assert [row.key for row in origins.rows] == [
+        "nacional",
+        "importacion",
+        "gastos_importacion",
+    ]
+    # The import's costs have no net but go by their value; the rows without a reason last.
+    assert [row.key for row in reasons.rows] == [
+        "GASTOS DE IMPORTACION 5%",
+        "ENTRADAS POR IMPORTACIONES",
+        None,
+    ]
+
+
+def test_an_origin_and_a_reason_narrow_the_received() -> None:
+    filters = _service().filters(origin=" importacion ", reason="  ")
+
+    assert (filters.origin, filters.reason) == ("importacion", None)
+    with pytest.raises(InvalidInputError):
+        _service().filters(origin="exterior")
+
+
 class SlowSource(FakePurchaseSource):
     """Each read waits ``seconds``; it counts how many run at once."""
 
