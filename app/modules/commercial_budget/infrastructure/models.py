@@ -3,8 +3,8 @@
 - ``sales_month_customers``: a month of sales by customer branch, copied from
   ``consumo.ventas`` (net sale, cost and lines); ``sales_month_loads`` says which months were
   copied and when.
-- ``collection_month_customers``: a month of cash receipts by customer branch, copied from
-  ``consumo.recaudos`` with the sales (migration 0132).
+- ``collection_month_customers``: a month of collection by customer branch, copied from
+  ``consumo.recaudos_cuentas`` with the sales (migrations 0132 and 0138).
 - ``sales_reps``: the rep master (``consumo.vendedores``), copied daily.
 - ``sales_budget_periods``: a month of the budget, open or closed.
 - ``sales_budgets``: a rep's budget in a month, every field optional; ``sales_budget_changes``
@@ -82,6 +82,8 @@ class SalesMonthLoadModel(Base):
     collection: Mapped[Decimal | None] = mapped_column(_MONEY)
     # Rows of ``sales_month_lines`` (0136); ``NULL``: copied before it, the next copy brings it.
     detail_lines: Mapped[int | None] = mapped_column(Integer)
+    # ``COLLECTION_RULE`` of the collection (0138); older or ``NULL``: the next copy reads it again.
+    collection_rule: Mapped[int | None] = mapped_column(Integer)
 
 
 class SalesMonthLineModel(Base):

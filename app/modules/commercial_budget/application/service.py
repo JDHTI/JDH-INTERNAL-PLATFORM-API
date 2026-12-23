@@ -36,6 +36,7 @@ from app.modules.commercial_budget.domain import periods, rules
 from app.modules.commercial_budget.domain.entities import (
     BUDGET_FIELDS,
     CLOSED,
+    COLLECTION_RULE,
     FILE,
     MANUAL,
     NO_REP,
@@ -684,7 +685,9 @@ class BudgetService:
         (2026-12-17) counts as missing unless it is closed; one without its detail (2026-12-21)
         always does, once: its board is the picture it was closed with, and the months that
         compare with it read the same sales in the budget and in Seguimiento de ventas. A read
-        with less than half of what was copied is left out («revisar»)."""
+        with less than half of what was copied is left out («revisar»). The other months whose
+        collection has an older :data:`COLLECTION_RULE` read only it again, once, also the
+        closed ones: their board is the picture, and the open months compare with one rule."""
 
         today = self._today()
         now = datetime.now(UTC)
@@ -728,9 +731,25 @@ class BudgetService:
                 "recaudo": str(load.collection),
             }
         pending = [month for month in missing if month not in done]
+        recollected: list[str] = []
+        for month in reversed(history):
+            if (
+                month not in loads
+                or month in targets
+                or loads[month].collection_rule == COLLECTION_RULE
+            ):
+                continue
+            collections = await self.warehouse.collection(*periods.bounds(month))
+            if not collections:
+                # The view is empty or reloading: the month keeps what it has.
+                logger.warning("commercial budget: no collection of %s to copy", month)
+                continue
+            await self.repository.replace_collection(month, collections)
+            recollected.append(month)
         return {
             "vendedores": saved_reps,
             "meses": done,
+            "recaudo_recalculado": recollected,
             "revisar": doubtful,
             "pendientes": pending,
         }

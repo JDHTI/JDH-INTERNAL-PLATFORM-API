@@ -163,6 +163,33 @@ async def test_a_month_copied_before_the_collection_is_copied_again_unless_close
     assert "2026-03" in report["meses"] and "2026-04" not in report["meses"]
 
 
+async def test_the_months_with_the_old_collection_rule_copy_only_their_collection_once(
+    service, repository, warehouse
+) -> None:
+    """2026-12-23: the collection of the history is read again with the rule by account, so the
+    comparisons use one rule. The sales are not read again, and a closed month keeps its
+    picture."""
+
+    repository.load_by_month.update(
+        {
+            month: MonthLoad(month, NOW, 1, 1, D(1), D(5), 1)
+            for month in periods.months_between("2025-01", "2026-10")
+        }
+    )
+    repository.period_map["2026-04"] = BudgetPeriod("2026-04", status=CLOSED)
+    warehouse.collections = {"2026-04": [paid("c1", "70")], "2026-05": [paid("c1", "80")]}
+
+    report = await service.refresh()
+
+    assert report["recaudo_recalculado"] == ["2026-05", "2026-04"]
+    assert warehouse.reads == ["2026-10", "2026-09"]
+    assert repository.load_by_month["2026-04"].collection == D(70)
+    assert repository.load_by_month["2026-04"].net == D(1)
+    # An empty read keeps what the month has, for the next copy to try again.
+    assert repository.load_by_month["2026-06"].collection == D(5)
+    assert (await service.refresh())["recaudo_recalculado"] == []
+
+
 async def test_a_month_without_its_lines_is_copied_whole_once_also_closed(
     service, repository, warehouse
 ) -> None:

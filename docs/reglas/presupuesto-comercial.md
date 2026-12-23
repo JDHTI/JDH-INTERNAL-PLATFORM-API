@@ -111,28 +111,35 @@ Las cifras se comprobaron contra la plantilla de septiembre de 2026: los totales
 
 ## Recaudo del mes {#presupuesto-recaudo}
 
-- **Qué hace:** suma lo que entró en caja de los clientes de cada vendedor en el mes, hasta el
-  día anterior, y lo compara con el presupuesto de recaudo.
+- **Qué hace:** suma lo recaudado a los clientes de cada vendedor en el mes, hasta el día
+  anterior, y lo compara con el presupuesto de recaudo. Solo cuentan dos cuentas contables y tres
+  tipos de documento.
 - **Dónde aplica:** Presupuesto comercial › tablero (KPI de recaudo y columna de recaudo) y
   descarga en Excel ($ RECAUDO y % CUMPL. RECAUDO, al final).
 - **Cálculo:**
   ```formula
-  recaudo del mes = Σ valor recibido de los recibos de caja con fecha de recaudo dentro del mes
+  recaudo del mes = Σ (créditos − débitos) de las cuentas 130505 y 280505
+                    en documentos RC, RCI y NCC con fecha del documento dentro del mes
   cumplimiento de recaudo = recaudo del mes / presupuesto de recaudo
   ```
+  - **130505:** Nacionales (la cartera de los clientes).
+  - **280505:** Anticipos clientes.
 - **Excepciones:**
-  - Cuenta el valor recibido del recibo, no lo aplicado a facturas: una consignación por
-    identificar cuenta desde que entra.
-  - No cuentan los recibos anulados. Un recibo pagado con dos medios cuenta una vez.
-  - El recibo va al **vendedor actual** de la sucursal, igual que la venta. Los recibos de
-    clientes sin vendedor (cajas de Administración, consignaciones por identificar) van a «Sin
-    vendedor asignado»: en diciembre de 2026 fueron el 13 %.
+  - Una consignación por identificar entra a la cuenta 238080 y **no cuenta** todavía. Cuenta
+    cuando un NCC o un RCI la pasa a la cuenta del cliente, en el mes de ese documento.
+  - Manda la **fecha del documento**, no la fecha en que se recibió la plata.
+  - No cuentan los documentos anulados ni otros tipos de documento.
+  - El recaudo va al **vendedor actual** de la sucursal, igual que la venta. El de clientes sin
+    vendedor va a «Sin vendedor asignado».
   - Un vendedor puede tener recaudo sin venta en el mes.
-  - Se copia con la venta, en la misma tarea diaria. Los meses copiados antes del 2026-12-17 se
-    vuelven a copiar para traer su recaudo, salvo los cerrados, que quedan sin recaudo.
-  - Un mes cerrado guarda el recaudo de cada corte en su foto.
-- **Ejemplo:** recaudo de 640 millones contra un presupuesto de 800 millones: cumplimiento 80 %.
-- **Desde:** 2026-12-17.
+  - Se copia con la venta, en la misma tarea diaria.
+  - Un mes cerrado guarda el recaudo de cada corte en su foto: los cerrados antes del cambio
+    conservan la cifra con la que se cerraron. Los meses abiertos se recalculan con esta regla, y
+    también el promedio y el año anterior con los que se comparan.
+- **Ejemplo:** en noviembre de 2026 los RC sumaron 26.566 millones en 130505 y 5 millones en
+  280505, los NCC 5.926 y los RCI 580: recaudo de 33.077 millones.
+- **Desde:** 2026-12-23. Antes (desde 2026-12-17) sumaba el valor recibido de todos los recibos de
+  caja por fecha de recaudo: noviembre daba 34.466 millones.
 
 ## Cumplimiento, variación y margen contra presupuesto {#presupuesto-indicadores}
 

@@ -6,7 +6,11 @@ from datetime import date
 from decimal import Decimal
 
 from app.modules.commercial_budget.domain import rules
-from app.modules.commercial_budget.domain.entities import CustomerMonth, SaleLine
+from app.modules.commercial_budget.domain.entities import (
+    CustomerCollection,
+    CustomerMonth,
+    SaleLine,
+)
 from app.modules.commercial_budget.infrastructure.dwh_source import WarehouseBudgetSource
 
 D = Decimal
@@ -53,6 +57,25 @@ async def test_two_codes_of_the_same_operation_center_are_one_line() -> None:
     lines = await source.month_lines(date(2026, 11, 1), date(2026, 12, 1))
 
     assert lines == [SaleLine("c1", "27914", "001", D(15), D(12), D(3), 2)]
+
+
+async def test_the_collection_counts_two_accounts_and_three_documents_by_document_date() -> None:
+    connection = Connection([{"cliente_key": "c1", "amount": D(90), "receipts": 2}])
+    source = WarehouseBudgetSource(connection)  # type: ignore[arg-type]
+
+    found = await source.collection(date(2026, 11, 1), date(2026, 12, 1))
+
+    assert found == [CustomerCollection("c1", D(90), 2)]
+    assert connection.args == (
+        date(2026, 11, 1),
+        date(2026, 12, 1),
+        ["130505", "280505"],
+        ["RC", "RCI", "NCC"],
+    )
+    assert "consumo.recaudos_cuentas" in connection.query
+    assert "r.fecha_docto >= $1 and r.fecha_docto < $2" in connection.query
+    # A debit on the account (a reversed receipt) subtracts.
+    assert "sum(r.valor_credito - r.valor_debito)" in connection.query
 
 
 def test_the_customers_months_are_the_sum_of_their_lines() -> None:

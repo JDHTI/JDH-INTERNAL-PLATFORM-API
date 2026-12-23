@@ -20,6 +20,8 @@ from decimal import Decimal
 from app.core.errors import DependencyUnavailableError
 from app.infrastructure.data_provider import DataProviderConnection, DataProviderUnavailable
 from app.modules.commercial_budget.domain.entities import (
+    COLLECTION_ACCOUNTS,
+    COLLECTION_DOCUMENTS,
     CustomerCollection,
     SaleLine,
     SalesRep,
@@ -45,16 +47,18 @@ where v.fecha >= $1 and v.fecha < $2
 group by 1, 2, 3
 """
 
-# Cash receipts by customer branch (2026-12-17): the received value of the receipts not
-# voided, one row per receipt (``es_primer_medio``: a receipt paid with two means repeats its
-# value), by ``fecha_recaudo``. A view over ``core.recaudo`` without a date index: a month is
-# a sequential scan of about 0.5 s (November 2026: 5,636 branches, $34,466 M).
+# Collection by customer branch (2026-12-23): credits less debits of the customers' accounts by
+# RC, RCI and NCC not voided, by the document's date. November 2026: $33,077 M, against the
+# $34,466 M of every receipt's received value, the rule before (``consumo.recaudos``, which has
+# neither the account nor the RCI and NCC).
 _COLLECTION = """
 select coalesce(nullif(btrim(r.cliente_key::text), ''), '-1') as cliente_key,
-       sum(r.valor_recibo) as amount, count(*) as receipts
-from {schema}.recaudos r
-where r.fecha_recaudo >= $1 and r.fecha_recaudo < $2
-  and not coalesce(r.anulado, false) and r.es_primer_medio
+       sum(r.valor_credito - r.valor_debito) as amount,
+       count(distinct (r.co_docto, r.tipo_docto, r.documento)) as receipts
+from {schema}.recaudos_cuentas r
+where r.fecha_docto >= $1 and r.fecha_docto < $2
+  and r.cuenta = any($3::text[]) and r.tipo_docto = any($4::text[])
+  and not r.anulado
 group by 1
 """
 
@@ -143,9 +147,11 @@ class WarehouseBudgetSource:
         return await asyncio.to_thread(_sale_lines, rows)
 
     async def collection(self, start: date, following: date) -> list[CustomerCollection]:
-        """Every customer branch's cash receipts of the month."""
+        """Every customer branch's collection of the month."""
 
-        rows = await self._fetch(_COLLECTION, start, following)
+        rows = await self._fetch(
+            _COLLECTION, start, following, list(COLLECTION_ACCOUNTS), list(COLLECTION_DOCUMENTS)
+        )
         return [
             CustomerCollection(
                 customer_key=str(row["cliente_key"]),

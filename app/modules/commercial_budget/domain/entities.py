@@ -33,6 +33,16 @@ BUDGET_FIELD_LABELS = {
     "budget_collection": "Presupuesto de recaudo",
 }
 
+# The collection (2026-12-23): the movements of the customers' accounts («Nacionales» and
+# «Anticipos clientes») made by cash receipts, internal receipts and customer credit notes, by
+# the document's date. A deposit not identified yet sits in 238080 and counts when one of these
+# documents takes it to the customer.
+COLLECTION_ACCOUNTS = ("130505", "280505")
+COLLECTION_DOCUMENTS = ("RC", "RCI", "NCC")
+# The rule a month's collection was copied with. ``None``: every receipt's received value, by
+# its collection date (2026-12-17). A new number makes the job copy the history's again.
+COLLECTION_RULE = 2
+
 # Board groupings and filters.
 GROUPINGS = ("regional", "business_unit", "team")
 
@@ -80,8 +90,9 @@ class SaleLine:
 
 @dataclass(frozen=True)
 class CustomerCollection:
-    """A customer branch's cash receipts of one month (``consumo.recaudos``, 2026-12-17): the
-    received value of the receipts not voided, by the receipt's date."""
+    """A customer branch's collection of one month (``consumo.recaudos_cuentas``): credits less
+    debits of :data:`COLLECTION_ACCOUNTS` by :data:`COLLECTION_DOCUMENTS` not voided, by the
+    document's date. ``receipts`` counts the documents."""
 
     customer_key: str
     amount: Decimal
@@ -228,6 +239,8 @@ class MonthLoad:
     collection: Decimal | None = None
     # Rows of ``sales_month_lines``; ``None``: copied before Seguimiento de ventas (2026-12-21).
     detail_lines: int | None = None
+    # The :data:`COLLECTION_RULE` of ``collection``.
+    collection_rule: int | None = None
 
 
 @dataclass(frozen=True)
