@@ -8,6 +8,7 @@ from dataclasses import dataclass, replace
 from datetime import UTC, date, datetime, timedelta
 
 from app.core.errors import InvalidInputError
+from app.core.periods import year_month
 from app.modules.inventory.domain.entities import SEGMENTS
 from app.modules.sales.domain.entities import (
     DIMENSIONS,
@@ -178,16 +179,23 @@ class SalesService:
         channel: str | None = None,
         reference: str | None = None,
         discounts: str | None = None,
+        year: int | None = None,
+        month: int | None = None,
     ) -> SalesFilters:
         """Checked filters; by default from January of this year to today, every warehouse,
-        without the commercial discounts.
+        without the commercial discounts. A ``year`` (or one ``month`` of it, the screen's lists
+        since 2026-12-23) wins over ``since`` and ``until``.
 
         Raises:
-            InvalidInputError: A range backwards, too long or before the copy, an unknown
-                segment, too many warehouses or an unknown discount choice.
+            InvalidInputError: A range backwards, too long or before the copy, a year or month
+                out of range, an unknown segment, too many warehouses or an unknown discount
+                choice.
         """
 
         today = self.today()
+        period = year_month(year, month, today)
+        if period is not None:
+            since, until = period
         first = since or date(today.year, 1, 1)
         last = min(until or today, today)
         if last < first:

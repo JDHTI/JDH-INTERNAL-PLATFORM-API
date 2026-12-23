@@ -95,6 +95,18 @@ def test_the_purchases_received_reader_sees_only_its_view(client, world) -> None
     )
     assert [row["name"] for row in body["rows"]] == ["ANTIOQUIA", "CENTRO"]
     assert client.get(f"{BASE}/pending/summary").status_code == 403
+    month = client.get(f"{BASE}/received/summary", params={"year": "2025", "month": "2"}).json()
+    assert (month["since"], month["until"]) == ("2025-02-01", "2025-02-28")
+
+
+def test_the_pending_orders_of_a_year(client, world) -> None:
+    world.caller = world.member("compras@jdh.com.co", [("odc-pendientes", "read")])
+
+    every = client.get(f"{BASE}/pending/lines").json()
+    this_year = client.get(f"{BASE}/pending/lines", params={"year": "2026"}).json()
+
+    assert every["total"] == 4 and this_year["total"] == 3
+    assert "OCI-43" not in {item["document"] for item in this_year["items"]}
 
 
 def test_the_downloads_are_csv_for_excel(client, world) -> None:
@@ -123,3 +135,5 @@ def test_wrong_values_are_refused(client, world) -> None:
     assert client.get(f"{BASE}/pending/lines", params={"bucket": "90+"}).status_code == 422
     assert client.get(f"{BASE}/received/summary", params={"since": "2026-13"}).status_code == 422
     assert client.get(f"{BASE}/received/summary", params={"since": "2024-01"}).status_code == 422
+    assert client.get(f"{BASE}/received/summary", params={"month": "13"}).status_code == 422
+    assert client.get(f"{BASE}/pending/summary", params={"year": "2027"}).status_code == 422

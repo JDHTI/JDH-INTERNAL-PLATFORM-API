@@ -256,3 +256,68 @@ def test_received_gives_up_before_the_proxy_cuts() -> None:
 
     with pytest.raises(DependencyUnavailableError, match="intenta de nuevo"):
         asyncio.run(service.received(service.filters(), date(2026, 1, 1), TODAY, "proveedor"))
+
+
+class SlowPending(FakePurchaseSource):
+    """The pending lines and the recent entries each wait ``seconds``."""
+
+    def __init__(self, seconds: float) -> None:
+        super().__init__()
+        self.seconds = seconds
+
+    async def pending_lines(self):
+        await asyncio.sleep(self.seconds)
+        return await super().pending_lines()
+
+    async def recent_leads(self, since, until):
+        await asyncio.sleep(self.seconds)
+        return await super().recent_leads(since, until)
+
+
+def test_pending_reads_together_under_one_deadline() -> None:
+    together = PurchasesService(
+        SlowPending(0.2), FakeLeadTimes(), today=lambda: TODAY, deadline=0.35
+    )
+    slow = PurchasesService(SlowPending(1.0), FakeLeadTimes(), today=lambda: TODAY, deadline=0.05)
+
+    # One after another they would take 0.4 s, past the deadline; together they take 0.2 s.
+    assert asyncio.run(together.pending(together.filters(), "proveedor")).total.lines == 4
+    with pytest.raises(DependencyUnavailableError, match="intenta de nuevo"):
+        asyncio.run(slow.pending(slow.filters(), "proveedor"))
+
+
+def test_the_year_and_month_narrow_the_pending_orders_by_their_day() -> None:
+    service = _service()
+
+    this_year = asyncio.run(service.pending(service.filters(year=2026), "orden"))
+    november = asyncio.run(service.pending(service.filters(year=2026, month=11), "orden"))
+    everything = asyncio.run(service.pending(service.filters(), "orden"))
+
+    # OCI-43 was placed 868 days ago, in 2024; ODC-1's 40-day line in October.
+    assert {row.key for row in everything.rows} == {"ODC-1", "ODC-2", "OCI-43"}
+    assert {row.key for row in this_year.rows} == {"ODC-1", "ODC-2"}
+    assert this_year.total.lines == 3
+    assert november.total.lines == 0
+
+
+def test_the_year_and_month_win_over_the_days_of_the_entries() -> None:
+    service = _service()
+
+    assert service.months("2026-02-01", "2026-02-10", year=2025) == (
+        date(2025, 1, 1),
+        date(2025, 12, 31),
+    )
+    assert service.months(None, None, year=2026, month=11) == (
+        date(2026, 11, 1),
+        date(2026, 11, 30),
+    )
+    # This month ends today; a month alone is this year's.
+    assert service.months(None, None, month=12) == (date(2026, 12, 1), TODAY)
+
+
+@pytest.mark.parametrize(("year", "month"), [(2027, None), (1999, None), (2026, 13), (2026, 0)])
+def test_wrong_years_and_months_are_refused(year, month) -> None:
+    with pytest.raises(InvalidInputError):
+        _service().months(None, None, year=year, month=month)
+    with pytest.raises(InvalidInputError):
+        _service().filters(year=year, month=month)

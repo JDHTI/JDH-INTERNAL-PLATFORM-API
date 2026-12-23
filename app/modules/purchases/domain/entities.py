@@ -136,6 +136,9 @@ class PurchaseFilters:
     warehouse: str | None = None
     document: str | None = None
     search: str | None = None
+    # ODC pendientes: the orders placed between these days (a year or a month, both included).
+    ordered_since: date | None = None
+    ordered_until: date | None = None
 
 
 def matches(product: Product, filters: PurchaseFilters) -> bool:

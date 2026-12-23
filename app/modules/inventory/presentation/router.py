@@ -41,7 +41,6 @@ _OPTIONS_GATE = Depends(
 _service = Depends(Provide[ApplicationContainer.v1_container.inventory_service])
 
 Segment = Literal["bp", "bsp", "promocional", "otras"]
-Basis = Literal["calendario", "habiles"]
 Status = Literal["agotada", "sobreinventario", "sin_venta", "normal"]
 ItemSort = Literal["value", "cost", "days", "sku", "description", "co", "qty", "warehouse"]
 Order = Literal["asc", "desc"]
@@ -64,11 +63,9 @@ _WAREHOUSES = Query(
     default=None,
     description=f"Single warehouses counted besides the segments (codes, up to {MAX_WAREHOUSES})",
 )
-_WINDOW = Query(default=None, ge=1, description="Sales days, 90 by default")
 _OVERSTOCK = Query(
     default=None, ge=1, description="Days of inventory from which there is overstock"
 )
-_BASIS = Query(default=None, description="calendario (default) or habiles")
 _BY = Query(default="co", description="The breakdown of the table")
 _GRAIN = Query(default="co", description="co: a row per center; bodega: a row per warehouse")
 _STATUS = Query(default=None)
@@ -93,9 +90,7 @@ class FilterParams:
         channel: str | None = _CHANNEL,
         segments: list[Segment] | None = _SEGMENTS,
         warehouses: list[str] | None = _WAREHOUSES,
-        window_days: int | None = _WINDOW,
         overstock_days: int | None = _OVERSTOCK,
-        basis: Basis | None = _BASIS,
     ) -> None:
         self.co = co
         self.category = category
@@ -106,9 +101,7 @@ class FilterParams:
         self.channel = channel
         self.segments = segments
         self.warehouses = warehouses
-        self.window_days = window_days
         self.overstock_days = overstock_days
-        self.basis = basis
 
     def to_filters(self, service: InventoryService) -> InventoryFilters:
         return service.filters(
@@ -121,9 +114,7 @@ class FilterParams:
             channel=self.channel,
             segments=self.segments,
             warehouses=self.warehouses,
-            window_days=self.window_days,
             overstock_days=self.overstock_days,
-            basis=self.basis,
         )
 
 

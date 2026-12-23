@@ -72,6 +72,13 @@ _SINCE = Query(
 _UNTIL = Query(
     default=None, description="Last day, YYYY-MM-DD, or month, YYYY-MM, as a whole (today)"
 )
+_YEAR = Query(
+    default=None,
+    ge=2000,
+    description="A whole year: pending orders placed that year; purchases received that year "
+    "(this one by default). Wins over since and until",
+)
+_MONTH = Query(default=None, ge=1, le=12, description="One month of the year (this year's alone)")
 
 
 class FilterParams:
@@ -89,7 +96,11 @@ class FilterParams:
         warehouse: str | None = _WAREHOUSE,
         document: str | None = _DOCUMENT,
         q: str | None = _SEARCH,
+        year: int | None = _YEAR,
+        month: int | None = _MONTH,
     ) -> None:
+        self.year = year
+        self.month = month
         self.values = {
             "co": co,
             "category": category,
@@ -104,7 +115,17 @@ class FilterParams:
         }
 
     def to_filters(self, service: PurchasesService) -> PurchaseFilters:
-        return service.filters(**self.values)
+        """ODC pendientes: the year and month narrow the orders by the day they were placed."""
+
+        return service.filters(**self.values, year=self.year, month=self.month)
+
+    def received(
+        self, service: PurchasesService, since: str | None, until: str | None
+    ) -> tuple[PurchaseFilters, date, date]:
+        """Compras ingresadas: the filters and the days read, the year and month first."""
+
+        first, last = service.months(since, until, year=self.year, month=self.month)
+        return service.filters(**self.values), first, last
 
 
 _filters = Depends(FilterParams)
@@ -439,8 +460,8 @@ async def received_summary(
     or manufacturer, with the total: documents, orders, references, suppliers and the real
     lead time. The search ``q`` does not apply here."""
 
-    first, last = service.months(since, until)
-    result = await service.received(params.to_filters(service), first, last, by)
+    filters, first, last = params.received(service, since, until)
+    result = await service.received(filters, first, last, by)
     return ReceivedSummaryResponse(
         since=result.since,
         until=result.until,
@@ -467,8 +488,8 @@ async def received_export(
 ) -> Response:
     """The rows of the breakdown and the total (`;`, UTF-8 with BOM)."""
 
-    first, last = service.months(since, until)
-    result = await service.received(params.to_filters(service), first, last, by)
+    filters, first, last = params.received(service, since, until)
+    result = await service.received(filters, first, last, by)
     rows = (
         (
             row.key,

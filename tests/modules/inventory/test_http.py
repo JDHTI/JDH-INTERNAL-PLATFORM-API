@@ -71,13 +71,21 @@ def test_a_reader_of_the_module_sees_the_table_by_center(client, world) -> None:
 
     response = client.get(
         f"{BASE}/summary",
-        params=[("segments", "bp"), ("segments", "bsp"), ("window_days", "30")],
+        # An old screen may still send its window and basis: they are ignored, always 30 calendar
+        # days.
+        params=[
+            ("segments", "bp"),
+            ("segments", "bsp"),
+            ("window_days", "90"),
+            ("basis", "habiles"),
+        ],
     )
 
     assert response.status_code == 200
     body = response.json()
     assert body["filters"]["segments"] == ["bp", "bsp"]
     assert body["filters"]["window_days"] == 30
+    assert body["filters"]["basis"] == "calendario"
     assert body["window"] == {
         "since": "2026-11-07",
         "until": "2026-12-06",
@@ -140,6 +148,5 @@ def test_wrong_values_are_refused(client, world) -> None:
     world.caller = world.member("compras@jdh.com.co", [("inventarios", "read")])
 
     assert client.get(f"{BASE}/summary", params={"segments": "bodega"}).status_code == 422
-    assert client.get(f"{BASE}/summary", params={"window_days": 400}).status_code == 422
     assert client.get(f"{BASE}/summary", params={"by": "cliente"}).status_code == 422
     assert client.get(f"{BASE}/items", params={"status": "vencida"}).status_code == 422
