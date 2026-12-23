@@ -140,17 +140,19 @@ class SiesaPriceFileWriter:
         return line
 
     def write(self, export: PriceListExport) -> bytes:
-        """The whole file: start, the new list (if any), each price and its taxes, end."""
+        """The whole file: start, the new lists (if any), each price and its taxes, end."""
 
-        taxes: dict[tuple[str, str], list[ExportTaxRow]] = {}
+        # By date too: one file may carry a SKU of a list with two activation dates.
+        taxes: dict[tuple[str, str, date], list[ExportTaxRow]] = {}
         for tax in export.taxes:
-            taxes.setdefault((tax.price_list_id, tax.sku), []).append(tax)
+            key = (tax.price_list_id, tax.sku, tax.activation_date)
+            taxes.setdefault(key, []).append(tax)
         lines = [self._head(1, "0000", "01")]
-        if export.new_list is not None:
-            lines.append(self.price_list(len(lines) + 1, export.new_list))
+        for new_list in export.new_lists:
+            lines.append(self.price_list(len(lines) + 1, new_list))
         for row in export.rows:
             lines.append(self.price(len(lines) + 1, row))
-            for tax in taxes.get((row.price_list_id, row.sku), ()):
+            for tax in taxes.get((row.price_list_id, row.sku, row.activation_date), ()):
                 lines.append(self.tax(len(lines) + 1, tax))
         lines.append(self._head(len(lines) + 1, "9999", "01"))
         return ("\r\n".join(lines) + "\r\n").encode("ascii")

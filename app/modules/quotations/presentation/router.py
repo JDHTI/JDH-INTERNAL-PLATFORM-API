@@ -20,6 +20,7 @@ from app.modules.identity.domain.principal import Principal
 from app.modules.identity.presentation.principal import get_current_principal
 from app.modules.quotations.application.service import (
     LIST_MAX_LINES,
+    MAX_COMBINED,
     MAX_PAGE_SIZE,
     MAX_PASTED_SKUS,
     MAX_START_SUPPLIERS,
@@ -444,6 +445,17 @@ class SkippedResponse(BaseModel):
 
 class VersionRequest(BaseModel):
     version: int = Field(ge=1)
+
+
+class LoadedItem(BaseModel):
+    """An update of the combined file, with the version the screen shows."""
+
+    id: UUID
+    version: int = Field(ge=1)
+
+
+class LoadedRequest(BaseModel):
+    items: list[LoadedItem] = Field(min_length=1, max_length=MAX_COMBINED)
 
 
 class ConfirmRequest(BaseModel):
@@ -1880,6 +1892,52 @@ async def available_list_codes(
     return FreeCodesResponse(
         items=list(result.items), free=result.free, used=result.used, next_after=result.next_after
     )
+
+
+@router.get(
+    "/to-load/file.{fmt}",
+    dependencies=[_READ_GATE],
+    response_class=Response,
+    responses={
+        200: {"content": {"application/vnd.openxmlformats-officedocument.spreadsheetml.sheet": {}}}
+    },
+    summary="One SIESA file with several validated updates",
+)
+@inject
+async def export_to_load(
+    fmt: Literal["xlsx", "txt"],
+    ids: Annotated[list[UUID], Query(alias="id", min_length=1, max_length=MAX_COMBINED)],
+    principal: Principal = _principal,
+    service: QuotationService = _service,
+) -> Response:
+    """The updates of ``id`` (repeated), list updates and customer quotations alike, all
+    ``pendiente_carga``, in one workbook or import file. Each keeps its activation date. Who
+    validates only; 409 when one does not wait to be loaded any more."""
+
+    result = await service.export_to_load(principal, ids, fmt)
+    return _file(result.content, result.filename, result.media_type)
+
+
+# Declared before ``/{quotation_id}/uploaded`` so ``to-load`` is not taken for an id.
+@router.post(
+    "/to-load/uploaded",
+    dependencies=[_READ_GATE],
+    response_model=list[SummaryResponse],
+    summary="Mark several updates loaded in SIESA",
+)
+@inject
+async def mark_all_uploaded(
+    body: LoadedRequest,
+    principal: Principal = _principal,
+    service: QuotationService = _service,
+) -> list[SummaryResponse]:
+    """The updates of the combined file, all or none: one that changed or was already loaded
+    refuses them all (409). Whoever asked for each one is told."""
+
+    marked = await service.mark_all_uploaded(
+        principal, [(item.id, item.version) for item in body.items]
+    )
+    return [SummaryResponse(**_summary_values(item)) for item in marked]  # type: ignore[arg-type]
 
 
 @router.post(

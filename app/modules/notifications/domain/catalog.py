@@ -8,6 +8,9 @@ adding a type needs no migration.
 Who in an area receives it: the active people who may read the module of one of its
 links there (the responsible and the leader always, the rest by their role), and each one
 opens the first link they can read. A type without links reaches the whole area.
+
+A notice about one person's own request (``notify(only=...)``) reaches just them: the
+areas only say which page each one opens, and turning the type off silences it.
 """
 
 from __future__ import annotations
@@ -96,6 +99,32 @@ TYPES: tuple[NotificationType, ...] = (
         origin="actualizacion-listas",
         default_area_slugs=("bi",),
         links=(Link("actualizacion-listas", "/{area}/actualizacion-listas/{quotation_id}"),),
+    ),
+    # BI loaded the prices in SIESA (2026-12-23): only whoever created the update or sent it
+    # to validation hears it (``only``).
+    NotificationType(
+        key="listas.actualizacion-cargada",
+        label="Actualización de lista cargada en SIESA",
+        description="La lista ya se cargó en SIESA. Solo le llega a quien la creó o la envió.",
+        origin="actualizacion-listas",
+        default_area_slugs=("comercial", "bi"),
+        links=(Link("actualizacion-listas", "/{area}/actualizacion-listas/{quotation_id}"),),
+    ),
+    NotificationType(
+        key="cotizaciones.lista-cargada",
+        label="Lista de una cotización cargada en SIESA",
+        description=(
+            "La lista que pidió una cotización ya se cargó en SIESA. Solo le llega a quien la "
+            "creó o la envió."
+        ),
+        origin="cotizador",
+        default_area_slugs=("comercial", "bi"),
+        links=(
+            Link("cotizador", "/{area}/cotizador/{quotation_id}"),
+            Link(
+                "actualizacion-listas", "/{area}/actualizacion-listas/cotizaciones/{quotation_id}"
+            ),
+        ),
     ),
 )
 _BY_KEY = {item.key: item for item in TYPES}

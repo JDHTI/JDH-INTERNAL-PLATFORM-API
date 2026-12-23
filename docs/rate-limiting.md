@@ -549,6 +549,8 @@ Agregar una `Rule` en `app/core/rate_policy.py` y regenerar la tabla de abajo co
 | `GET` | `/v1/quotations/permissions` | `read` |  |
 | `GET` | `/v1/quotations/price-lists` | `read` |  |
 | `GET` | `/v1/quotations/rules` | `read` |  |
+| `GET` | `/v1/quotations/to-load/file.{fmt}` | `read` |  |
+| `POST` | `/v1/quotations/to-load/uploaded` | `relaxed` |  |
 | `DELETE` | `/v1/quotations/{quotation_id}` | `relaxed` |  |
 | `GET` | `/v1/quotations/{quotation_id}` | `read` |  |
 | `POST` | `/v1/quotations/{quotation_id}/answer` | `relaxed` |  |

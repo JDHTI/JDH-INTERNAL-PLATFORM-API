@@ -248,6 +248,8 @@ class QuotationRepository(Protocol):
         removed: Sequence[UUID] = (),
     ) -> None: ...
 
+    async def write_headers(self, headers: Sequence[tuple[Quotation, int]]) -> None: ...
+
     async def delete(self, quotation_id: UUID) -> bool: ...
 
     async def delete_stale_drafts(self, created_before: datetime) -> list[UUID]:
@@ -356,8 +358,18 @@ class Notifier(Protocol):
         params: Mapping[str, Any] | None = None,
         data: Mapping[str, Any] | None = None,
         actor: Principal | None = None,
+        only: Sequence[UUID] | None = None,
     ) -> Any:
-        """Tell the areas TI routes this type to; the key makes a repeat harmless."""
+        """Tell the areas TI routes this type to, or just the people of ``only``; the key
+        makes a repeat harmless."""
+        ...
+
+
+class People(Protocol):
+    """The platform's users (``UserDirectory``)."""
+
+    async def active_emails(self) -> dict[str, UUID]:
+        """Lower-case e-mail → id of every active user."""
         ...
 
 

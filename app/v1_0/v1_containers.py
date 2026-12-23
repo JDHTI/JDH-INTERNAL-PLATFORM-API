@@ -1300,8 +1300,10 @@ class V1Container(containers.DeclarativeContainer):
         main_managers=main_list_manager_policy,
         main_approvers=main_list_approver_policy,
         directors=commercial_director_policy,
-        # BI hears of every quotation and list update sent to validation (2026-12-18).
+        # BI hears of every quotation and list update sent to validation (2026-12-18), and
+        # whoever asked for it, that it was loaded in SIESA (2026-12-23).
         notifier=notification_service,
+        people=user_directory,
         notice_writer=quotation_notice_writer,
         # The call center's leader sees the quotations of every member of the area.
         team=providers.Factory(

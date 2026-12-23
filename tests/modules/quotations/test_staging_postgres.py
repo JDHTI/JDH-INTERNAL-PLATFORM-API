@@ -8,6 +8,7 @@ list is stored in one transaction, all or none.
 from __future__ import annotations
 
 import os
+from dataclasses import replace
 from datetime import timedelta
 from decimal import Decimal
 
@@ -99,3 +100,39 @@ async def test_the_loads_of_every_list_are_stored_all_or_none(
                 text("delete from price_list_loads where created_by = :who"),
                 {"who": analyst.email},
             )
+
+
+async def test_several_headers_are_written_all_or_none(service, warehouse, repository) -> None:
+    """«Por cargar» marks the updates of one file together (2026-12-23)."""
+
+    warehouse.lists["002"] = PriceListInfo("002", "GENERAL OCCIDENTE", True, 1)
+    warehouse.list_branch_rows["002"] = list(warehouse.list_branch_rows["001"])
+    warehouse.list_item_rows["002"] = list(warehouse.list_item_rows["001"])
+    manager = person(MAIN_MANAGER)
+    created = []
+    try:
+        for code in ("001", "002"):
+            detail = await service.create_list_update(manager, price_list_id=code, kind="principal")
+            created.append(detail.quotation)
+        first, second = created
+        marked = [
+            replace(item, review_note="cargada", version=item.version + 1) for item in created
+        ]
+
+        with pytest.raises(ConflictError):
+            await repository.write_headers(
+                [(marked[0], first.version), (marked[1], second.version + 5)]
+            )
+        assert (await repository.get(first.id)).quotation.version == first.version
+
+        await repository.write_headers([(marked[0], first.version), (marked[1], second.version)])
+
+        for item in created:
+            stored = await repository.get(item.id)
+            assert stored.quotation.version == item.version + 1
+            assert stored.quotation.review_note == "cargada" and stored.lines
+            # Only the headers: what the bulk mark reads.
+            assert (await repository.get_lines(item.id, ())).lines == ()
+    finally:
+        for item in created:
+            await repository.delete(item.id)
