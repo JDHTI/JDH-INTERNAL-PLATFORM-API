@@ -99,6 +99,24 @@ def test_a_reader_sees_the_cards_the_series_and_the_breakdown(client, world, rep
     assert client.get(f"{BASE}/status").json()["months"][0]["month"] == "2026-11-01"
 
 
+def test_a_year_goes_by_month_and_one_month_by_day(client, world) -> None:
+    world.caller = world.member("bi@jdh.com.co", [("ventas-margenes", "read")])
+
+    year = client.get(f"{BASE}/summary", params={"year": "2026"}).json()
+    month = client.get(f"{BASE}/summary", params={"year": "2026", "month": "11"}).json()
+    # The year and month win over a range of days an old screen may still send.
+    both = client.get(
+        f"{BASE}/summary", params={"since": "2026-03-01", "until": "2026-03-05", "month": "11"}
+    ).json()
+
+    assert year["grain"] == "mes" and year["filters"]["since"] == "2026-01-01"
+    assert month["grain"] == "dia"
+    assert (month["filters"]["since"], month["filters"]["until"]) == ("2026-11-01", "2026-11-30")
+    assert (both["filters"]["since"], both["filters"]["until"]) == ("2026-11-01", "2026-11-30")
+    assert client.get(f"{BASE}/summary", params={"month": "13"}).status_code == 422
+    assert client.get(f"{BASE}/summary", params={"year": "2099"}).status_code == 422
+
+
 def test_the_breakdown_downloads_as_csv(client, world) -> None:
     world.caller = world.member("bi@jdh.com.co", [("ventas-margenes", "read")])
 

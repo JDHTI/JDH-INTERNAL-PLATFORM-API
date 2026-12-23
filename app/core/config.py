@@ -299,7 +299,8 @@ class Settings(BaseSettings):
     # four times a day) and the query stops before the proxy's 30 s.
     INVENTORY_DWH_TIMEOUT_SECONDS: float = 25.0
     INVENTORY_CACHE_SECONDS: float = 600.0
-    INVENTORY_DEFAULT_WINDOW_DAYS: int = 90
+    # The sales window is fixed (2026-12-23): the screen no longer picks it.
+    INVENTORY_DEFAULT_WINDOW_DAYS: int = 30
     INVENTORY_MAX_WINDOW_DAYS: int = 365
     # Days of inventory from which a reference counts as overstock, unless the screen asks.
     INVENTORY_DEFAULT_OVERSTOCK_DAYS: int = 60

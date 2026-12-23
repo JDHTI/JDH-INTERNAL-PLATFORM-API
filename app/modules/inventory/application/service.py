@@ -10,9 +10,9 @@ from decimal import Decimal
 
 from app.core.errors import InvalidInputError
 from app.modules.inventory.domain.entities import (
+    BASIS_CALENDAR,
     BY_CO,
     BY_WAREHOUSE,
-    DAY_BASES,
     DIMENSIONS,
     ITEM_SORTS,
     SEGMENTS,
@@ -124,7 +124,7 @@ class InventoryService:
         self,
         source: InventorySource,
         calendar: Calendar,
-        default_window_days: int = 90,
+        default_window_days: int = 30,
         max_window_days: int = 365,
         default_overstock_days: int = 60,
     ) -> None:
@@ -133,7 +133,7 @@ class InventoryService:
         Args:
             source (InventorySource): The warehouse reads.
             calendar (Calendar): Today in Bogotá and Colombia's holidays.
-            default_window_days (int): Sales days when the screen does not say.
+            default_window_days (int): The sales days, always the same (30).
             max_window_days (int): The longest window allowed.
             default_overstock_days (int): Days of inventory that make overstock by default.
         """
@@ -156,17 +156,16 @@ class InventoryService:
         channel: str | None = None,
         segments: Iterable[str] | None = None,
         warehouses: Iterable[str] | None = None,
-        window_days: int | None = None,
         overstock_days: int | None = None,
-        basis: str | None = None,
     ) -> InventoryFilters:
         """Checked filters, with the defaults filled in.
 
         The warehouses counted are the whole ``segments`` plus the single ``warehouses``; with
-        neither, every segment but the promotional one.
+        neither, every segment but the promotional one. The sales window is always the
+        configured days (30) in calendar days (2026-12-23).
 
         Raises:
-            InvalidInputError: An unknown segment or basis, too many warehouses or days out of
+            InvalidInputError: An unknown segment, too many warehouses or overstock days out of
                 range.
         """
 
@@ -184,15 +183,9 @@ class InventoryService:
         )
         if len(singles) > MAX_WAREHOUSES:
             raise InvalidInputError(f"Se eligen a lo sumo {MAX_WAREHOUSES} bodegas")
-        window = self.default_window_days if window_days is None else window_days
-        if not 1 <= window <= self.max_window_days:
-            raise InvalidInputError(f"La ventana de venta va de 1 a {self.max_window_days} días")
         overstock = self.default_overstock_days if overstock_days is None else overstock_days
         if overstock < 1:
             raise InvalidInputError("El sobreinventario se mide desde 1 día")
-        day_basis = (basis or DAY_BASES[0]).strip().lower()
-        if day_basis not in DAY_BASES:
-            raise InvalidInputError("Los días son «calendario» o «habiles»")
         picked = tuple(item for item in SEGMENTS if item in chosen)
         if not picked and not singles:
             picked = InventoryFilters().segments
@@ -206,9 +199,9 @@ class InventoryService:
             channel=_text(channel),
             segments=picked,
             warehouses=singles,
-            window_days=window,
+            window_days=min(max(self.default_window_days, 1), self.max_window_days),
             overstock_days=overstock,
-            basis=day_basis,
+            basis=BASIS_CALENDAR,
         )
 
     def window(self, filters: InventoryFilters) -> Window:

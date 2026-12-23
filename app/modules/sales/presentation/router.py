@@ -45,6 +45,10 @@ EXPORT_ROWS = 20000
 
 _SINCE = Query(default=None, description="First day (January 1 of this year)")
 _UNTIL = Query(default=None, description="Last day (today)")
+_YEAR = Query(
+    default=None, ge=2000, description="A whole year (this one by default); wins over since/until"
+)
+_MONTH = Query(default=None, ge=1, le=12, description="One month of the year (this year's alone)")
 _CO = Query(default=None, max_length=10, description="Operation center of the warehouse (001)")
 _SEGMENTS = Query(default=None, description="Whole warehouse segments; none: every warehouse")
 _WAREHOUSES = Query(default=None, description="Single warehouses besides the segments")
@@ -56,7 +60,9 @@ _REFERENCE = Query(default=None, max_length=40, description="One reference (SKU)
 _DISCOUNTS = Query(
     default=None, description="excluir (default, the net sale) or incluir the NC530535 lines"
 )
-_GRAIN = Query(default="mes")
+_GRAIN = Query(
+    default=None, description="dia, mes or anio; by default by day for one month, else by month"
+)
 _BY = Query(default="co")
 _SORT = Query(default="sales")
 _ORDER = Query(default="desc")
@@ -82,8 +88,13 @@ class FilterParams:
         channel: str | None = _CHANNEL,
         reference: str | None = _REFERENCE,
         discounts: Discounts | None = _DISCOUNTS,
+        year: int | None = _YEAR,
+        month: int | None = _MONTH,
     ) -> None:
+        self.month = month
         self.values = {
+            "year": year,
+            "month": month,
             "since": since,
             "until": until,
             "co": co,
@@ -235,12 +246,14 @@ def _cell(value: object) -> str:
 @inject
 async def summary(
     params: FilterParams = _filters,
-    grain: Grain = _GRAIN,
+    grain: Grain | None = _GRAIN,
     service: SalesService = _service,
 ) -> SummaryResponse:
-    """The cards (sale, cost, gross margin) and the series by day, month (default) or year."""
+    """The cards (sale, cost, gross margin) and the series by day, month or year. Without
+    ``grain`` the series goes by day when one month is chosen and by month otherwise."""
 
-    result = await service.summary(params.to_filters(service), grain)
+    chosen = grain or ("dia" if params.month is not None else "mes")
+    result = await service.summary(params.to_filters(service), chosen)
     return SummaryResponse(
         filters=_applied(result.filters),
         grain=result.grain,

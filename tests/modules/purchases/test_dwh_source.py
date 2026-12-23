@@ -54,6 +54,9 @@ GROUP_ROW = {
     "refs": 4,
     "suppliers": 1,
     "lead": Decimal("4.5"),
+    "imports": Decimal(20),
+    "import_costs": Decimal(7),
+    "surcharges": Decimal(3),
 }
 TOTAL_ROW = {**GROUP_ROW, "key": None, "name": "FAMILIA SANCELA", "is_total": True}
 
@@ -125,14 +128,38 @@ def test_the_entries_query_binds_the_filters_and_counts_ea_and_de() -> None:
     assert query.startswith("/* plataforma:compras */")
     assert "to_char(e.fecha, 'YYYY-MM') as key" in query
     assert "group by grouping sets ((to_char(e.fecha, 'YYYY-MM')), ())" in query
-    assert "e.documento like 'EA-%' or e.documento like 'DE-%'" in query
+    # The national documents, the import entries and the cost adjustments; EDI stays out.
+    assert "x.documento like 'EA-%' or x.documento like 'DE-%' or x.documento like 'EAI-%'" in (
+        " ".join(query.split())
+    )
+    assert "x.documento like 'SBC-%'" in query and "EDI" not in query
+    # The net counts the national and the imported goods; the rest comes apart.
+    assert "filter (where e.origen in ('nacional', 'importacion')), 0) as net" in query
+    assert "upper(x.referencia) like 'SERVICIO%'" in query
     assert args == (date(2026, 1, 1), date(2026, 11, 30), "001", "ASEO", "233", "890900161")
     assert "e.co_docto = $3" in query and "p.cod_proveedor = $5" in query
     assert len(rows) == 1
     row = rows[0]
     assert (row.key, row.net, row.returns, row.references) == ("233", Decimal(95), Decimal(5), 4)
+    assert (row.imports, row.import_costs, row.surcharges) == (Decimal(20), Decimal(7), Decimal(3))
     assert row.real_lead_days == Decimal("4.5")
     assert (total.key, total.name, total.net) == (None, "Total", Decimal(95))
+
+
+def test_the_entries_by_origin_and_of_one_reason() -> None:
+    connection = FakeConnection()
+    source = WarehousePurchaseReportSource(connection)
+    filters = PurchaseFilters(origin="importacion", reason="ENTRADAS POR IMPORTACIONES")
+
+    asyncio.run(source.entries(filters, date(2026, 1, 1), date(2026, 11, 30), "origen"))
+    labels = asyncio.run(source.labels("origen"))
+
+    query, args = connection.calls[0]
+    assert "group by grouping sets ((e.origen), ())" in query
+    assert "e.origen = $3" in query and "e.desc_motivo = $4" in query
+    assert args[2:] == ("importacion", "ENTRADAS POR IMPORTACIONES")
+    assert labels["gastos_importacion"] == "Gastos e impuestos de importación"
+    assert len(connection.calls) == 1  # the origins' names need no read
 
 
 def test_the_entries_of_a_warehouse_and_an_order() -> None:

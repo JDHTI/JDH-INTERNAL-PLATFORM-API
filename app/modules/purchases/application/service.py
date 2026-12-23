@@ -4,20 +4,25 @@ lines) and the entries grouped in the warehouse."""
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Callable, Iterable, Mapping
+from collections.abc import Awaitable, Callable, Iterable, Mapping
 from dataclasses import dataclass, replace
 from datetime import date, datetime, timedelta
 from decimal import Decimal
+from typing import TypeVar
 
 from app.core.errors import DependencyUnavailableError, InvalidInputError
+from app.core.periods import year_month
 from app.modules.purchases.domain.entities import (
     AGE_BUCKETS,
     BY_CO,
     BY_MONTH,
     BY_ORDER,
+    BY_ORIGIN,
+    BY_REASON,
     BY_WAREHOUSE,
     ENTRY_DIMENSIONS,
     OLD_AFTER_DAYS,
+    ORIGINS,
     PENDING_DIMENSIONS,
     PENDING_SORTS,
     ZERO,
@@ -40,6 +45,7 @@ MAX_MONTHS = 24
 # Seconds a summary of the purchases received may take in all, under the proxy's 30 s.
 DEADLINE_SECONDS = 25.0
 _STARTS = {label: first for label, first, _ in AGE_BUCKETS}
+T = TypeVar("T")
 
 
 @dataclass(frozen=True)
@@ -169,9 +175,23 @@ class PurchasesService:
         warehouse: str | None = None,
         document: str | None = None,
         search: str | None = None,
+        year: int | None = None,
+        month: int | None = None,
+        origin: str | None = None,
+        reason: str | None = None,
     ) -> PurchaseFilters:
-        """The filters trimmed; the C.O. and the NIT as the warehouse writes them."""
+        """The filters trimmed; the C.O. and the NIT as the warehouse writes them. ``year`` and
+        ``month`` narrow the pending orders by the day they were placed (none: every order);
+        ``origin`` and ``reason`` narrow the purchases received.
 
+        Raises:
+            InvalidInputError: A year or month out of range, or an unknown origin.
+        """
+
+        ordered = year_month(year, month, self.today())
+        chosen = _text(origin)
+        if chosen is not None and chosen not in ORIGINS:
+            raise InvalidInputError(f"Origen desconocido: {chosen}")
         return PurchaseFilters(
             co=normalize_co(_text(co)),
             category=_text(category),
@@ -183,16 +203,41 @@ class PurchasesService:
             warehouse=_text(warehouse),
             document=_text(document),
             search=_text(search),
+            origin=chosen,
+            reason=_text(reason),
+            ordered_since=ordered[0] if ordered else None,
+            ordered_until=ordered[1] if ordered else None,
         )
 
     # --- ODC pendientes ---
 
+    async def _in_time(self, read: Awaitable[T]) -> T:
+        """The read, or 503 after ``deadline`` seconds, before the proxy cuts the request. The
+        source's reads keep going and fill its cache for the retry."""
+
+        try:
+            async with asyncio.timeout(self.deadline):
+                return await read
+        except TimeoutError as exc:
+            raise DependencyUnavailableError(
+                "El DWH está tardando en responder las compras; intenta de nuevo en un momento"
+            ) from exc
+
+    def _placed(self, line: PendingLine, filters: PurchaseFilters) -> bool:
+        if filters.ordered_since is None or filters.ordered_until is None:
+            return True
+        return (
+            line.order_date is not None
+            and filters.ordered_since <= line.order_date <= filters.ordered_until
+        )
+
     async def _pending(self, filters: PurchaseFilters) -> tuple[list[PendingLine], datetime]:
-        lines, read_at = await self.source.pending_lines()
+        lines, read_at = await self._in_time(self.source.pending_lines())
         found = [
             line
             for line in lines
-            if (filters.co is None or line.co == filters.co)
+            if self._placed(line, filters)
+            and (filters.co is None or line.co == filters.co)
             and (filters.nit is None or line.nit == filters.nit)
             and (filters.warehouse is None or line.warehouse == filters.warehouse)
             and (filters.document is None or line.document == filters.document)
@@ -201,10 +246,7 @@ class PurchasesService:
         ]
         return found, read_at
 
-    async def _real_leads(self, filters: PurchaseFilters) -> list[EntryLead]:
-        until = self.today() - timedelta(days=1)
-        since = until - timedelta(days=self.real_lead_days - 1)
-        leads = await self.source.recent_leads(since, until)
+    def _real_leads(self, leads: list[EntryLead], filters: PurchaseFilters) -> list[EntryLead]:
         return [
             lead
             for lead in leads
@@ -251,9 +293,18 @@ class PurchasesService:
 
         if by not in PENDING_DIMENSIONS:
             raise InvalidInputError(f"Desglose desconocido: {by}")
-        lines, read_at = await self._pending(filters)
-        agreed = await self.lead_times.agreed()
-        real = await self._real_leads(filters)
+        until = self.today() - timedelta(days=1)
+        since = until - timedelta(days=self.real_lead_days - 1)
+        # The three reads run together under one deadline (they ran one after another and took
+        # 34 s on 2026-12-23, past the proxy's cut).
+        (lines, read_at), agreed, recent = await self._in_time(
+            asyncio.gather(
+                self._pending(filters),
+                self.lead_times.agreed(),
+                self.source.recent_leads(since, until),
+            )
+        )
+        real = self._real_leads(recent, filters)
         total_value = sum((line.value for line in lines), ZERO)
         buckets = []
         for label, first, last in AGE_BUCKETS:
@@ -354,16 +405,27 @@ class PurchasesService:
 
     # --- Compras ingresadas ---
 
-    def months(self, since: str | None, until: str | None) -> tuple[date, date]:
-        """The first and last day of a range of days (``AAAA-MM-DD``, as the shared date range
-        picker sends them) or of months (``AAAA-MM``, whole months); by default this year to
-        today. The range spans at most ``max_months`` calendar months.
+    def months(
+        self,
+        since: str | None,
+        until: str | None,
+        *,
+        year: int | None = None,
+        month: int | None = None,
+    ) -> tuple[date, date]:
+        """The first and last day of a year or one of its months (``year``, ``month``: the
+        screen's lists, 2026-12-23), which win over a range of days (``AAAA-MM-DD``) or of months
+        (``AAAA-MM``, whole months). By default this year to today. The range spans at most
+        ``max_months`` calendar months.
 
         Raises:
-            InvalidInputError: A day or month out of shape, backwards or a range too long.
+            InvalidInputError: A year, day or month out of shape, backwards or a range too long.
         """
 
         today = self.today()
+        period = year_month(year, month, today)
+        if period is not None:
+            return period
         first = _day(since, "Desde", last=False) or date(today.year, 1, 1)
         last = _day(until, "Hasta", last=True) or today
         if last < first:
@@ -404,6 +466,19 @@ class PurchasesService:
             rows = [replace(row, name=labels.get(row.key or "", row.name)) for row in rows]
         if by in (BY_MONTH, BY_CO, BY_WAREHOUSE):
             rows = sorted(rows, key=lambda row: row.key or "")
+        elif by == BY_ORIGIN:
+            order = {origin: index for index, origin in enumerate(ORIGINS)}
+            rows = sorted(rows, key=lambda row: order.get(row.key or "", len(ORIGINS)))
+        elif by == BY_REASON:
+            # A reason of the import's costs or of the surcharges has no net: it goes by its value.
+            rows = sorted(
+                rows,
+                key=lambda row: (
+                    row.key is None,
+                    -(row.net + row.import_costs + row.surcharges),
+                    row.key or "",
+                ),
+            )
         else:
             rows = sorted(rows, key=lambda row: (row.key is None, -row.net, row.key or ""))
         return EntrySummary(since, until, data_until, by, rows, total)

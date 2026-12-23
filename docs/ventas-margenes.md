@@ -60,7 +60,8 @@ Filtros comunes:
 
 | Filtro | Qué es |
 | --- | --- |
-| `since`, `until` | días; por defecto, del 1 de enero a hoy; hasta 1.100 días y no antes del inicio de la copia |
+| `year`, `month` | el filtro de la pantalla (2026-12-23): un año completo (por defecto el actual, hasta hoy) o un mes de ese año; un mes sin año es del año actual. Ganan sobre `since` y `until` |
+| `since`, `until` | días; por defecto, del 1 de enero a hoy; hasta 1.100 días y no antes del inicio de la copia. La pantalla ya no los usa |
 | `co` | C.O. |
 | `segments`, `warehouses` | segmentos completos y bodegas sueltas; se repiten |
 | `category`, `subcategory`, `line`, `manufacturer` | valores del producto |
@@ -71,12 +72,12 @@ Filtros comunes:
 
 | Método y ruta | Qué devuelve |
 | --- | --- |
-| `GET /summary?grain=dia\|mes\|anio` | Las tarjetas (venta, costo, margen, % margen, cantidad y líneas) y la serie por período (`2026-04-03`, `2026-04` o `2026`), más `copied_until` y `missing_months` |
+| `GET /summary?grain=dia\|mes\|anio` | Las tarjetas (venta, costo, margen, % margen, cantidad y líneas) y la serie por período (`2026-04-03`, `2026-04` o `2026`), más `copied_until` y `missing_months`. Sin `grain`, la serie va por día si se eligió un mes y por mes si no |
 | `GET /breakdown?by=&sort=&order=&page=&size=` | Una página del desglose por `co` (por defecto), `bodega`, `categoria`, `subcategoria`, `linea`, `fabricante`, `proveedor`, `canal` o `referencia`. Cada fila trae su participación en la venta (`share`); en bodega, también su C.O. y segmento. Orden por `sales`, `cost`, `margin`, `margin_pct`, `qty` o `key`; `size` ≤ 500 |
 | `GET /breakdown/export` | CSV del desglose (hasta 20.000 filas) con el total al final: `;`, coma decimal, UTF-8 con BOM |
 | `GET /status` | Meses copiados y meses que faltan |
 
-**Ver por mes y por referencia a la vez:** se pide `summary` con `reference=` y `grain=mes`, o `breakdown` con `since` y `until` de un mes.
+**Ver por mes y por referencia a la vez:** se pide `summary` con `reference=` y `year=`, o `breakdown` con `year` y `month`.
 
 ## Validación (2026-12-07)
 

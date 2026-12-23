@@ -19,9 +19,8 @@ Rules agreed with the area (2026-12-07):
 - **Cost of sales:** ``consumo.ventas.costo`` of the window (returns subtract), without the
   commercial-discount article. The channel filter is the customer's current channel, and it only
   narrows the sales: the stock has no channel.
-- **Days of inventory** = stock ÷ (cost of sales ÷ days of the window), in calendar days by
-  default (as the area's board) or in working days (Monday to Saturday without Colombia's public
-  holidays).
+- **Days of inventory** = stock ÷ (cost of sales ÷ days of the window), in calendar days, over
+  the last 30 whole days (2026-12-23: the window and the basis are no longer chosen on screen).
 - **Out of stock with sales:** a reference sold in the window whose stock in the segments is zero
   or less (also when it has no stock row at all).
 - **Overstock:** a reference with stock and sales whose days of inventory reach the threshold.
@@ -165,7 +164,7 @@ class InventoryFilters:
     # The warehouses counted: every warehouse of these segments plus these single warehouses.
     segments: tuple[str, ...] = DEFAULT_SEGMENTS
     warehouses: tuple[str, ...] = ()
-    window_days: int = 90
+    window_days: int = 30
     overstock_days: int = 60
     basis: str = BASIS_CALENDAR
 

@@ -22,7 +22,17 @@ def test_the_defaults_leave_the_promotional_warehouses_out() -> None:
 
     assert filters.segments == ("bp", "bsp", "otras") and filters.warehouses == ()
     assert filters.co == "001" and filters.channel is None
-    assert (filters.window_days, filters.overstock_days, filters.basis) == (90, 60, "calendario")
+    assert (filters.window_days, filters.overstock_days, filters.basis) == (30, 60, "calendario")
+
+
+def test_the_window_is_always_thirty_calendar_days() -> None:
+    service = InventoryService(FakeStockSource(), FixedCalendar(), default_window_days=30)
+
+    filters = service.filters(segments=["bp"])
+    window = service.window(filters)
+
+    assert (filters.window_days, filters.basis) == (30, "calendario")
+    assert window.calendar_days == 30 and (window.until - window.since).days == 29
 
 
 def test_the_segments_keep_their_order_and_drop_repeats() -> None:
@@ -47,10 +57,7 @@ def test_single_warehouses_add_to_the_segments_or_stand_alone() -> None:
     [
         {"segments": ["bodega"]},
         {"warehouses": [f"B{number}" for number in range(101)]},
-        {"window_days": 0},
-        {"window_days": 366},
         {"overstock_days": 0},
-        {"basis": "semanas"},
     ],
 )
 def test_wrong_filters_are_refused(kwargs) -> None:
@@ -67,14 +74,14 @@ def test_the_summary_orders_the_centers_and_adds_the_nation() -> None:
     assert source.asked[-1][3] == "co" and summary.by == "co"
     assert [row.key for row in summary.rows] == ["001", "003"]
     assert summary.rows[0].name == "ANTIOQUIA" and summary.rows[0].co == "001"
-    assert round(summary.rows[0].days) == 28  # 9871 / (32214 / 90)
-    assert round(summary.rows[0].working_days) == 23  # 74 working days
+    assert round(summary.rows[0].days) == 9  # 9871 / (32214 / 30)
+    assert round(summary.rows[0].working_days) == 7  # 24 working days
     total = summary.total
     assert total.key is None and total.name == "Nacional"
     assert total.stock == Decimal(9871 + 8052) and total.cost == Decimal(32214 + 22079)
     assert total.out_of_stock == 1460 and total.overstock == 2
     assert total.stock_by_segment["bp"] == Decimal(9871 + 8052)
-    assert (summary.window.since, summary.window.until) == (date(2026, 9, 8), date(2026, 12, 6))
+    assert (summary.window.since, summary.window.until) == (date(2026, 11, 7), date(2026, 12, 6))
     assert summary.stock_taken_at == TAKEN
 
 
@@ -136,7 +143,7 @@ def test_the_items_page_turns_into_an_offset() -> None:
         True,
         40,
     )
-    assert window.calendar_days == 90
+    assert window.calendar_days == 30
 
 
 @pytest.mark.parametrize(

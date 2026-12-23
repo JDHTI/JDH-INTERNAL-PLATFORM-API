@@ -30,9 +30,16 @@ from app.modules.purchases.domain.entities import (
     BY_MANUFACTURER,
     BY_MONTH,
     BY_NIT,
+    BY_ORIGIN,
+    BY_REASON,
     BY_SUBCATEGORY,
     BY_SUPPLIER,
     BY_WAREHOUSE,
+    ORIGIN_IMPORT,
+    ORIGIN_IMPORT_COSTS,
+    ORIGIN_LABELS,
+    ORIGIN_NATIONAL,
+    ORIGIN_SURCHARGES,
     ZERO,
     EntryGroup,
     EntryLead,
@@ -59,6 +66,8 @@ _ENTRY_KEYS = {
     BY_SUBCATEGORY: ("p.subcategoria", "null::text"),
     BY_LINE: ("p.linea", "null::text"),
     BY_MANUFACTURER: ("p.fabricante", "null::text"),
+    BY_ORIGIN: ("e.origen", "null::text"),
+    BY_REASON: ("e.desc_motivo", "null::text"),
 }
 
 _PENDING = """
@@ -80,14 +89,34 @@ left join {schema}.productos p on p.producto_key = e.producto_key
 where e.fecha between $1 and $2 and e.documento like 'EA-%' and e.fecha_documento_oc is not null
 """
 
-_MEASURES = """
-       coalesce(sum(e.valor_subtotal_local) filter (where e.documento like 'EA-%'), 0) as entries,
+# The origin of an entry line (2026-12-23, with dwh-agent): EA and DE are the national purchases;
+# EAI, the automatic import entries, carry the imported goods on a reference and the import's
+# other invoices (freight, port, customs, taxes) on SERVICIO references; SBC are the cost
+# adjustments. EDI (the import's quantities, at $0) stays out.
+_ORIGIN = f"""case
+         when x.documento like 'EA-%' or x.documento like 'DE-%' then '{ORIGIN_NATIONAL}'
+         when x.documento like 'EAI-%' and upper(x.referencia) like 'SERVICIO%'
+           then '{ORIGIN_IMPORT_COSTS}'
+         when x.documento like 'EAI-%' then '{ORIGIN_IMPORT}'
+         when x.documento like 'SBC-%' then '{ORIGIN_SURCHARGES}'
+       end"""
+_COUNTED = f"e.origen in ('{ORIGIN_NATIONAL}', '{ORIGIN_IMPORT}')"
+_RECEIVED = f"e.documento like 'EA-%' or e.origen = '{ORIGIN_IMPORT}'"
+
+_MEASURES = f"""
+       coalesce(sum(e.valor_subtotal_local) filter (where {_RECEIVED}), 0) as entries,
        -coalesce(sum(e.valor_subtotal_local) filter (where e.documento like 'DE-%'), 0) as returns,
-       coalesce(sum(e.valor_subtotal_local), 0) as net,
-       count(distinct e.documento) filter (where e.documento like 'EA-%') as documents,
+       coalesce(sum(e.valor_subtotal_local) filter (where {_COUNTED}), 0) as net,
+       coalesce(sum(e.valor_subtotal_local) filter (where e.origen = '{ORIGIN_IMPORT}'), 0)
+         as imports,
+       coalesce(sum(e.valor_subtotal_local) filter (where e.origen = '{ORIGIN_IMPORT_COSTS}'), 0)
+         as import_costs,
+       coalesce(sum(e.valor_subtotal_local) filter (where e.origen = '{ORIGIN_SURCHARGES}'), 0)
+         as surcharges,
+       count(distinct e.documento) filter (where {_RECEIVED}) as documents,
        count(distinct e.docto_orden) filter (where e.documento like 'EA-%') as orders,
-       count(distinct e.referencia) as refs,
-       count(distinct p.cod_proveedor) as suppliers,
+       count(distinct e.referencia) filter (where {_COUNTED}) as refs,
+       count(distinct p.cod_proveedor) filter (where {_COUNTED}) as suppliers,
        avg(e.fecha - e.fecha_documento_oc)
          filter (where e.documento like 'EA-%' and e.fecha_documento_oc is not null) as lead"""
 
@@ -173,6 +202,9 @@ def _group_from_row(row: Mapping, name: str | None = None) -> EntryGroup:
         references=int(row["refs"] or 0),
         suppliers=int(row["suppliers"] or 0),
         real_lead_days=None if lead is None else _decimal(lead),
+        imports=_decimal(row["imports"]),
+        import_costs=_decimal(row["import_costs"]),
+        surcharges=_decimal(row["surcharges"]),
     )
 
 
@@ -277,11 +309,10 @@ class WarehousePurchaseReportSource:
         self, filters: PurchaseFilters, since: date, until: date
     ) -> tuple[str, list[Any]]:
         values: list[Any] = [since, until]
-        where = [
-            "e.fecha between $1 and $2",
-            "(e.documento like 'EA-%' or e.documento like 'DE-%')",
-        ]
+        where = ["true"]
         for column, value in (
+            ("e.origen", filters.origin),
+            ("e.desc_motivo", filters.reason),
             ("e.co_docto", filters.co),
             ("p.categoria", filters.category),
             ("p.subcategoria", filters.subcategory),
@@ -307,7 +338,13 @@ class WarehousePurchaseReportSource:
             where, values = self._entries_where(filters, since, until)
             query = f"""
 select {key} as key, {name} as name, grouping({key}) = 1 as is_total, {_MEASURES}
-from {self.schema}.entradas_compras e
+from (
+  select x.*, {_ORIGIN} as origen
+  from {self.schema}.entradas_compras x
+  where x.fecha between $1 and $2
+    and (x.documento like 'EA-%' or x.documento like 'DE-%' or x.documento like 'EAI-%'
+         or x.documento like 'SBC-%')
+) e
 left join {self.schema}.productos p on p.producto_key = e.producto_key
 where {where}
 group by grouping sets (({key}), ())"""
@@ -346,6 +383,8 @@ group by grouping sets (({key}), ())"""
     async def labels(self, by: str) -> Mapping[str, str]:
         """The names of the operation centers or the warehouses; nothing for the rest."""
 
+        if by == BY_ORIGIN:
+            return ORIGIN_LABELS
         tables = {BY_CO: "centros_operacion", BY_WAREHOUSE: "bodegas"}
         if by not in tables:
             return {}
