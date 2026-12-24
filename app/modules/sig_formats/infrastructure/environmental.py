@@ -362,5 +362,62 @@ ENVIRONMENTAL_BINDINGS["P.32.F.01"] = Binding(
     "P.32.F.01", "VERIFICACIÓN LIMPIEZA Y DESINFECCIÓN", _read_cleaning, _write_cleaning
 )
 
+# P.32.F.02 Estado de baños ----------------------------------------------------------------------
+
+_BATHROOMS = _Dated(
+    site=Label("SEDE", "A6"),
+    verified=Label("VERIFICADO POR/ CARGO", "A8"),
+    date=Label("FECHA", "J8"),
+)
+_BATHROOM_ROWS = range(11, 31)
+_BATHROOM_NOTES = Label("OBSERVACIONES", "A31", inline=True)
+_BATHROOM_STATES = {
+    "sanitario": "D",
+    "lavamanos": "E",
+    "gel": "F",
+    "jabon": "G",
+    "papel": "H",
+    "toalla": "I",
+}
+_BATHROOM_TEXTS = {
+    "nivel": "C",
+    "realizado_por": "J",
+    "observacion": "K",
+    "accion_correctiva": "L",
+}
+
+
+def _read_bathrooms(ws: Worksheet, definition: Definition) -> list[ParsedInspection]:
+    rows = []
+    for row in _BATHROOM_ROWS:
+        entry: dict[str, Any] = {"hora": _clock(wb.value_at(ws, row, "B"))}
+        for key, column in _BATHROOM_TEXTS.items():
+            entry[key] = wb.text(wb.value_at(ws, row, column))
+        for key, column in _BATHROOM_STATES.items():
+            entry[key] = wb.choice(definition, "cumplimiento", wb.value_at(ws, row, column))
+        if any(value is not None for value in entry.values()):
+            rows.append((wb.parse_date(wb.value_at(ws, row, "A")), entry))
+    return _by_date(ws, _BATHROOMS, "banos", rows, wb.text(wb.read_label(ws, _BATHROOM_NOTES)))
+
+
+def _write_bathrooms(ws: Worksheet, definition: Definition, inspection: Inspection) -> None:
+    _write_dated(ws, _BATHROOMS, inspection)
+    wb.write_label(ws, _BATHROOM_NOTES, inspection.observations)
+    entries = inspection.sections.get("banos", [])
+    for row, entry in zip(_BATHROOM_ROWS, entries, strict=False):
+        wb.put(ws, row, "A", inspection.inspected_on)
+        wb.put(ws, row, "B", entry.get("hora"))
+        for key, column in _BATHROOM_TEXTS.items():
+            wb.put(ws, row, column, entry.get(key))
+        for key, column in _BATHROOM_STATES.items():
+            if key in entry:
+                wb.put(ws, row, column, int(entry[key]))
+    wb.overflow(ws, definition, "banos", entries[len(_BATHROOM_ROWS) :])
+
+
+ENVIRONMENTAL_BINDINGS["P.32.F.02"] = Binding(
+    "P.32.F.02", "LIMPIEZA Y DESINFECCIÓN, ESTADO DE BAÑOS", _read_bathrooms, _write_bathrooms
+)
+
 
 __all__ = ["ENVIRONMENTAL_BINDINGS"]

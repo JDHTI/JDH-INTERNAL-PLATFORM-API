@@ -171,3 +171,18 @@ async def test_a_week_without_date_takes_each_day_from_the_first_one(service) ->
         person(ENVIRONMENTAL_LEADER), "limpieza-desinfeccion", upload, date(2025, 10, 6)
     )
     assert [row.inspected_on for row in preview.rows] == [date(2025, 10, 6), date(2025, 10, 8)]
+
+
+def test_a_bathroom_that_partly_complies_is_a_finding() -> None:
+    (item,) = _read(
+        "P.32.F.02",
+        "02",
+        {"A11": "05-03-2025", "B11": "07:00", "C11": 2, "D11": 1, "E11": 2, "F11": 0},
+    )
+    definition = load_definition("P.32.F.02", "02")
+    checked = check(definition, item.header, item.sections, strict=False)
+    assert item.inspected_on == date(2025, 3, 5)
+    assert checked.sections["banos"] == [
+        {"hora": "07:00", "nivel": "2", "sanitario": "1", "lavamanos": "2", "gel": "0"}
+    ]
+    assert (checked.stats.ok, checked.stats.bad) == (1, 2)

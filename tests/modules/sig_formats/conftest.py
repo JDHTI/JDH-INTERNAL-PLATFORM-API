@@ -35,6 +35,7 @@ ENVIRONMENTAL_FORMATS: tuple[tuple[str, str, str, str], ...] = (
     ("P.26.F.09", "inspeccion-ambiental", "Inspección ambiental", "01"),
     ("P.31.F.01", "cloro-residual", "Cloro residual", "01"),
     ("P.32.F.01", "limpieza-desinfeccion", "Limpieza general", "02"),
+    ("P.32.F.02", "estado-banos", "Estado de baños", "02"),
 )
 # Code, slug, short name, version: as the migration seeds them.
 FORMATS = (
