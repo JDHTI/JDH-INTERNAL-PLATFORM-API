@@ -1,0 +1,23 @@
+{
+  "code": "P.34.F.03",
+  "version": "01",
+  "issued_on": "2025-08-25",
+  "title": "Indicador aforo residuos diarios",
+  "instructions": "Se calcula solo con los aforos P.34.F.01 y P.34.F.02; no se diligencia.",
+  "notes": [
+    "Incineración: biosanitarios sobre el total generado.",
+    "Aprovechable (reciclaje): reciclables sobre el total generado.",
+    "Relleno sanitario: no aprovechables y orgánicos sobre el total generado.",
+    "Otro sistema: RAEE sobre el total generado.",
+    "Los especiales y químicos líquidos suman al total, pero no tienen indicador.",
+    "El indicador de un periodo se calcula sobre los kg totales, no como promedio de los días."
+  ],
+  "scales": {},
+  "header": [],
+  "sections": [],
+  "subject": [],
+  "sources": [
+    "P.34.F.01",
+    "P.34.F.02"
+  ]
+}

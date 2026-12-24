@@ -385,6 +385,13 @@ class SqlAlchemySigFormatRepository:
             by_inspection.setdefault(file.inspection_id, []).append(file)
         return [_inspection(m, by_inspection.get(m.id, [])) for m in models], total
 
+    async def every_inspection(self, filters: InspectionFilters) -> list[Inspection]:
+        statement = self._filtered(select(SigInspectionModel), filters).order_by(
+            SigInspectionModel.inspected_on, SigInspectionModel.number
+        )
+        async with self.database.session_factory() as session:
+            return [_inspection(model) for model in (await session.scalars(statement)).all()]
+
     async def void_inspection(self, inspection: Inspection) -> None:
         async with self.database.session_factory() as session, session.begin():
             result = await session.execute(

@@ -17,7 +17,7 @@ Rules:
 from __future__ import annotations
 
 import hashlib
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass, replace
 from datetime import UTC, date, datetime, timedelta
 from typing import Any
@@ -44,6 +44,12 @@ from app.modules.sig_formats.domain.entities import (
     Inspection,
     InspectionFile,
     InspectionImport,
+)
+from app.modules.sig_formats.domain.indicator import (
+    Indicator,
+    IndicatorRow,
+    build_indicator,
+    weighings,
 )
 from app.modules.sig_formats.domain.ports import (
     FileLink,
@@ -125,6 +131,25 @@ class ImportResult:
     inspections: list[Inspection]
 
 
+@dataclass(frozen=True)
+class IndicatorPeriod:
+    """What an indicator covers; without dates, the year to date."""
+
+    date_from: date | None = None
+    date_to: date | None = None
+    site: str | None = None
+
+
+@dataclass(frozen=True)
+class IndicatorReport:
+    date_from: date
+    date_to: date
+    site: str | None
+    # The formats it comes from, with how many inspections of each fed it.
+    sources: list[tuple[Format, int]]
+    indicator: Indicator
+
+
 def _clean(value: str | None, max_length: int) -> str | None:
     if value is None:
         return None
@@ -179,6 +204,7 @@ class SigFormatService:
         registrars: Permissions,
         managers: Permissions,
         max_upload_bytes: int,
+        indicator_sheet: Callable[[bytes, Sequence[IndicatorRow]], bytes],
         today: Callable[[], date] | None = None,
     ) -> None:
         """Create the service.
@@ -191,6 +217,7 @@ class SigFormatService:
             registrars (Permissions): ``formatos``: ``read`` sees, ``manage`` registers.
             managers (Permissions): ``gestion-formatos``: ``manage`` administers.
             max_upload_bytes (int): Largest file accepted.
+            indicator_sheet (Callable): Writes the waste indicator on its original sheet.
             today (Callable[[], date] | None): Today's date in Colombia (tests fix it).
         """
 
@@ -201,6 +228,7 @@ class SigFormatService:
         self.registrars = registrars
         self.managers = managers
         self.max_upload_bytes = max_upload_bytes
+        self.indicator_sheet = indicator_sheet
         self.today = today or (lambda: datetime.now(_LOCAL).date())
 
     # --- Permissions ---
@@ -366,6 +394,11 @@ class SigFormatService:
         await self._require_register(principal, fmt)
         version = fmt.current
         assert version is not None
+        if version.definition.sources:
+            raise InvalidInputError(
+                f"El {fmt.code} se calcula con {' y '.join(version.definition.sources)}: "
+                "registra el aforo en esos formatos"
+            )
         if command.inspected_on > self.today():
             raise InvalidInputError("La fecha de la inspección no puede ser futura")
         answers = check(version.definition, command.header, command.sections)
@@ -712,6 +745,84 @@ class SigFormatService:
         template = await self._template_bytes(principal, fmt, version)
         content = self.workbooks.write(fmt.code, version.definition, inspection, template)
         return content, f"{inspection.consecutive} {fmt.short_name} {inspection.inspected_on}.xlsx"
+
+    # --- The waste indicator (P.34.F.03) ---
+
+    async def _indicator(
+        self, principal: Principal, slug: str, period: IndicatorPeriod
+    ) -> tuple[Format, IndicatorReport]:
+        fmt = await self._format(slug)
+        await self._require_read(principal, fmt)
+        assert fmt.current is not None
+        codes = fmt.current.definition.sources
+        if not codes:
+            raise NotFoundError(f"El formato {fmt.code} no es un indicador")
+        today = self.today()
+        date_from = period.date_from or date((period.date_to or today).year, 1, 1)
+        date_to = period.date_to or max(today, date_from)
+        if date_to < date_from:
+            raise InvalidInputError("La fecha final es anterior a la inicial")
+        sources = [item for item in await self.repository.list_formats() if item.code in codes]
+        filters = InspectionFilters(
+            format_ids=tuple(item.id for item in sources),
+            date_from=date_from,
+            date_to=date_to,
+            site=period.site,
+        )
+        inspections = await self.repository.every_inspection(filters)
+        found = [
+            weighing
+            for item in inspections
+            for weighing in weighings(item.format_code, item.inspected_on, item.site, item.sections)
+        ]
+        return fmt, IndicatorReport(
+            date_from=date_from,
+            date_to=date_to,
+            site=period.site,
+            sources=[
+                (item, sum(1 for each in inspections if each.format_id == item.id))
+                for item in sources
+            ],
+            indicator=build_indicator(found),
+        )
+
+    async def indicator(
+        self, principal: Principal, slug: str, period: IndicatorPeriod
+    ) -> IndicatorReport:
+        """The waste indicator of a period, out of the valid weighings registered.
+
+        Args:
+            principal (Principal): The caller.
+            slug (str): The indicator (``indicador-residuos``).
+            period (IndicatorPeriod): Dates (the year to date by default) and sede.
+
+        Returns:
+            IndicatorReport: Totals, months, sites, daily rows and what fed them.
+        """
+
+        return (await self._indicator(principal, slug, period))[1]
+
+    async def export_indicator(
+        self, principal: Principal, slug: str, period: IndicatorPeriod
+    ) -> tuple[bytes, str]:
+        """The indicator on its original sheet.
+
+        Args:
+            principal (Principal): The caller.
+            slug (str): The indicator.
+            period (IndicatorPeriod): Dates and sede.
+
+        Returns:
+            tuple[bytes, str]: The workbook and its file name.
+        """
+
+        fmt, report = await self._indicator(principal, slug, period)
+        assert fmt.current is not None
+        template = await self._template_bytes(principal, fmt, fmt.current)
+        content = self.indicator_sheet(template, report.indicator.rows)
+        place = f" {report.site}" if report.site else ""
+        name = f"{fmt.code} {fmt.short_name}{place} {report.date_from} a {report.date_to}.xlsx"
+        return content, name
 
     # --- Historical workbooks ---
 

@@ -55,6 +55,8 @@ class FieldSpec:
     scale: str | None = None
     group: str | None = None
     hint: str | None = None
+    # Smallest number accepted (a weight is never negative).
+    minimum: float | None = None
 
 
 @dataclass(frozen=True)
@@ -97,6 +99,8 @@ class Definition:
     header: tuple[FieldSpec, ...]
     sections: tuple[SectionSpec, ...]
     subject: tuple[str, ...] = ()
+    # Codes of the formats an indicator is computed from; empty for a format that is filled.
+    sources: tuple[str, ...] = ()
     raw: Mapping[str, Any] = field(default_factory=dict, compare=False, repr=False)
 
     def section(self, key: str) -> SectionSpec | None:
@@ -162,6 +166,7 @@ def _field(raw: Mapping[str, Any], scales: Mapping[str, Any]) -> FieldSpec:
         scale=scale,
         group=raw.get("group"),
         hint=raw.get("hint"),
+        minimum=raw.get("min"),
     )
 
 
@@ -240,6 +245,7 @@ def parse_definition(raw: Mapping[str, Any]) -> Definition:
         header=header,
         sections=tuple(sections),
         subject=tuple(raw.get("subject", ())),
+        sources=tuple(raw.get("sources", ())),
         raw=dict(raw),
     )
 
@@ -323,6 +329,9 @@ def _value(spec: FieldSpec, raw: Any, scales: Mapping[str, Any], where: str, err
             return None
         if not number.is_finite():
             errors.add(f"{where}: «{spec.label}» debe ser un número")
+            return None
+        if spec.minimum is not None and number < Decimal(str(spec.minimum)):
+            errors.add(f"{where}: «{spec.label}» debe ser mínimo {spec.minimum}")
             return None
         return float(number)
     if kind == "select":

@@ -23,6 +23,7 @@ from app.modules.sig_formats.domain.entities import (
 )
 from app.modules.sig_formats.domain.ports import FileLink, StoredFile
 from app.modules.sig_formats.infrastructure.bindings import ALL_BINDINGS
+from app.modules.sig_formats.infrastructure.indicator_workbook import write_indicator
 from app.modules.sig_formats.infrastructure.workbook import OpenpyxlWorkbookCodec
 from tests.modules.sig_formats.samples import sample
 
@@ -40,6 +41,7 @@ ENVIRONMENTAL_FORMATS: tuple[tuple[str, str, str, str], ...] = (
     ("P.34.F.01", "residuos-no-peligrosos", "Residuos no peligrosos", "02"),
     ("P.34.F.02", "residuos-peligrosos", "Residuos peligrosos", "02"),
     ("P.35.F.02", "estibas-canastillas", "Estibas y canastillas", "02"),
+    ("P.34.F.03", "indicador-residuos", "Indicador de residuos", "01"),
 )
 # Code, slug, short name, version: as the migration seeds them.
 FORMATS = (
@@ -217,6 +219,15 @@ class FakeRepository:
         items.sort(key=lambda i: (i.inspected_on, i.registered_at), reverse=True)
         return items[(page - 1) * size : page * size], len(items)
 
+    async def every_inspection(self, filters):
+        found, _ = await self.list_inspections(filters, 1, 10_000)
+        return [
+            i
+            for i in reversed(found)
+            if (filters.date_from is None or i.inspected_on >= filters.date_from)
+            and (filters.date_to is None or i.inspected_on <= filters.date_to)
+        ]
+
     async def void_inspection(self, inspection):
         self.inspections[inspection.id] = inspection
 
@@ -310,6 +321,7 @@ def build_service(repository=None, files=None, areas=None) -> SigFormatService:
         registrars=PermissionPolicy(areas, None, "formatos"),
         managers=PermissionPolicy(areas, None, "gestion-formatos"),
         max_upload_bytes=5 * 1024 * 1024,
+        indicator_sheet=write_indicator,
         today=lambda: TODAY,
     )
 

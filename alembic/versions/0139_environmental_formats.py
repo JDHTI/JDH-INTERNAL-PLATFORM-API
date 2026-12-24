@@ -122,6 +122,15 @@ FORMATS: tuple[tuple[str, str, str, str, str, str, tuple[str, str, str, str]], .
         "02",
         PALLETS,
     ),
+    (
+        "P.34.F.03",
+        "indicador-residuos",
+        "Indicador aforo residuos diarios",
+        "Indicador de residuos",
+        "ChartPie",
+        "01",
+        WASTE,
+    ),
 )
 
 _formats = sa.table(

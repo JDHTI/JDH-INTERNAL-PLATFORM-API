@@ -51,7 +51,10 @@ def _read(code: str, version: str, cells: dict[str, Any]):
     return parsed.inspections
 
 
-@pytest.mark.parametrize(("code", "version"), [(row[0], row[3]) for row in ENVIRONMENTAL_FORMATS])
+@pytest.mark.parametrize(
+    ("code", "version"),
+    [(row[0], row[3]) for row in ENVIRONMENTAL_FORMATS if row[0] in ALL_BINDINGS],
+)
 def test_an_inspection_written_on_its_sheet_reads_back(code: str, version: str) -> None:
     definition = load_definition(code, version)
     inspection = build_inspection(code, version)

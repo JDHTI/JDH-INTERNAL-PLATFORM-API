@@ -25,6 +25,7 @@ from app.modules.identity.domain.principal import Principal
 from app.modules.identity.presentation.principal import get_current_principal
 from app.modules.sig_formats.application.service import (
     ImportPreview,
+    IndicatorPeriod,
     InspectionInput,
     SigFormatService,
     Upload,
@@ -36,6 +37,16 @@ from app.modules.sig_formats.domain.entities import (
     Inspection,
     InspectionFile,
     InspectionImport,
+)
+from app.modules.sig_formats.domain.indicator import (
+    CHEMICAL,
+    ELECTRONIC,
+    NOT_RECYCLABLE,
+    ORGANIC,
+    RECYCLABLE,
+    SANITARY,
+    SPECIAL,
+    Figures,
 )
 from app.modules.sig_formats.domain.ports import InspectionFilters
 
@@ -86,6 +97,8 @@ class FormatSummaryResponse(BaseModel):
     process_name: str
     category: str
     category_label: str
+    # ``indicador`` is computed from other formats (P.34.F.03): it has no form to fill.
+    kind: Literal["inspeccion", "indicador"]
     description: str | None
     icon: str | None
     version: str
@@ -215,6 +228,70 @@ class ImportResultResponse(ImportResponse):
     inspections: list[InspectionSummaryResponse]
 
 
+class IndicatorFiguresResponse(BaseModel):
+    """Kg by category, their totals and the indicators as a percentage of the total generated.
+
+    ``None`` percentages mean nothing was generated. ``sin_indicador_pct`` is the share of
+    especiales and químicos líquidos, which no indicator of the sheet takes: the five add 100 %.
+    """
+
+    aprovechable_kg: Decimal
+    no_aprovechable_kg: Decimal
+    organico_kg: Decimal
+    total_no_aprovechable_kg: Decimal
+    total_no_peligroso_kg: Decimal
+    biosanitario_kg: Decimal
+    especiales_kg: Decimal
+    quimicos_kg: Decimal
+    total_especiales_quimicos_kg: Decimal
+    raee_kg: Decimal
+    total_otros_peligrosos_kg: Decimal
+    total_kg: Decimal
+    incineracion_pct: Decimal | None
+    aprovechable_pct: Decimal | None
+    relleno_sanitario_pct: Decimal | None
+    otro_sistema_pct: Decimal | None
+    sin_indicador_pct: Decimal | None
+
+
+class IndicatorMonthResponse(IndicatorFiguresResponse):
+    # ``AAAA-MM``.
+    month: str
+
+
+class IndicatorSiteResponse(IndicatorFiguresResponse):
+    site: str | None
+
+
+class IndicatorRowResponse(IndicatorFiguresResponse):
+    """A date, site and area of origin, with the residues weighed by category."""
+
+    day: date
+    site: str | None
+    area: str | None
+    residues: dict[str, list[str]]
+
+
+class IndicatorSourceResponse(BaseModel):
+    code: str
+    slug: str
+    short_name: str
+    inspections: int
+
+
+class IndicatorResponse(BaseModel):
+    date_from: date
+    date_to: date
+    site: str | None
+    sources: list[IndicatorSourceResponse]
+    totals: IndicatorFiguresResponse
+    months: list[IndicatorMonthResponse]
+    sites: list[IndicatorSiteResponse]
+    rows: list[IndicatorRowResponse]
+    # Kg of historical rows whose residue could not be read: in no figure.
+    unclassified_kg: Decimal
+
+
 # --- Requests ---
 
 
@@ -251,6 +328,7 @@ def _summary(fmt: Format, activity: FormatActivity, can_import: bool) -> dict[st
         "process_name": fmt.process_name,
         "category": fmt.category,
         "category_label": fmt.category_label,
+        "kind": "indicador" if current.definition.sources else "inspeccion",
         "description": fmt.description,
         "icon": fmt.icon,
         "version": current.version,
@@ -323,6 +401,28 @@ def _import(batch: InspectionImport) -> dict[str, Any]:
         "imported_by_email": batch.imported_by_email,
         "imported_by_name": batch.imported_by_name,
         "created_at": batch.created_at,
+    }
+
+
+def _figures(found: Figures) -> dict[str, Any]:
+    return {
+        "aprovechable_kg": found.of(RECYCLABLE),
+        "no_aprovechable_kg": found.of(NOT_RECYCLABLE),
+        "organico_kg": found.of(ORGANIC),
+        "total_no_aprovechable_kg": found.not_recyclable_total,
+        "total_no_peligroso_kg": found.non_hazardous_total,
+        "biosanitario_kg": found.of(SANITARY),
+        "especiales_kg": found.of(SPECIAL),
+        "quimicos_kg": found.of(CHEMICAL),
+        "total_especiales_quimicos_kg": found.special_chemical_total,
+        "raee_kg": found.of(ELECTRONIC),
+        "total_otros_peligrosos_kg": found.other_hazardous_total,
+        "total_kg": found.total,
+        "incineracion_pct": found.incineration,
+        "aprovechable_pct": found.recycling,
+        "relleno_sanitario_pct": found.landfill,
+        "otro_sistema_pct": found.other_system,
+        "sin_indicador_pct": found.without_indicator,
     }
 
 
@@ -580,6 +680,75 @@ async def get_format(
         definition=dict(current.definition.raw),
         versions=[_version(item) for item in fmt.versions],
     )
+
+
+def _period(
+    date_from: date | None = None,
+    date_to: date | None = None,
+    site: str | None = Query(default=None, max_length=150),
+) -> IndicatorPeriod:
+    return IndicatorPeriod(date_from=date_from, date_to=date_to, site=site or None)
+
+
+_indicator_period = Depends(_period)
+
+
+@gated.get("/{slug}/indicator", response_model=IndicatorResponse)
+@inject
+async def get_indicator(
+    slug: str,
+    period: IndicatorPeriod = _indicator_period,
+    principal: Principal = _principal,
+    service: SigFormatService = _service,
+) -> IndicatorResponse:
+    """An indicator (P.34.F.03) out of the weighings registered; the year to date by default."""
+
+    report = await service.indicator(principal, slug, period)
+    found = report.indicator
+    return IndicatorResponse(
+        date_from=report.date_from,
+        date_to=report.date_to,
+        site=report.site,
+        sources=[
+            IndicatorSourceResponse(
+                code=fmt.code, slug=fmt.slug, short_name=fmt.short_name, inspections=count
+            )
+            for fmt, count in report.sources
+        ],
+        totals=IndicatorFiguresResponse(**_figures(found.totals)),
+        months=[
+            IndicatorMonthResponse(month=month, **_figures(figures))
+            for month, figures in found.months
+        ],
+        sites=[
+            IndicatorSiteResponse(site=site, **_figures(figures)) for site, figures in found.sites
+        ],
+        rows=[
+            IndicatorRowResponse(
+                day=row.day,
+                site=row.site,
+                area=row.area,
+                residues={key: list(names) for key, names in row.residues.items()},
+                **_figures(row.figures),
+            )
+            for row in found.rows
+        ],
+        unclassified_kg=found.unclassified_kg,
+    )
+
+
+@gated.get("/{slug}/indicator/workbook")
+@inject
+async def export_indicator(
+    slug: str,
+    period: IndicatorPeriod = _indicator_period,
+    principal: Principal = _principal,
+    service: SigFormatService = _service,
+) -> Response:
+    """The indicator on its original Excel sheet."""
+
+    content, filename = await service.export_indicator(principal, slug, period)
+    return _workbook(content, filename)
 
 
 @gated.get("/{slug}/template")

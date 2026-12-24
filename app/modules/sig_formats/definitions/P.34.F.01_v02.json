@@ -84,7 +84,8 @@
           "key": "peso_kg",
           "label": "Peso (kg)",
           "type": "number",
-          "required": true
+          "required": true,
+          "min": 0
         },
         {
           "key": "unidades",

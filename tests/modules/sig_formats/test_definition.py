@@ -27,10 +27,12 @@ def test_every_shipped_definition_is_well_formed_and_named_after_its_file() -> N
         raw = json.loads(path.read_text(encoding="utf-8"))
         definition = parse_definition(raw)
         assert path.name == f"{definition.code}_v{definition.version}.json"
-        assert definition.sections
+        assert definition.sections or definition.sources
 
 
-@pytest.mark.parametrize(("code", "version"), [(code, v) for code, _, _, v in EVERY_FORMAT])
+@pytest.mark.parametrize(
+    ("code", "version"), [(code, v) for code, _, _, v in EVERY_FORMAT if code != "P.34.F.03"]
+)
 def test_a_complete_filling_passes(code: str, version: str) -> None:
     definition = load_definition(code, version)
     header, sections = sample(definition)

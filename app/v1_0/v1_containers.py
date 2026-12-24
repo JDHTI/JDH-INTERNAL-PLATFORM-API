@@ -279,6 +279,7 @@ from app.modules.sig_formats.infrastructure.adapters import (
     SiteCatalogDirectory,
 )
 from app.modules.sig_formats.infrastructure.bindings import ALL_BINDINGS
+from app.modules.sig_formats.infrastructure.indicator_workbook import write_indicator
 from app.modules.sig_formats.infrastructure.repository import SqlAlchemySigFormatRepository
 from app.modules.sig_formats.infrastructure.workbook import OpenpyxlWorkbookCodec
 from app.modules.sites.application.service import SiteService
@@ -1039,6 +1040,7 @@ class V1Container(containers.DeclarativeContainer):
         managers=providers.Factory(
             PermissionPolicy, areas=area_service, area_slug=None, module="gestion-formatos"
         ),
+        indicator_sheet=providers.Object(write_indicator),
         max_upload_bytes=config.documents.max_upload_bytes,
     )
     supplier_support_attachment_service = providers.Factory(

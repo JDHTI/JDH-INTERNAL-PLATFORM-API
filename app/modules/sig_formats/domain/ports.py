@@ -175,6 +175,17 @@ class FormatRepository(Protocol):
         """
         ...
 
+    async def every_inspection(self, filters: InspectionFilters) -> list[Inspection]:
+        """Every inspection that matches, without its files, earliest first (an indicator).
+
+        Args:
+            filters (InspectionFilters): Criteria.
+
+        Returns:
+            list[Inspection]: The inspections.
+        """
+        ...
+
     async def void_inspection(self, inspection: Inspection) -> None:
         """Persist the void of an inspection (its ``voided_*`` fields).
 

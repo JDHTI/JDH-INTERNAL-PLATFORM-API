@@ -1332,7 +1332,7 @@ def _clean_parsed(item: ParsedInspection) -> ParsedInspection:
     )
 
 
-def _open(content: bytes, data_only: bool = False) -> Workbook:
+def open_workbook(content: bytes, data_only: bool = False) -> Workbook:
     # The SIG sheets carry Excel's extended data validations (the SI/NO lists), which openpyxl
     # does not keep and warns about on every load.
     with warnings.catch_warnings():
@@ -1363,7 +1363,7 @@ class OpenpyxlWorkbookCodec:
     def read(self, code: str, definition: Definition, content: bytes) -> ParsedWorkbook:
         binding = self.bindings[code]
         try:
-            workbook = _open(content, data_only=True)
+            workbook = open_workbook(content, data_only=True)
         except Exception as exc:  # noqa: BLE001 - any unreadable file is the user's input
             raise InvalidInputError("No se pudo leer el Excel: ¿es un .xlsx válido?") from exc
         sheets = [ws for ws in workbook.worksheets if ws.sheet_state == "visible"]
@@ -1394,7 +1394,7 @@ class OpenpyxlWorkbookCodec:
         self, code: str, definition: Definition, inspection: Inspection, template: bytes
     ) -> bytes:
         binding = self.bindings[code]
-        workbook = _open(template)
+        workbook = open_workbook(template)
         sheet = next(
             (ws for ws in workbook.worksheets if _is_format_sheet(ws, binding)), workbook.active
         )
