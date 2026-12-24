@@ -16,6 +16,8 @@ def _value(definition: Definition, spec: FieldSpec, index: int) -> Any:
         return f"2026-11-{10 + index % 15:02d}"
     if spec.type == "month":
         return "2026-11"
+    if spec.type == "time":
+        return f"{8 + index % 9:02d}:30"
     if spec.type == "number":
         return 1200.5 + index
     if spec.type == "site":

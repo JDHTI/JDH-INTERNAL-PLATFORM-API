@@ -16,7 +16,7 @@ import re
 import unicodedata
 import warnings
 from calendar import monthrange
-from collections.abc import Callable, Iterable, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta
 from difflib import SequenceMatcher
@@ -52,6 +52,7 @@ _MONTHS = {
     "diciembre": 12,
 }
 _MONTH_NAMES = {number: name.upper() for name, number in _MONTHS.items() if name != "setiembre"}
+_TICKS = "✓✔√☑"
 _MARKS = {"x", "si", "s", "ok", "1", "v", "true", "cumple", "c"}
 _DATE_FORMATS = ("%d/%m/%Y", "%d-%m-%Y", "%Y-%m-%d", "%d/%m/%y", "%d-%m-%y", "%Y/%m/%d", "%d.%m.%Y")
 
@@ -90,8 +91,10 @@ def text(value: Any) -> str | None:
 
 
 def marked(value: Any) -> bool:
-    """Whether a box of the sheet is ticked (an X, a 1, «sí»)."""
+    """Whether a box of the sheet is ticked (an X, a 1, «sí», ✓)."""
 
+    if isinstance(value, str) and any(tick in value for tick in _TICKS):
+        return True
     return not blank(value) and _alnum(value) not in ("0", "no", "")
 
 
@@ -153,6 +156,16 @@ def month_start(month: str | None) -> date | None:
         return None
     year, number = month.split("-")
     return date(int(year), int(number), 1)
+
+
+def month_name(month: str | None, year: bool = True) -> str | None:
+    """``AAAA-MM`` as the sheets write it: «MARZO 2025», or only «MARZO»."""
+
+    start = month_start(month)
+    if start is None:
+        return None
+    name = _MONTH_NAMES[start.month]
+    return f"{name} {start.year}" if year else name
 
 
 def number(value: Any) -> float | None:
@@ -430,7 +443,7 @@ class Binding:
     write: Writer
 
 
-def _items(section: SectionSpec, rows: dict[str, int]) -> list[tuple[str, str | None, str, int]]:
+def item_rows(section: SectionSpec, rows: dict[str, int]) -> list[tuple[str, str | None, str, int]]:
     return [(item.key, item.number, item.label, rows[item.key]) for item in section.items]
 
 
@@ -438,14 +451,14 @@ def _person(*values: Any) -> str | None:
     return next((text(value) for value in values if text(value)), None)
 
 
-def _checklist_section(definition: Definition, key: str) -> SectionSpec:
+def checklist_section(definition: Definition, key: str) -> SectionSpec:
     section = definition.section(key)
     if section is None:
         raise InvalidInputError(f"La versión no tiene la sección {key}")
     return section
 
 
-def _pct(inspection: Inspection) -> str | None:
+def percentage(inspection: Inspection) -> str | None:
     return f"{inspection.score:.2f} %" if inspection.score is not None else None
 
 
@@ -538,10 +551,10 @@ def _write_f01(ws: Worksheet, definition: Definition, inspection: Inspection) ->
         if entry.get("fecha_vencimiento"):
             put(ws, row, "R", date.fromisoformat(entry["fecha_vencimiento"]))
         put(ws, row, "S", entry.get("observaciones"))
-    _overflow(ws, definition, "extintores", rows[capacity:])
+    overflow(ws, definition, "extintores", rows[capacity:])
 
 
-def _overflow(ws: Worksheet, definition: Definition, section_key: str, rows: list[dict]) -> None:
+def overflow(ws: Worksheet, definition: Definition, section_key: str, rows: list[dict]) -> None:
     """Rows that do not fit the sheet go to a «Continuación» sheet, one column per field."""
 
     if not rows:
@@ -570,14 +583,14 @@ _F02_STOPS = ("Lugar de la Inspección", "Reemplazar", "Regular")
 
 
 def _f02_rows(ws: Worksheet, definition: Definition) -> dict[str, dict[str, int]]:
-    elements = _checklist_section(definition, "elementos")
-    stretcher = _checklist_section(definition, "camilla")
+    elements = checklist_section(definition, "elementos")
+    stretcher = checklist_section(definition, "camilla")
     expected_elements = {item.key: 15 + i for i, item in enumerate(elements.items)}
     expected_stretcher = {item.key: 29 + i for i, item in enumerate(stretcher.items)}
     return {
         "elementos": locate_rows(
             ws,
-            _items(elements, expected_elements),
+            item_rows(elements, expected_elements),
             number_column="A",
             label_column="B",
             first=13,
@@ -585,7 +598,7 @@ def _f02_rows(ws: Worksheet, definition: Definition) -> dict[str, dict[str, int]
         ),
         "camilla": locate_rows(
             ws,
-            _items(stretcher, expected_stretcher),
+            item_rows(stretcher, expected_stretcher),
             number_column=None,
             label_column="B",
             first=28,
@@ -757,7 +770,7 @@ def _write_f03(ws: Worksheet, definition: Definition, inspection: Inspection) ->
         put(ws, row, "C", entry.get("identificacion"))
         for index, key in enumerate(_F03_COLUMNS):
             put(ws, row, 4 + index, entry.get(key))
-    _overflow(ws, definition, "personal", people[len(rows) :])
+    overflow(ws, definition, "personal", people[len(rows) :])
 
 
 # P.26.F.04 Instalaciones y equipos (one inspection per week of the sheet) ---------------------
@@ -775,12 +788,12 @@ _F04_FIELDS = {
 
 
 def _f04_rows(ws: Worksheet, definition: Definition) -> dict[str, dict[str, int]]:
-    places = _checklist_section(definition, "instalaciones")
-    equipment = _checklist_section(definition, "equipos")
+    places = checklist_section(definition, "instalaciones")
+    equipment = checklist_section(definition, "equipos")
     return {
         "instalaciones": locate_rows(
             ws,
-            _items(places, {item.key: 15 + i for i, item in enumerate(places.items)}),
+            item_rows(places, {item.key: 15 + i for i, item in enumerate(places.items)}),
             number_column="A",
             label_column="B",
             first=14,
@@ -788,7 +801,7 @@ def _f04_rows(ws: Worksheet, definition: Definition) -> dict[str, dict[str, int]
         ),
         "equipos": locate_rows(
             ws,
-            _items(equipment, {item.key: 37 + i for i, item in enumerate(equipment.items)}),
+            item_rows(equipment, {item.key: 37 + i for i, item in enumerate(equipment.items)}),
             number_column="A",
             label_column="B",
             first=36,
@@ -805,7 +818,7 @@ def _week_date(month: str | None, week: int) -> date | None:
     return start.replace(day=min(1 + 7 * (week - 1), last))
 
 
-def _spread(
+def spread(
     ws: Worksheet,
     definition: Definition,
     rows: dict[str, dict[str, int]],
@@ -822,7 +835,7 @@ def _spread(
 
     by_column: dict[int, dict[str, dict[str, Any]]] = {}
     for section_key, section_rows in rows.items():
-        section = _checklist_section(definition, section_key)
+        section = checklist_section(definition, section_key)
         kinds = {item.key: item.type for item in section.items}
         for key, row in section_rows.items():
             rated: list[int] = []
@@ -861,7 +874,7 @@ def _read_f04(ws: Worksheet, definition: Definition) -> list[ParsedInspection]:
     site = text(read_label(ws, _F04_SITE))
     verified = text(read_label(ws, _F04_VERIFIED))
     graded = text(read_label(ws, _F04_GRADED, ("PORCENTAJE",)))
-    by_week = _spread(
+    by_week = spread(
         ws,
         definition,
         rows,
@@ -901,7 +914,7 @@ def _write_f04(ws: Worksheet, definition: Definition, inspection: Inspection) ->
     write_label(ws, _F04_SITE, header.get("sede"))
     write_label(ws, _F04_VERIFIED, header.get("verificado_por"))
     write_label(ws, _F04_GRADED, header.get("calificado_por"))
-    write_label(ws, _F04_SCORE, _pct(inspection))
+    write_label(ws, _F04_SCORE, percentage(inspection))
     week = int(header.get("semana") or 1)
     column = _F04_WEEKS[min(max(week, 1), 5) - 1]
     for section_key, section_rows in _f04_rows(ws, definition).items():
@@ -949,10 +962,10 @@ def _f05_rows(ws: Worksheet, definition: Definition) -> dict[str, dict[str, int]
     found: dict[str, dict[str, int]] = {}
     expected_start = {"externa": 13, "motor": 24, "cabina": 37}
     for key, start in expected_start.items():
-        section = _checklist_section(definition, key)
+        section = checklist_section(definition, key)
         found[key] = locate_rows(
             ws,
-            _items(section, {item.key: start + i for i, item in enumerate(section.items)}),
+            item_rows(section, {item.key: start + i for i, item in enumerate(section.items)}),
             number_column=None,
             label_column="B",
             first=12,
@@ -995,7 +1008,7 @@ def _read_f05(ws: Worksheet, definition: Definition) -> list[ParsedInspection]:
         for key, row in section_rows.items():
             if marked(value_at(ws, row, "Y")) and not marked(value_at(ws, row, "X")):
                 not_applicable.add((section_key, key))
-    by_column = _spread(
+    by_column = spread(
         ws, definition, rows, _F05_COLUMNS, "c_nc_na", {}, lambda raw: _f05_value(definition, raw)
     )
     for section_key, key in not_applicable:
@@ -1037,6 +1050,7 @@ def _read_f05(ws: Worksheet, definition: Definition) -> list[ParsedInspection]:
                 header={**header, "turno": _F05_SHIFTS[shift]},
                 sections={key: answers.get(key, {}) for key in ("externa", "motor", "cabina")},
                 observations=observations,
+                day_offset=day,
             )
         )
     return parsed
@@ -1101,10 +1115,10 @@ def _f06_rows(ws: Worksheet, definition: Definition) -> dict[str, dict[str, int]
     found = {}
     used: set[int] = set()
     for key in _F06_SECTIONS:
-        section = _checklist_section(definition, key)
+        section = checklist_section(definition, key)
         expected = {item.key: row + i for i, item in enumerate(section.items)}
         located = locate_rows(
-            ws, _items(section, expected), number_column=None, label_column="B", first=9, last=47
+            ws, item_rows(section, expected), number_column=None, label_column="B", first=9, last=47
         )
         found[key] = {k: r for k, r in located.items() if r not in used}
         used.update(found[key].values())
@@ -1183,10 +1197,10 @@ _F07_STOPS = ("SEDE", "DEL MES DE", "PORCENTAJE")
 
 
 def _f07_rows(ws: Worksheet, definition: Definition) -> dict[str, int]:
-    section = _checklist_section(definition, "techos")
+    section = checklist_section(definition, "techos")
     return locate_rows(
         ws,
-        _items(section, {item.key: 17 + i for i, item in enumerate(section.items)}),
+        item_rows(section, {item.key: 17 + i for i, item in enumerate(section.items)}),
         number_column="A",
         label_column="B",
         first=16,
@@ -1255,7 +1269,7 @@ def _write_f07(ws: Worksheet, definition: Definition, inspection: Inspection) ->
         year, month = header["mes"].split("-")
         write_label(ws, _F07_MONTH, f"{_MONTH_NAMES[int(month)]} {year}")
     write_label(ws, _F07_GRADED, header.get("calificado_por"))
-    write_label(ws, _F07_SCORE, _pct(inspection))
+    write_label(ws, _F07_SCORE, percentage(inspection))
     answers = inspection.sections.get("techos", {})
     columns = {"C": "C", "NC": "D", "NA": "E"}
     for key, row in _f07_rows(ws, definition).items():
@@ -1314,6 +1328,7 @@ def _clean_parsed(item: ParsedInspection) -> ParsedInspection:
         header=tidy(item.header),
         sections=tidy(item.sections),
         observations=item.observations,
+        day_offset=item.day_offset,
     )
 
 
@@ -1328,20 +1343,25 @@ def _open(content: bytes, data_only: bool = False) -> Workbook:
 class OpenpyxlWorkbookCodec:
     """The original sheets of the formats, read and written with openpyxl."""
 
-    def __init__(self, templates: Path = TEMPLATES) -> None:
+    def __init__(
+        self, bindings: Mapping[str, Binding] | None = None, templates: Path = TEMPLATES
+    ) -> None:
         """Create the codec.
 
         Args:
+            bindings (Mapping[str, Binding] | None): Binding by format code; SST's by default
+                (``bindings.ALL_BINDINGS`` has every area's).
             templates (Path): Folder of the original workbooks shipped with the API.
         """
 
+        self.bindings = BINDINGS if bindings is None else bindings
         self.templates = templates
 
     def supports(self, code: str) -> bool:
-        return code in BINDINGS
+        return code in self.bindings
 
     def read(self, code: str, definition: Definition, content: bytes) -> ParsedWorkbook:
-        binding = BINDINGS[code]
+        binding = self.bindings[code]
         try:
             workbook = _open(content, data_only=True)
         except Exception as exc:  # noqa: BLE001 - any unreadable file is the user's input
@@ -1373,7 +1393,7 @@ class OpenpyxlWorkbookCodec:
     def write(
         self, code: str, definition: Definition, inspection: Inspection, template: bytes
     ) -> bytes:
-        binding = BINDINGS[code]
+        binding = self.bindings[code]
         workbook = _open(template)
         sheet = next(
             (ws for ws in workbook.worksheets if _is_format_sheet(ws, binding)), workbook.active

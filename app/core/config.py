@@ -218,11 +218,6 @@ class Settings(BaseSettings):
     INTERNAL_REQUESTS_REVIEWER_EMAILS: str = "johan.mazo@jdh.com.co"
     # Most supports one upload may be linked to.
     SUPPLIER_SUPPORTS_MAX_ATTACH_SUPPORTS: int = 1000
-    # SIG formats (2026-12-10): the area whose document manager keeps the original sheets, the
-    # supports and the historical workbooks (one folder per format). The keys ``formatos`` and
-    # ``gestion-formatos`` count in any area where they are on, so an operator of another area
-    # (the forklift check) registers once an administrator turns ``formatos`` on there.
-    SIG_FORMATS_AREA_SLUG: str = "sst"
     # Rows per DWH page and per upsert when syncing the commercial masters.
     MASTERS_SYNC_BATCH_SIZE: int = 2000
     # The master catalog reads the DWH live (/masters): seconds for a count or a page, and
@@ -855,9 +850,6 @@ class Settings(BaseSettings):
                 "admins_decide_emails": _split_lower(self.INTERNAL_REQUESTS_ADMINS_DECIDE_EMAILS),
                 "approver_area_slug": self.INTERNAL_REQUESTS_APPROVER_AREA_SLUG,
                 "reviewer_emails": _split_lower(self.INTERNAL_REQUESTS_REVIEWER_EMAILS),
-            },
-            "sig_formats": {
-                "area_slug": self.SIG_FORMATS_AREA_SLUG,
             },
             "masters_sync": {
                 "batch_size": self.MASTERS_SYNC_BATCH_SIZE,

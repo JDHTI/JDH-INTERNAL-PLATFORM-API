@@ -25,11 +25,14 @@ from typing import Any
 
 from app.core.errors import InvalidInputError
 
-FIELD_TYPES = frozenset({"text", "textarea", "date", "month", "number", "select", "site", "choice"})
+FIELD_TYPES = frozenset(
+    {"text", "textarea", "date", "month", "time", "number", "select", "site", "choice"}
+)
 SECTION_KINDS = frozenset({"checklist", "table", "fields"})
 TONES = frozenset({"ok", "bad", "na"})
 _MAX_LENGTH = {"text": 500, "textarea": 4000, "site": 150, "select": 150}
 _MONTH = re.compile(r"^(\d{4})-(\d{2})$")
+_TIME = re.compile(r"^([01]?\d|2[0-3]):([0-5]\d)")
 _MAX_ERRORS = 8
 
 
@@ -306,6 +309,12 @@ def _value(spec: FieldSpec, raw: Any, scales: Mapping[str, Any], where: str, err
             errors.add(f"{where}: «{spec.label}» debe ser un mes AAAA-MM")
             return None
         return match.group(0)
+    if kind == "time":
+        match = _TIME.match(str(raw).strip())
+        if not match:
+            errors.add(f"{where}: «{spec.label}» debe ser una hora HH:MM")
+            return None
+        return f"{int(match.group(1)):02d}:{match.group(2)}"
     if kind == "number":
         try:
             number = Decimal(str(raw).replace(",", "."))

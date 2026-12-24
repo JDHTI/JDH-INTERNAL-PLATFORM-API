@@ -77,6 +77,9 @@ class FormatSummaryResponse(BaseModel):
     id: UUID
     code: str
     slug: str
+    # The area that owns it; its menu is the only one that shows an exclusive format.
+    area_slug: str
+    is_exclusive: bool
     name: str
     short_name: str
     process_code: str
@@ -97,6 +100,9 @@ class FormatResponse(FormatSummaryResponse):
 
     definition: dict[str, Any]
     versions: list[VersionResponse]
+    # What the caller may do with this format, by the area that owns it.
+    can_register: bool
+    can_manage: bool
 
 
 class FileResponse(BaseModel):
@@ -237,6 +243,8 @@ def _summary(fmt: Format, activity: FormatActivity, can_import: bool) -> dict[st
         "id": fmt.id,
         "code": fmt.code,
         "slug": fmt.slug,
+        "area_slug": fmt.area_slug,
+        "is_exclusive": fmt.is_exclusive,
         "name": fmt.name,
         "short_name": fmt.short_name,
         "process_code": fmt.process_code,
@@ -352,11 +360,13 @@ def _fallback(fields: dict[str, str]) -> date | None:
 @router.get("/formats/permissions", response_model=PermissionsResponse)
 @inject
 async def permissions(
-    principal: Principal = _principal, service: SigFormatService = _service
+    area: str | None = Query(default=None, max_length=50),
+    principal: Principal = _principal,
+    service: SigFormatService = _service,
 ) -> PermissionsResponse:
-    """What the caller may do in Formatos; never 403."""
+    """What the caller may do in Formatos, in any area or in ``area``; never 403."""
 
-    found = await service.permissions(principal)
+    found = await service.permissions(principal, area)
     return PermissionsResponse(
         can_read=found.can_read, can_register=found.can_register, can_manage=found.can_manage
     )
@@ -365,11 +375,17 @@ async def permissions(
 @gated.get("", response_model=list[FormatSummaryResponse])
 @inject
 async def list_formats(
-    principal: Principal = _principal, service: SigFormatService = _service
+    area: str | None = Query(default=None, max_length=50),
+    principal: Principal = _principal,
+    service: SigFormatService = _service,
 ) -> list[FormatSummaryResponse]:
-    """The active formats for the menu, grouped by process and category in this order."""
+    """The active formats for the menu, grouped by process and category in this order.
 
-    rows = await service.list_formats(principal)
+    ``area`` leaves only the formats of that area's menu; without it, every format the caller
+    sees.
+    """
+
+    rows = await service.list_formats(principal, area)
     return [
         FormatSummaryResponse(**_summary(fmt, activity, service.workbooks.supports(fmt.code)))
         for fmt, activity in rows
@@ -409,6 +425,7 @@ def _filters(
 @gated.get("/inspections", response_model=InspectionPageResponse)
 @inject
 async def list_all_inspections(
+    area: str | None = Query(default=None, max_length=50),
     date_from: date | None = None,
     date_to: date | None = None,
     site: str | None = Query(default=None, max_length=150),
@@ -421,7 +438,7 @@ async def list_all_inspections(
     principal: Principal = _principal,
     service: SigFormatService = _service,
 ) -> InspectionPageResponse:
-    """Inspections of every format, latest inspected first."""
+    """Inspections of every format the caller sees (or of ``area``), latest inspected first."""
 
     result = await service.list_inspections(
         principal,
@@ -429,6 +446,7 @@ async def list_all_inspections(
         _filters(date_from, date_to, site, q, source, include_void, only_with_findings),
         page,
         size,
+        area,
     )
     return InspectionPageResponse(
         items=[_summary_inspection(item) for item in result.items],
@@ -446,7 +464,7 @@ async def get_inspection(
     """An inspection with its answers, files and the form it was filled with."""
 
     inspection, fmt, version = await service.get_inspection(principal, inspection_id)
-    permissions = await service.permissions(principal)
+    permissions = await service.format_permissions(principal, fmt)
     can_attach = not inspection.is_void and (
         permissions.can_manage
         or (permissions.can_register and inspection.registered_by_id == principal.user_id)
@@ -554,7 +572,10 @@ async def get_format(
     )
     current = fmt.current
     assert current is not None
+    permissions = await service.format_permissions(principal, fmt)
     return FormatResponse(
+        can_register=permissions.can_register,
+        can_manage=permissions.can_manage,
         **_summary(fmt, activity, service.workbooks.supports(fmt.code)),
         definition=dict(current.definition.raw),
         versions=[_version(item) for item in fmt.versions],

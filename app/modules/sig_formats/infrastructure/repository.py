@@ -59,6 +59,8 @@ def _format(model: SigFormatModel, versions: Sequence[SigFormatVersionModel]) ->
         icon=model.icon,
         sort_order=model.sort_order,
         is_active=model.is_active,
+        area_slug=model.area_slug,
+        is_exclusive=model.is_exclusive,
         current=next((item for item in parsed if item.is_current), None),
         versions=parsed,
     )
@@ -177,6 +179,11 @@ class SqlAlchemySigFormatRepository:
                 )
             ).all()
         return _format(model, versions)
+
+    async def owner_areas(self) -> frozenset[str]:
+        async with self.database.session_factory() as session:
+            slugs = await session.scalars(select(SigFormatModel.area_slug).distinct())
+            return frozenset(slugs.all())
 
     async def activity(self) -> dict[UUID, FormatActivity]:
         statement = (
@@ -316,6 +323,8 @@ class SqlAlchemySigFormatRepository:
         conditions = []
         if filters.format_id is not None:
             conditions.append(SigInspectionModel.format_id == filters.format_id)
+        if filters.format_ids is not None:
+            conditions.append(SigInspectionModel.format_id.in_(filters.format_ids))
         if filters.date_from is not None:
             conditions.append(SigInspectionModel.inspected_on >= filters.date_from)
         if filters.date_to is not None:

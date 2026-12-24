@@ -36,7 +36,11 @@ class FormatVersion:
 
 @dataclass(frozen=True)
 class Format:
-    """A SIG format (P.26.F.01) and where it sits: process, category and its short name."""
+    """A SIG format (P.26.F.01) and where it sits: area, process, category and short name.
+
+    An exclusive format is only seen from its own area; the others may also be filled from an
+    area without formats of its own (an operator of Logística and SST's forklift check).
+    """
 
     id: UUID
     code: str
@@ -51,6 +55,8 @@ class Format:
     icon: str | None
     sort_order: int
     is_active: bool
+    area_slug: str
+    is_exclusive: bool = False
     current: FormatVersion | None = None
     versions: tuple[FormatVersion, ...] = ()
 

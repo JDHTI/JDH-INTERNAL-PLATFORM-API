@@ -2,23 +2,25 @@
 
 from __future__ import annotations
 
-from datetime import UTC, date, datetime
+from datetime import date, datetime
 from io import BytesIO
-from uuid import uuid4
 
 import pytest
 from openpyxl import load_workbook
 
 from app.core.errors import InvalidInputError
 from app.modules.sig_formats.domain.definition import check
-from app.modules.sig_formats.domain.entities import Inspection
 from app.modules.sig_formats.infrastructure.workbook import (
     OpenpyxlWorkbookCodec,
     parse_date,
     parse_month,
 )
-from tests.modules.sig_formats.conftest import FORMATS, load_definition
-from tests.modules.sig_formats.samples import sample
+from tests.modules.sig_formats.conftest import (
+    FORMATS,
+    INSPECTED_ON,
+    build_inspection,
+    load_definition,
+)
 
 codec = OpenpyxlWorkbookCodec()
 # Header fields the original sheet has no place for.
@@ -28,42 +30,12 @@ NOT_ON_SHEET = {
     "P.26.F.03": {"sede"},
     "P.26.F.06": {"sede"},
 }
-# A Wednesday: P.26.F.05 writes it in its column of the week.
-INSPECTED_ON = date(2026, 12, 9)
-
-
-def _inspection(code: str, version: str, inspected_on: date = INSPECTED_ON) -> Inspection:
-    definition = load_definition(code, version)
-    header, sections = sample(definition)
-    checked = check(definition, header, sections)
-    return Inspection(
-        id=uuid4(),
-        format_id=uuid4(),
-        format_code=code,
-        format_version_id=uuid4(),
-        version=version,
-        inspected_on=inspected_on,
-        inspector_name="Ana Gómez",
-        header=checked.header,
-        sections=checked.sections,
-        ok_count=checked.stats.ok,
-        bad_count=checked.stats.bad,
-        na_count=checked.stats.na,
-        score=checked.stats.score,
-        source="app",
-        registered_by_id=uuid4(),
-        registered_by_email="ana@jdh.com.co",
-        registered_by_name="Ana Gómez",
-        registered_at=datetime.now(UTC),
-        observations="Sin novedad" if code in ("P.26.F.02", "P.26.F.03", "P.26.F.05") else None,
-        number=7,
-    )
 
 
 @pytest.mark.parametrize(("code", "version"), [(code, v) for code, _, _, v in FORMATS])
 def test_an_inspection_written_on_its_sheet_reads_back(code: str, version: str) -> None:
     definition = load_definition(code, version)
-    inspection = _inspection(code, version)
+    inspection = build_inspection(code, version)
     template = codec.bundled_template(code, version)
     assert template is not None
 
