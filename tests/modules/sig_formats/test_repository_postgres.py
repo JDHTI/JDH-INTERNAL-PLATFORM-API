@@ -21,6 +21,7 @@ from app.modules.sig_formats.infrastructure.models import (
     SigInspectionModel,
 )
 from app.modules.sig_formats.infrastructure.repository import SqlAlchemySigFormatRepository
+from tests.modules.sig_formats.conftest import ENVIRONMENTAL_FORMATS
 from tests.modules.sig_formats.samples import sample
 
 pytestmark = pytest.mark.skipif(
@@ -68,8 +69,16 @@ def _inspection(fmt, inspected_on: date, site: str, import_id=None) -> Inspectio
     )
 
 
-async def test_the_migration_seeds_the_seven_formats(repository) -> None:
-    formats = await repository.list_formats()
+async def test_the_migrations_seed_the_formats_of_each_area(repository) -> None:
+    everything = await repository.list_formats()
+    environmental = [fmt for fmt in everything if fmt.area_slug == "ambiental"]
+    assert sorted((fmt.code, fmt.slug, fmt.short_name) for fmt in environmental) == sorted(
+        (code, slug, short_name) for code, slug, short_name, _ in ENVIRONMENTAL_FORMATS
+    )
+    assert all(fmt.is_exclusive and fmt.current is not None for fmt in environmental)
+    assert await repository.owner_areas() == {"sst", "ambiental"}
+    formats = [fmt for fmt in everything if fmt.area_slug == "sst"]
+    assert not any(fmt.is_exclusive for fmt in formats)
     assert [fmt.code for fmt in formats] == [f"P.26.F.0{n}" for n in range(1, 8)]
     assert all(fmt.current is not None and fmt.current.is_current for fmt in formats)
     forklift = await repository.get_format("p.26.f.05")
@@ -128,6 +137,12 @@ async def test_inspections_are_numbered_filtered_voided_and_imported(repository)
             InspectionFilters(site=site, source="importacion"), 1, 10
         )
         assert len(imports_only) == 2
+        period = InspectionFilters(
+            format_ids=(fmt.id,), site=site, date_from=date(2024, 3, 1), date_to=date(2025, 12, 31)
+        )
+        every = await repository.every_inspection(period)
+        assert [i.inspected_on for i in every] == [date(2024, 3, 1), date(2025, 1, 5)]
+        assert await repository.every_inspection(InspectionFilters(format_ids=())) == []
         assert await repository.import_exists(fmt.id, batch.checksum)
         assert (await repository.list_imports(fmt.id))[0].issues == ("Hoja DATOS",)
 

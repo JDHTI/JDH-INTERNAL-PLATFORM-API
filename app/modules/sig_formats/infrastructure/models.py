@@ -1,4 +1,4 @@
-"""Tables of the SIG formats (migration ``0114_sig_formats``)."""
+"""Tables of the SIG formats (migrations ``0114`` and ``0139``)."""
 
 from __future__ import annotations
 
@@ -44,6 +44,10 @@ class SigFormatModel(Base):
     icon: Mapped[str | None] = mapped_column(String(64))
     sort_order: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     is_active: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
+    # The area that owns it (its menu and its document manager); an exclusive one is only seen
+    # from there.
+    area_slug: Mapped[str] = mapped_column(String(50), nullable=False)
+    is_exclusive: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, server_default=func.now()
     )

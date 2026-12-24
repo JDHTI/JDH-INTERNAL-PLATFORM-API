@@ -24,6 +24,8 @@ class InspectionFilters:
     """Criteria of an inspections list; every one is optional."""
 
     format_id: UUID | None = None
+    # Only these formats (the ones the caller sees); ``None`` is every format.
+    format_ids: tuple[UUID, ...] | None = None
     date_from: date | None = None
     date_to: date | None = None
     site: str | None = None
@@ -59,6 +61,9 @@ class ParsedInspection:
     header: dict
     sections: dict
     observations: str | None = None
+    # Days from the first day of its sheet, to date it from the fallback date when the sheet
+    # does not say its week.
+    day_offset: int = 0
 
 
 @dataclass(frozen=True)
@@ -69,11 +74,11 @@ class ParsedWorkbook:
 
 
 class Permissions(Protocol):
-    """A module permission (``PermissionPolicy``)."""
+    """A module permission, area by area (``PermissionPolicy``)."""
 
-    async def is_manager(self, principal: Principal) -> bool: ...
-
-    async def can_read(self, principal: Principal) -> bool: ...
+    async def area_slugs(self, principal: Principal, action: str) -> frozenset[str] | None:
+        """The areas where the caller holds ``action``; ``None`` is every area."""
+        ...
 
 
 class FormatRepository(Protocol):
@@ -98,6 +103,14 @@ class FormatRepository(Protocol):
 
         Returns:
             Format | None: The format.
+        """
+        ...
+
+    async def owner_areas(self) -> frozenset[str]:
+        """The areas that have formats of their own.
+
+        Returns:
+            frozenset[str]: Area slugs.
         """
         ...
 
@@ -162,6 +175,17 @@ class FormatRepository(Protocol):
         """
         ...
 
+    async def every_inspection(self, filters: InspectionFilters) -> list[Inspection]:
+        """Every inspection that matches, without its files, earliest first (an indicator).
+
+        Args:
+            filters (InspectionFilters): Criteria.
+
+        Returns:
+            list[Inspection]: The inspections.
+        """
+        ...
+
     async def void_inspection(self, inspection: Inspection) -> None:
         """Persist the void of an inspection (its ``voided_*`` fields).
 
@@ -223,7 +247,7 @@ class FormatRepository(Protocol):
 
 
 class FileStore(Protocol):
-    """The document manager of the formats' area: one folder per format."""
+    """The document manager of each format's area: one folder per format."""
 
     async def store(
         self,

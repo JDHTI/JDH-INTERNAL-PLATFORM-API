@@ -150,22 +150,23 @@ MODULES: tuple[Module, ...] = (
         ("calidad",),
         "Acciones correctivas, preventivas y de mejora del SIG (P.04.F.02)",
     ),
-    # Formatos del SIG (SST, 2026-12-10): the inspection sheets of P.26 filled from the phone.
+    # Formatos del SIG (SST, 2026-12-10; Ambiental, 2026-12-24): the SIG's sheets filled from the
+    # phone. Each format belongs to one area; Ambiental's are only seen from Ambiental.
     # ``read`` sees the formats, the inspections and their files and downloads the original
     # sheet; ``manage`` registers inspections. Turn it on in another area so its people register
-    # (the forklift operators).
+    # SST's (the forklift operators).
     Module(
         "formatos",
         "Formatos",
-        ("sst",),
-        "Formatos del SIG (inspecciones P.26): registro desde el celular, histórico y Excel",
+        ("sst", "ambiental"),
+        "Formatos del SIG del área: registro desde el celular, histórico y Excel",
     ),
     # ``manage`` keeps the original sheet of each version in the document manager, imports the
-    # historical workbooks and voids inspections (SST's coordinators).
+    # historical workbooks and voids inspections (the coordinators of SST and Ambiental).
     Module(
         "gestion-formatos",
         "Gestión de formatos",
-        ("sst",),
+        ("sst", "ambiental"),
         "Excel original de cada versión, carga de históricos y anulación de inspecciones",
     ),
     Module("cotizador", "Cotizador", ("comercial", "bi", "call-center"), "Cotizaciones a clientes"),

@@ -1,0 +1,98 @@
+{
+  "code": "P.31.F.01",
+  "version": "01",
+  "issued_on": "2024-06-10",
+  "title": "Monitoreo cloro residual",
+  "instructions": "Un registro por día y sede, con una fila por punto de toma.",
+  "notes": [
+    "Cumple: cloro residual libre entre 0,3 y 2,0 mg/l (Ministerio de la Protección Social).",
+    "No cumple: menos de 0,2 mg/l."
+  ],
+  "scales": {
+    "c_nc": [
+      {
+        "value": "C",
+        "label": "Cumple",
+        "tone": "ok"
+      },
+      {
+        "value": "NC",
+        "label": "No cumple",
+        "tone": "bad"
+      }
+    ]
+  },
+  "header": [
+    {
+      "key": "sede",
+      "label": "Sede",
+      "type": "site",
+      "required": true
+    },
+    {
+      "key": "verificado_por",
+      "label": "Verificado por / cargo",
+      "type": "text",
+      "required": true
+    }
+  ],
+  "sections": [
+    {
+      "key": "tomas",
+      "title": "Puntos de toma",
+      "kind": "table",
+      "row_label": "Toma",
+      "min_rows": 1,
+      "max_rows": 31,
+      "columns": [
+        {
+          "key": "sitio",
+          "label": "Sitio (ubicación o punto de toma)",
+          "type": "text",
+          "required": true
+        },
+        {
+          "key": "hora",
+          "label": "Hora",
+          "type": "time",
+          "required": true
+        },
+        {
+          "key": "cloro",
+          "label": "Cloro residual libre (mg/litro)",
+          "type": "number",
+          "required": true,
+          "hint": "Entre 0,3 y 2,0 cumple."
+        },
+        {
+          "key": "ph",
+          "label": "pH",
+          "type": "number",
+          "required": false
+        },
+        {
+          "key": "cumple",
+          "label": "Cumple",
+          "type": "choice",
+          "required": true,
+          "scale": "c_nc"
+        },
+        {
+          "key": "observacion",
+          "label": "Observaciones / acción correctiva",
+          "type": "text",
+          "required": false
+        },
+        {
+          "key": "responsable",
+          "label": "Responsable",
+          "type": "text",
+          "required": true
+        }
+      ]
+    }
+  ],
+  "subject": [
+    "sede"
+  ]
+}

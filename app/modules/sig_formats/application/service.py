@@ -1,6 +1,8 @@
-"""Use cases of the SIG formats (module ``formatos`` of SST): fill, consult, export and import.
+"""Use cases of the SIG formats (module ``formatos``): fill, consult, export and import.
 
 Rules:
+- Each format belongs to an area (SST, Ambiental) and the keys count there. A format that is not
+  exclusive also opens to an area without formats of its own where ``formatos`` is on.
 - ``formatos: read`` sees the formats, their inspections and files, and downloads the original
   sheet, empty or filled with an inspection. ``formatos: manage`` registers inspections and
   attaches files to the ones it registered.
@@ -9,15 +11,15 @@ Rules:
 - An inspection is never edited: what it says is what was registered, with who and when. A
   wrong one is voided with a reason and registered again.
 - Every file (original sheet, support, historical workbook) lives in the document manager of
-  the formats' area, in one folder per format, tagged with the format code.
+  the format's area, in one folder per format, tagged with the format code.
 """
 
 from __future__ import annotations
 
 import hashlib
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass, replace
-from datetime import UTC, date, datetime
+from datetime import UTC, date, datetime, timedelta
 from typing import Any
 from uuid import UUID, uuid4
 from zoneinfo import ZoneInfo
@@ -42,6 +44,12 @@ from app.modules.sig_formats.domain.entities import (
     Inspection,
     InspectionFile,
     InspectionImport,
+)
+from app.modules.sig_formats.domain.indicator import (
+    Indicator,
+    IndicatorRow,
+    build_indicator,
+    weighings,
 )
 from app.modules.sig_formats.domain.ports import (
     FileLink,
@@ -123,11 +131,65 @@ class ImportResult:
     inspections: list[Inspection]
 
 
+@dataclass(frozen=True)
+class IndicatorPeriod:
+    """What an indicator covers; without dates, the year to date."""
+
+    date_from: date | None = None
+    date_to: date | None = None
+    site: str | None = None
+
+
+@dataclass(frozen=True)
+class IndicatorReport:
+    date_from: date
+    date_to: date
+    site: str | None
+    # The formats it comes from, with how many inspections of each fed it.
+    sources: list[tuple[Format, int]]
+    indicator: Indicator
+
+
 def _clean(value: str | None, max_length: int) -> str | None:
     if value is None:
         return None
     text = " ".join(value.split()) if max_length <= 500 else value.strip()
     return text[:max_length] or None
+
+
+def _union(*held: frozenset[str] | None) -> frozenset[str] | None:
+    """Every area when any of them is every area (``None``)."""
+
+    if any(slugs is None for slugs in held):
+        return None
+    return frozenset().union(*(slugs for slugs in held if slugs))
+
+
+def _covers(slugs: frozenset[str] | None, fmt: Format, owners: frozenset[str]) -> bool:
+    """Whether holding a key in ``slugs`` reaches the format: from its own area or, when it is
+    not exclusive, from an area without formats of its own."""
+
+    if slugs is None or fmt.area_slug in slugs:
+        return True
+    return not fmt.is_exclusive and bool(slugs - owners)
+
+
+@dataclass(frozen=True)
+class _Reach:
+    """The areas where the caller reads, registers and manages (``None``: every area)."""
+
+    read: frozenset[str] | None
+    register: frozenset[str] | None
+    manage: frozenset[str] | None
+    # Areas with formats of their own.
+    owners: frozenset[str]
+
+    def on(self, fmt: Format) -> FormatPermissions:
+        return FormatPermissions(
+            can_read=_covers(self.read, fmt, self.owners),
+            can_register=_covers(self.register, fmt, self.owners),
+            can_manage=_covers(self.manage, fmt, self.owners),
+        )
 
 
 class SigFormatService:
@@ -142,6 +204,7 @@ class SigFormatService:
         registrars: Permissions,
         managers: Permissions,
         max_upload_bytes: int,
+        indicator_sheet: Callable[[bytes, Sequence[IndicatorRow]], bytes],
         today: Callable[[], date] | None = None,
     ) -> None:
         """Create the service.
@@ -154,6 +217,7 @@ class SigFormatService:
             registrars (Permissions): ``formatos``: ``read`` sees, ``manage`` registers.
             managers (Permissions): ``gestion-formatos``: ``manage`` administers.
             max_upload_bytes (int): Largest file accepted.
+            indicator_sheet (Callable): Writes the waste indicator on its original sheet.
             today (Callable[[], date] | None): Today's date in Colombia (tests fix it).
         """
 
@@ -164,62 +228,106 @@ class SigFormatService:
         self.registrars = registrars
         self.managers = managers
         self.max_upload_bytes = max_upload_bytes
+        self.indicator_sheet = indicator_sheet
         self.today = today or (lambda: datetime.now(_LOCAL).date())
 
     # --- Permissions ---
 
-    async def permissions(self, principal: Principal) -> FormatPermissions:
-        """What the caller may do.
+    async def _reach(self, principal: Principal) -> _Reach:
+        moderator = principal.is_moderator
+        manage = frozenset() if moderator else await self.managers.area_slugs(principal, "manage")
+        register = (
+            frozenset() if moderator else await self.registrars.area_slugs(principal, "manage")
+        )
+        return _Reach(
+            read=_union(
+                await self.registrars.area_slugs(principal, "read"),
+                await self.managers.area_slugs(principal, "read"),
+            ),
+            register=register,
+            manage=manage,
+            owners=await self.repository.owner_areas(),
+        )
+
+    async def permissions(self, principal: Principal, area: str | None = None) -> FormatPermissions:
+        """What the caller may do, in any area or in one.
 
         Args:
             principal (Principal): The caller.
+            area (str | None): Only what the area gives (its space in the menu).
 
         Returns:
             FormatPermissions: Read, register and manage.
         """
 
-        can_manage = not principal.is_moderator and await self.managers.is_manager(principal)
-        can_register = not principal.is_moderator and await self.registrars.is_manager(principal)
-        can_read = (
-            can_manage
-            or can_register
-            or await self.registrars.can_read(principal)
-            or await self.managers.can_read(principal)
-        )
+        reach = await self._reach(principal)
+
+        def held(slugs: frozenset[str] | None) -> bool:
+            return slugs is None or (area in slugs if area else bool(slugs))
+
         return FormatPermissions(
-            can_read=can_read, can_register=can_register, can_manage=can_manage
+            can_read=held(reach.read),
+            can_register=held(reach.register),
+            can_manage=held(reach.manage),
         )
 
-    async def _require_read(self, principal: Principal) -> None:
-        if not (await self.permissions(principal)).can_read:
+    async def format_permissions(self, principal: Principal, fmt: Format) -> FormatPermissions:
+        """What the caller may do with one format, by the area that owns it.
+
+        Args:
+            principal (Principal): The caller.
+            fmt (Format): The format.
+
+        Returns:
+            FormatPermissions: Read, register and manage.
+        """
+
+        return (await self._reach(principal)).on(fmt)
+
+    async def _require_read(self, principal: Principal, fmt: Format | None = None) -> None:
+        found = await (
+            self.format_permissions(principal, fmt) if fmt else self.permissions(principal)
+        )
+        if not found.can_read:
             raise ForbiddenError("No tienes permiso para ver los formatos")
 
-    async def _require_register(self, principal: Principal) -> None:
-        if not (await self.permissions(principal)).can_register:
+    async def _require_register(self, principal: Principal, fmt: Format) -> None:
+        if not (await self.format_permissions(principal, fmt)).can_register:
             raise ForbiddenError("No tienes permiso para registrar inspecciones")
 
-    async def _require_manage(self, principal: Principal) -> None:
-        if not (await self.permissions(principal)).can_manage:
+    async def _require_manage(self, principal: Principal, fmt: Format) -> None:
+        if not (await self.format_permissions(principal, fmt)).can_manage:
             raise ForbiddenError("No tienes permiso para gestionar los formatos")
 
     # --- Formats ---
 
-    async def list_formats(self, principal: Principal) -> list[tuple[Format, FormatActivity]]:
+    async def _visible(self, principal: Principal, area: str | None = None) -> list[Format]:
+        """The active formats the caller sees; with ``area``, those of that area's menu."""
+
+        reach = await self._reach(principal)
+        if reach.read is not None and not (area in reach.read if area else reach.read):
+            raise ForbiddenError("No tienes permiso para ver los formatos")
+        formats = [fmt for fmt in await self.repository.list_formats() if reach.on(fmt).can_read]
+        if area is None:
+            return formats
+        return [fmt for fmt in formats if _covers(frozenset({area}), fmt, reach.owners)]
+
+    async def list_formats(
+        self, principal: Principal, area: str | None = None
+    ) -> list[tuple[Format, FormatActivity]]:
         """Active formats for the menu, with how much each one is used.
 
         Args:
             principal (Principal): The caller.
+            area (str | None): Only those of this area's menu.
 
         Returns:
             list[tuple[Format, FormatActivity]]: Ordered by process, category and order.
         """
 
-        await self._require_read(principal)
+        formats = await self._visible(principal, area)
         activity = await self.repository.activity()
-        return [
-            (fmt, activity.get(fmt.id, FormatActivity()))
-            for fmt in await self.repository.list_formats()
-        ]
+        return [(fmt, activity.get(fmt.id, FormatActivity())) for fmt in formats]
 
     async def get_format(self, principal: Principal, slug: str) -> Format:
         """A format with its versions.
@@ -232,8 +340,9 @@ class SigFormatService:
             Format: The format.
         """
 
-        await self._require_read(principal)
-        return await self._format(slug)
+        fmt = await self._format(slug)
+        await self._require_read(principal, fmt)
+        return fmt
 
     async def _format(self, slug: str) -> Format:
         fmt = await self.repository.get_format(slug)
@@ -281,10 +390,15 @@ class SigFormatService:
             Inspection: The stored inspection with its consecutive.
         """
 
-        await self._require_register(principal)
         fmt = await self._format(slug)
+        await self._require_register(principal, fmt)
         version = fmt.current
         assert version is not None
+        if version.definition.sources:
+            raise InvalidInputError(
+                f"El {fmt.code} se calcula con {' y '.join(version.definition.sources)}: "
+                "registra el aforo en esos formatos"
+            )
         if command.inspected_on > self.today():
             raise InvalidInputError("La fecha de la inspección no puede ser futura")
         answers = check(version.definition, command.header, command.sections)
@@ -352,6 +466,7 @@ class SigFormatService:
         filters: InspectionFilters,
         page: int = 1,
         size: int = 20,
+        area: str | None = None,
     ) -> InspectionPage:
         """A page of inspections, of one format or all.
 
@@ -361,14 +476,17 @@ class SigFormatService:
             filters (InspectionFilters): Dates, sede, text, source, voided.
             page (int): 1-based page.
             size (int): Page size, at most 100.
+            area (str | None): Without a format, only those of this area's menu.
 
         Returns:
             InspectionPage: The page.
         """
 
-        await self._require_read(principal)
         if slug is not None:
-            filters = replace(filters, format_id=(await self._format(slug)).id)
+            filters = replace(filters, format_id=(await self.get_format(principal, slug)).id)
+        else:
+            visible = await self._visible(principal, area)
+            filters = replace(filters, format_ids=tuple(fmt.id for fmt in visible))
         page, size = max(page, 1), min(max(size, 1), 100)
         items, total = await self.repository.list_inspections(filters, page, size)
         return InspectionPage(items=items, total=total, page=page, size=size)
@@ -386,8 +504,9 @@ class SigFormatService:
             tuple[Inspection, Format, FormatVersion]: The inspection and its form.
         """
 
-        await self._require_read(principal)
-        return await self._inspection(inspection_id)
+        found = await self._inspection(inspection_id)
+        await self._require_read(principal, found[1])
+        return found
 
     async def _inspection(self, inspection_id: UUID) -> tuple[Inspection, Format, FormatVersion]:
         inspection = await self.repository.get_inspection(inspection_id)
@@ -411,8 +530,8 @@ class SigFormatService:
             Inspection: The voided inspection.
         """
 
-        await self._require_manage(principal)
-        inspection, _, _ = await self._inspection(inspection_id)
+        inspection, fmt, _ = await self._inspection(inspection_id)
+        await self._require_manage(principal, fmt)
         if inspection.is_void:
             raise ConflictError("La inspección ya está anulada")
         reason = _clean(reason, 500)
@@ -450,7 +569,7 @@ class SigFormatService:
         """
 
         inspection, fmt, _ = await self._inspection(inspection_id)
-        permissions = await self.permissions(principal)
+        permissions = await self.format_permissions(principal, fmt)
         own = permissions.can_register and inspection.registered_by_id == principal.user_id
         if not (own or permissions.can_manage):
             raise ForbiddenError("Solo quien registró la inspección o la gestión de formatos")
@@ -496,8 +615,8 @@ class SigFormatService:
             None
         """
 
-        await self._require_manage(principal)
-        inspection, _, _ = await self._inspection(inspection_id)
+        inspection, fmt, _ = await self._inspection(inspection_id)
+        await self._require_manage(principal, fmt)
         file = next((f for f in inspection.files if f.document_id == document_id), None)
         if file is None:
             raise NotFoundError("Archivo no encontrado en la inspección")
@@ -521,8 +640,8 @@ class SigFormatService:
             FileLink: The link.
         """
 
-        await self._require_read(principal)
-        inspection, _, _ = await self._inspection(inspection_id)
+        inspection, fmt, _ = await self._inspection(inspection_id)
+        await self._require_read(principal, fmt)
         if all(f.document_id != document_id for f in inspection.files):
             raise NotFoundError("Archivo no encontrado en la inspección")
         return await self.files.link(principal, document_id, inline=inline)
@@ -543,8 +662,8 @@ class SigFormatService:
             tuple[bytes, str]: The workbook and its file name.
         """
 
-        await self._require_read(principal)
         fmt = await self._format(slug)
+        await self._require_read(principal, fmt)
         chosen = self._version(fmt, version)
         return await self._template_bytes(principal, fmt, chosen), self._template_name(fmt, chosen)
 
@@ -582,8 +701,8 @@ class SigFormatService:
             FormatVersion: The version, pointing at its document.
         """
 
-        await self._require_manage(principal)
         fmt = await self._format(slug)
+        await self._require_manage(principal, fmt)
         chosen = self._version(fmt, version)
         self._check_xlsx(upload)
         stamp = datetime.now(_LOCAL)
@@ -619,13 +738,91 @@ class SigFormatService:
             tuple[bytes, str]: The workbook and its file name.
         """
 
-        await self._require_read(principal)
         inspection, fmt, version = await self._inspection(inspection_id)
+        await self._require_read(principal, fmt)
         if not self.workbooks.supports(fmt.code):
             raise NotFoundError(f"El formato {fmt.code} no tiene vínculo con su Excel original")
         template = await self._template_bytes(principal, fmt, version)
         content = self.workbooks.write(fmt.code, version.definition, inspection, template)
         return content, f"{inspection.consecutive} {fmt.short_name} {inspection.inspected_on}.xlsx"
+
+    # --- The waste indicator (P.34.F.03) ---
+
+    async def _indicator(
+        self, principal: Principal, slug: str, period: IndicatorPeriod
+    ) -> tuple[Format, IndicatorReport]:
+        fmt = await self._format(slug)
+        await self._require_read(principal, fmt)
+        assert fmt.current is not None
+        codes = fmt.current.definition.sources
+        if not codes:
+            raise NotFoundError(f"El formato {fmt.code} no es un indicador")
+        today = self.today()
+        date_from = period.date_from or date((period.date_to or today).year, 1, 1)
+        date_to = period.date_to or max(today, date_from)
+        if date_to < date_from:
+            raise InvalidInputError("La fecha final es anterior a la inicial")
+        sources = [item for item in await self.repository.list_formats() if item.code in codes]
+        filters = InspectionFilters(
+            format_ids=tuple(item.id for item in sources),
+            date_from=date_from,
+            date_to=date_to,
+            site=period.site,
+        )
+        inspections = await self.repository.every_inspection(filters)
+        found = [
+            weighing
+            for item in inspections
+            for weighing in weighings(item.format_code, item.inspected_on, item.site, item.sections)
+        ]
+        return fmt, IndicatorReport(
+            date_from=date_from,
+            date_to=date_to,
+            site=period.site,
+            sources=[
+                (item, sum(1 for each in inspections if each.format_id == item.id))
+                for item in sources
+            ],
+            indicator=build_indicator(found),
+        )
+
+    async def indicator(
+        self, principal: Principal, slug: str, period: IndicatorPeriod
+    ) -> IndicatorReport:
+        """The waste indicator of a period, out of the valid weighings registered.
+
+        Args:
+            principal (Principal): The caller.
+            slug (str): The indicator (``indicador-residuos``).
+            period (IndicatorPeriod): Dates (the year to date by default) and sede.
+
+        Returns:
+            IndicatorReport: Totals, months, sites, daily rows and what fed them.
+        """
+
+        return (await self._indicator(principal, slug, period))[1]
+
+    async def export_indicator(
+        self, principal: Principal, slug: str, period: IndicatorPeriod
+    ) -> tuple[bytes, str]:
+        """The indicator on its original sheet.
+
+        Args:
+            principal (Principal): The caller.
+            slug (str): The indicator.
+            period (IndicatorPeriod): Dates and sede.
+
+        Returns:
+            tuple[bytes, str]: The workbook and its file name.
+        """
+
+        fmt, report = await self._indicator(principal, slug, period)
+        assert fmt.current is not None
+        template = await self._template_bytes(principal, fmt, fmt.current)
+        content = self.indicator_sheet(template, report.indicator.rows)
+        place = f" {report.site}" if report.site else ""
+        name = f"{fmt.code} {fmt.short_name}{place} {report.date_from} a {report.date_to}.xlsx"
+        return content, name
 
     # --- Historical workbooks ---
 
@@ -639,7 +836,9 @@ class SigFormatService:
         results = []
         today = self.today()
         for item in parsed.inspections:
-            inspected_on = item.inspected_on or fallback
+            inspected_on = item.inspected_on
+            if inspected_on is None and fallback is not None:
+                inspected_on = fallback + timedelta(days=item.day_offset)
             error = None
             answers = None
             if inspected_on is None:
@@ -674,14 +873,15 @@ class SigFormatService:
             principal (Principal): A manager.
             slug (str): The format.
             upload (Upload): The ``.xlsx``.
-            fallback (date | None): Date for the inspections whose date cannot be read.
+            fallback (date | None): Date for the inspections whose date cannot be read; for a
+                weekly sheet, the first day of its week.
 
         Returns:
             ImportPreview: One row per inspection found, with its problems.
         """
 
-        await self._require_manage(principal)
         fmt = await self._format(slug)
+        await self._require_manage(principal, fmt)
         version = fmt.current
         assert version is not None
         results, issues, source_version = await self._parse(
@@ -718,14 +918,15 @@ class SigFormatService:
             principal (Principal): A manager; recorded as who imported.
             slug (str): The format.
             upload (Upload): The ``.xlsx``.
-            fallback (date | None): Date for the inspections whose date cannot be read.
+            fallback (date | None): Date for the inspections whose date cannot be read; for a
+                weekly sheet, the first day of its week.
 
         Returns:
             ImportResult: The import and the inspections created.
         """
 
-        await self._require_manage(principal)
         fmt = await self._format(slug)
+        await self._require_manage(principal, fmt)
         version = fmt.current
         assert version is not None
         results, issues, source_version = await self._parse(
@@ -810,8 +1011,8 @@ class SigFormatService:
             list[InspectionImport]: Newest first.
         """
 
-        await self._require_manage(principal)
         fmt = await self._format(slug)
+        await self._require_manage(principal, fmt)
         return await self.repository.list_imports(fmt.id)
 
 

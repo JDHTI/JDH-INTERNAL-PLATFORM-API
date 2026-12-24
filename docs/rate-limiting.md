@@ -347,6 +347,8 @@ Agregar una `Rule` en `app/core/rate_policy.py` y regenerar la tabla de abajo co
 | `GET` | `/v1/formats/{slug}/imports` | `read` |  |
 | `POST` | `/v1/formats/{slug}/imports` | `relaxed` |  |
 | `POST` | `/v1/formats/{slug}/imports/preview` | `relaxed` |  |
+| `GET` | `/v1/formats/{slug}/indicator` | `read` |  |
+| `GET` | `/v1/formats/{slug}/indicator/workbook` | `read` |  |
 | `GET` | `/v1/formats/{slug}/inspections` | `read` |  |
 | `POST` | `/v1/formats/{slug}/inspections` | `relaxed` |  |
 | `GET` | `/v1/formats/{slug}/template` | `read` |  |

@@ -1,0 +1,241 @@
+{
+  "code": "P.35.F.02",
+  "version": "02",
+  "issued_on": "2026-01-22",
+  "title": "Control limpieza de estibas y canastillas",
+  "instructions": "Un registro por día y sede, con una fila por lote. Marca los requisitos y las tareas del tipo de estiba; deja vacío lo que no corresponde.",
+  "notes": [],
+  "scales": {
+    "c_nc_na": [
+      {
+        "value": "C",
+        "label": "Cumple",
+        "tone": "ok"
+      },
+      {
+        "value": "NC",
+        "label": "No cumple",
+        "tone": "bad"
+      },
+      {
+        "value": "NA",
+        "label": "No aplica",
+        "tone": "na"
+      }
+    ]
+  },
+  "header": [
+    {
+      "key": "sede",
+      "label": "Sede",
+      "type": "site",
+      "required": true
+    },
+    {
+      "key": "verificado_por",
+      "label": "Verificado por / cargo",
+      "type": "text",
+      "required": true
+    }
+  ],
+  "sections": [
+    {
+      "key": "lotes",
+      "title": "Estibas y canastillas",
+      "kind": "table",
+      "row_label": "Lote",
+      "min_rows": 1,
+      "max_rows": 60,
+      "columns": [
+        {
+          "key": "area",
+          "label": "Área de procedencia",
+          "type": "select",
+          "required": true,
+          "options": [
+            "Recibo (R)",
+            "Almacenamiento (A)",
+            "Alistamiento (AL)",
+            "Despacho (D)",
+            "Cafetería (C)",
+            "Oficina (O)",
+            "Áreas externas (AE)"
+          ]
+        },
+        {
+          "key": "madera_logo",
+          "label": "Logo de la entidad (LE)",
+          "type": "choice",
+          "required": false,
+          "scale": "c_nc_na",
+          "group": "Requisitos estiba de madera"
+        },
+        {
+          "key": "madera_codificacion",
+          "label": "Codificación (CD)",
+          "type": "choice",
+          "required": false,
+          "scale": "c_nc_na",
+          "group": "Requisitos estiba de madera"
+        },
+        {
+          "key": "madera_tamano",
+          "label": "Tamaño (T)",
+          "type": "choice",
+          "required": false,
+          "scale": "c_nc_na",
+          "group": "Requisitos estiba de madera"
+        },
+        {
+          "key": "madera_clavos",
+          "label": "Libre de clavos o tornillos (LCT)",
+          "type": "choice",
+          "required": false,
+          "scale": "c_nc_na",
+          "group": "Requisitos estiba de madera"
+        },
+        {
+          "key": "madera_listones",
+          "label": "Listones completos (LC)",
+          "type": "choice",
+          "required": false,
+          "scale": "c_nc_na",
+          "group": "Requisitos estiba de madera"
+        },
+        {
+          "key": "madera_plagas",
+          "label": "Libre de plagas, polvo, olores o humedad (LPPOH)",
+          "type": "choice",
+          "required": false,
+          "scale": "c_nc_na",
+          "group": "Requisitos estiba de madera"
+        },
+        {
+          "key": "plastica_tamano",
+          "label": "Tamaño (T)",
+          "type": "choice",
+          "required": false,
+          "scale": "c_nc_na",
+          "group": "Requisitos estiba plástica / canastilla"
+        },
+        {
+          "key": "plastica_polvo",
+          "label": "Libre de polvo, telarañas o insectos (LPTO)",
+          "type": "choice",
+          "required": false,
+          "scale": "c_nc_na",
+          "group": "Requisitos estiba plástica / canastilla"
+        },
+        {
+          "key": "plastica_rota",
+          "label": "No rota, con fisuras o partes extrañas (VNRFPE)",
+          "type": "choice",
+          "required": false,
+          "scale": "c_nc_na",
+          "group": "Requisitos estiba plástica / canastilla"
+        },
+        {
+          "key": "limpieza_aspirar",
+          "label": "Aspirar superficie (AS)",
+          "type": "choice",
+          "required": false,
+          "scale": "c_nc_na",
+          "group": "Limpieza de estiba"
+        },
+        {
+          "key": "limpieza_trapear",
+          "label": "Trapear superficie (TS)",
+          "type": "choice",
+          "required": false,
+          "scale": "c_nc_na",
+          "group": "Limpieza de estiba"
+        },
+        {
+          "key": "limpieza_inferior",
+          "label": "Limpiar área inferior (LAI)",
+          "type": "choice",
+          "required": false,
+          "scale": "c_nc_na",
+          "group": "Limpieza de estiba"
+        },
+        {
+          "key": "limpieza_lateral",
+          "label": "Limpiar área lateral (LAL)",
+          "type": "choice",
+          "required": false,
+          "scale": "c_nc_na",
+          "group": "Limpieza de estiba"
+        },
+        {
+          "key": "sanitizacion_superficie",
+          "label": "Cepillar superficie (CS)",
+          "type": "choice",
+          "required": false,
+          "scale": "c_nc_na",
+          "group": "Sanitización estiba plástica / canastilla"
+        },
+        {
+          "key": "sanitizacion_inferior",
+          "label": "Cepillar área inferior (CAI)",
+          "type": "choice",
+          "required": false,
+          "scale": "c_nc_na",
+          "group": "Sanitización estiba plástica / canastilla"
+        },
+        {
+          "key": "sanitizacion_lateral",
+          "label": "Cepillar área lateral (CAL)",
+          "type": "choice",
+          "required": false,
+          "scale": "c_nc_na",
+          "group": "Sanitización estiba plástica / canastilla"
+        },
+        {
+          "key": "sanitizacion_enjuague",
+          "label": "Enjuagar con agua (EA)",
+          "type": "choice",
+          "required": false,
+          "scale": "c_nc_na",
+          "group": "Sanitización estiba plástica / canastilla"
+        },
+        {
+          "key": "sanitizacion_secado",
+          "label": "Secar con el paño (SP)",
+          "type": "choice",
+          "required": false,
+          "scale": "c_nc_na",
+          "group": "Sanitización estiba plástica / canastilla"
+        },
+        {
+          "key": "sanitizacion_desinfectante",
+          "label": "Aplicar el desinfectante (AD)",
+          "type": "choice",
+          "required": false,
+          "scale": "c_nc_na",
+          "group": "Sanitización estiba plástica / canastilla"
+        },
+        {
+          "key": "cantidad",
+          "label": "Cantidad",
+          "type": "number",
+          "required": true
+        },
+        {
+          "key": "realizado_por",
+          "label": "Realizado por (nombre, apellido)",
+          "type": "text",
+          "required": true
+        },
+        {
+          "key": "observacion",
+          "label": "Observaciones",
+          "type": "text",
+          "required": false
+        }
+      ]
+    }
+  ],
+  "subject": [
+    "sede"
+  ]
+}

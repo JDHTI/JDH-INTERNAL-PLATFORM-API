@@ -121,6 +121,21 @@ class PermissionPolicy:
 
         return await self._allows(principal, READ)
 
+    async def area_slugs(self, principal: Principal, action: str) -> frozenset[str] | None:
+        """The areas where the caller holds ``action`` on the module.
+
+        Args:
+            principal (Principal): The caller.
+            action (str): ``read`` or ``manage``.
+
+        Returns:
+            frozenset[str] | None: Area slugs; ``None`` is every area (platform
+                administrators, and moderators to read).
+        """
+
+        configs = await self.areas.module_configs(principal, self.module, action)
+        return None if configs is None else frozenset(configs)
+
     async def require(self, principal: Principal) -> None:
         """Raise unless the caller manages the module.
 

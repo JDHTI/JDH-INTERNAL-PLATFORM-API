@@ -12,6 +12,7 @@ from app.core.config import Environment, Settings
 from app.main import create_app
 from app.modules.identity.presentation.principal import get_current_principal
 from tests.modules.sig_formats.conftest import (
+    ENVIRONMENTAL_LEADER,
     GRANTS,
     INSPECTOR,
     OUTSIDER,
@@ -119,6 +120,46 @@ def test_the_management_key_imports_and_voids(client) -> None:
     stored = client.put(f"{BASE}/techos-estructura/template", files=upload)
     assert stored.status_code == 200 and stored.json()["template_filename"] == "techos.xlsx"
     assert client.get(f"{BASE}/techos-estructura/imports").json() == []
+
+
+def test_the_indicator_of_ambiental_comes_from_its_weighings(client) -> None:
+    _as(client, ENVIRONMENTAL_LEADER)
+    menu = client.get(BASE, params={"area": "ambiental"}).json()
+    assert {item["area_slug"] for item in menu} == {"ambiental"} and len(menu) == 9
+    assert [item["slug"] for item in menu if item["kind"] == "indicador"] == ["indicador-residuos"]
+    assert client.get(BASE, params={"area": "sst"}).status_code == 403
+    assert client.get(f"{BASE}/extintores").status_code == 403
+    detail = client.get(f"{BASE}/residuos-no-peligrosos").json()
+    assert detail["can_register"] is True and detail["can_manage"] is True
+
+    row = {
+        "area": "Oficina (O)",
+        "residuo": "Papel (P)",
+        "clasificacion": "Aprovechable (AP)",
+        "peso_kg": 7.5,
+        "realizado_por": "Ana",
+    }
+    created = client.post(
+        f"{BASE}/residuos-no-peligrosos/inspections",
+        json={
+            "inspected_on": TODAY.isoformat(),
+            "header": {"sede": "Funza", "verificado_por": "Ana"},
+            "sections": {"residuos": [row]},
+        },
+    )
+    assert created.status_code == 201, created.text
+    found = client.get(f"{BASE}/indicador-residuos/indicator").json()
+    assert found["totals"]["total_kg"] == "7.5" and found["totals"]["aprovechable_pct"] == "100.00"
+    assert found["rows"][0]["residues"] == {"aprovechable": ["Papel (P)"]}
+    assert found["sources"][0] == {
+        "code": "P.34.F.01",
+        "slug": "residuos-no-peligrosos",
+        "short_name": "Residuos no peligrosos",
+        "inspections": 1,
+    }
+    sheet = client.get(f"{BASE}/indicador-residuos/indicator/workbook", params={"site": "Funza"})
+    assert sheet.status_code == 200
+    assert load_workbook(BytesIO(sheet.content)).worksheets[0]["F14"].value == 7.5
 
 
 def test_without_a_key_the_module_is_closed_but_permissions_answer(client) -> None:

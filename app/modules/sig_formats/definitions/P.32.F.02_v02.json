@@ -1,0 +1,138 @@
+{
+  "code": "P.32.F.02",
+  "version": "02",
+  "issued_on": "2025-08-26",
+  "title": "Limpieza y desinfección, estado de baños",
+  "instructions": "Un registro por día y sede, con una fila por baño revisado: 1 cumple, 2 cumple parcial, 0 no cumple.",
+  "notes": [
+    "La revisión de la limpieza de las áreas operativas y administrativas es diaria.",
+    "Revisa el estado de sanitarios, inodoros y lavamanos.",
+    "Valida o suministra los insumos de los dispensadores: gel antibacterial, jabón líquido, papel y toalla."
+  ],
+  "scales": {
+    "cumplimiento": [
+      {
+        "value": "1",
+        "label": "Cumple",
+        "tone": "ok"
+      },
+      {
+        "value": "2",
+        "label": "Cumple parcial",
+        "tone": "bad"
+      },
+      {
+        "value": "0",
+        "label": "No cumple",
+        "tone": "bad"
+      }
+    ]
+  },
+  "header": [
+    {
+      "key": "sede",
+      "label": "Sede",
+      "type": "site",
+      "required": true
+    },
+    {
+      "key": "verificado_por",
+      "label": "Verificado por / cargo",
+      "type": "text",
+      "required": true
+    }
+  ],
+  "sections": [
+    {
+      "key": "banos",
+      "title": "Baños revisados",
+      "kind": "table",
+      "row_label": "Baño",
+      "min_rows": 1,
+      "max_rows": 60,
+      "columns": [
+        {
+          "key": "hora",
+          "label": "Hora",
+          "type": "time",
+          "required": true
+        },
+        {
+          "key": "nivel",
+          "label": "Nivel / piso",
+          "type": "text",
+          "required": true
+        },
+        {
+          "key": "sanitario",
+          "label": "Sanitario e inodoro",
+          "type": "choice",
+          "required": true,
+          "scale": "cumplimiento",
+          "group": "Estado"
+        },
+        {
+          "key": "lavamanos",
+          "label": "Lavamanos",
+          "type": "choice",
+          "required": true,
+          "scale": "cumplimiento",
+          "group": "Estado"
+        },
+        {
+          "key": "gel",
+          "label": "Gel",
+          "type": "choice",
+          "required": true,
+          "scale": "cumplimiento",
+          "group": "Dispensadores"
+        },
+        {
+          "key": "jabon",
+          "label": "Jabón",
+          "type": "choice",
+          "required": true,
+          "scale": "cumplimiento",
+          "group": "Dispensadores"
+        },
+        {
+          "key": "papel",
+          "label": "Papel",
+          "type": "choice",
+          "required": true,
+          "scale": "cumplimiento",
+          "group": "Dispensadores"
+        },
+        {
+          "key": "toalla",
+          "label": "Toalla",
+          "type": "choice",
+          "required": true,
+          "scale": "cumplimiento",
+          "group": "Dispensadores"
+        },
+        {
+          "key": "realizado_por",
+          "label": "Realizado por (nombre, apellido)",
+          "type": "text",
+          "required": true
+        },
+        {
+          "key": "observacion",
+          "label": "Observaciones",
+          "type": "text",
+          "required": false
+        },
+        {
+          "key": "accion_correctiva",
+          "label": "Acción correctiva",
+          "type": "text",
+          "required": false
+        }
+      ]
+    }
+  ],
+  "subject": [
+    "sede"
+  ]
+}

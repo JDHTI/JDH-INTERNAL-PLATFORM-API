@@ -14,19 +14,35 @@ from app.core.errors import ConflictError, ForbiddenError, NotFoundError
 from app.modules.areas.infrastructure.policies import PermissionPolicy
 from app.modules.identity.domain.principal import Principal
 from app.modules.sig_formats.application.service import SigFormatService
-from app.modules.sig_formats.domain.definition import parse_definition
+from app.modules.sig_formats.domain.definition import check, parse_definition
 from app.modules.sig_formats.domain.entities import (
     Format,
     FormatActivity,
     FormatVersion,
+    Inspection,
 )
 from app.modules.sig_formats.domain.ports import FileLink, StoredFile
+from app.modules.sig_formats.infrastructure.bindings import ALL_BINDINGS
+from app.modules.sig_formats.infrastructure.indicator_workbook import write_indicator
 from app.modules.sig_formats.infrastructure.workbook import OpenpyxlWorkbookCodec
+from tests.modules.sig_formats.samples import sample
 
 DEFINITIONS = (
     Path(__file__).resolve().parents[3] / "app" / "modules" / "sig_formats" / "definitions"
 )
 TODAY = date(2026, 12, 10)
+# Ambiental's, as migration 0139 seeds them.
+ENVIRONMENTAL_FORMATS: tuple[tuple[str, str, str, str], ...] = (
+    ("P.26.F.09", "inspeccion-ambiental", "Inspección ambiental", "01"),
+    ("P.31.F.01", "cloro-residual", "Cloro residual", "01"),
+    ("P.32.F.01", "limpieza-desinfeccion", "Limpieza general", "02"),
+    ("P.32.F.02", "estado-banos", "Estado de baños", "02"),
+    ("P.33.F.01", "control-plagas", "Control de plagas", "02"),
+    ("P.34.F.01", "residuos-no-peligrosos", "Residuos no peligrosos", "02"),
+    ("P.34.F.02", "residuos-peligrosos", "Residuos peligrosos", "02"),
+    ("P.35.F.02", "estibas-canastillas", "Estibas y canastillas", "02"),
+    ("P.34.F.03", "indicador-residuos", "Indicador de residuos", "01"),
+)
 # Code, slug, short name, version: as the migration seeds them.
 FORMATS = (
     ("P.26.F.01", "extintores", "Extintores", "03"),
@@ -43,6 +59,11 @@ INSPECTOR = "inspector.sst@jdh.com.co"
 OPERATOR = "operador.logistica@jdh.com.co"
 READER = "auditor@jdh.com.co"
 OUTSIDER = "comercial@jdh.com.co"
+ENVIRONMENTAL_LEADER = "lider.ambiental@jdh.com.co"
+ENVIRONMENTAL_INSPECTOR = "inspector.ambiental@jdh.com.co"
+# Where each person holds their grants.
+AREA_OF = {OPERATOR: "logistica", ENVIRONMENTAL_LEADER: "ambiental"}
+AREA_OF[ENVIRONMENTAL_INSPECTOR] = "ambiental"
 
 
 def person(email: str, admin: bool = False, role: str = "user") -> Principal:
@@ -62,7 +83,9 @@ def load_definition(code: str, version: str):
 
 def build_formats() -> list[Format]:
     formats = []
-    for order, (code, slug, short_name, version) in enumerate(FORMATS, start=1):
+    seeded = [(*row, "sst") for row in FORMATS]
+    seeded += [(*row, "ambiental") for row in ENVIRONMENTAL_FORMATS]
+    for order, (code, slug, short_name, version, area) in enumerate(seeded, start=1):
         definition = load_definition(code, version)
         format_id = uuid4()
         current = FormatVersion(
@@ -88,11 +111,45 @@ def build_formats() -> list[Format]:
                 icon=None,
                 sort_order=order,
                 is_active=True,
+                area_slug=area,
+                is_exclusive=area != "sst",
                 current=current,
                 versions=(current,),
             )
         )
     return formats
+
+
+# A Wednesday: P.26.F.05 writes it in its column of the week.
+INSPECTED_ON = date(2026, 12, 9)
+
+
+def build_inspection(code: str, version: str, inspected_on: date = INSPECTED_ON) -> Inspection:
+    definition = load_definition(code, version)
+    header, sections = sample(definition)
+    checked = check(definition, header, sections)
+    return Inspection(
+        id=uuid4(),
+        format_id=uuid4(),
+        format_code=code,
+        format_version_id=uuid4(),
+        version=version,
+        inspected_on=inspected_on,
+        inspector_name="Ana Gómez",
+        header=checked.header,
+        sections=checked.sections,
+        ok_count=checked.stats.ok,
+        bad_count=checked.stats.bad,
+        na_count=checked.stats.na,
+        score=checked.stats.score,
+        source="app",
+        registered_by_id=uuid4(),
+        registered_by_email="ana@jdh.com.co",
+        registered_by_name="Ana Gómez",
+        registered_at=datetime.now(UTC),
+        observations=None,
+        number=7,
+    )
 
 
 class FakeRepository:
@@ -107,6 +164,9 @@ class FakeRepository:
     async def get_format(self, slug_or_code):
         key = slug_or_code.lower()
         return next((f for f in self.formats.values() if key in (f.slug, f.code.lower())), None)
+
+    async def owner_areas(self):
+        return frozenset(fmt.area_slug for fmt in self.formats.values())
 
     async def activity(self):
         found: dict = {}
@@ -150,6 +210,7 @@ class FakeRepository:
             i
             for i in self.inspections.values()
             if (filters.format_id is None or i.format_id == filters.format_id)
+            and (filters.format_ids is None or i.format_id in filters.format_ids)
             and (filters.include_void or not i.is_void)
             and (filters.site is None or (i.site or "").lower() == filters.site.lower())
             and (not filters.only_with_findings or i.bad_count > 0)
@@ -157,6 +218,15 @@ class FakeRepository:
         ]
         items.sort(key=lambda i: (i.inspected_on, i.registered_at), reverse=True)
         return items[(page - 1) * size : page * size], len(items)
+
+    async def every_inspection(self, filters):
+        found, _ = await self.list_inspections(filters, 1, 10_000)
+        return [
+            i
+            for i in reversed(found)
+            if (filters.date_from is None or i.inspected_on >= filters.date_from)
+            and (filters.date_to is None or i.inspected_on <= filters.date_to)
+        ]
 
     async def void_inspection(self, inspection):
         self.inspections[inspection.id] = inspection
@@ -219,6 +289,13 @@ class FakeAreas:
         held = self.grants.get(principal.email, {}).get(module)
         return held == "manage" or (held == "read" and action == "read")
 
+    async def module_configs(self, principal, module, action="read"):
+        if principal.is_platform_admin or (principal.is_moderator and action == "read"):
+            return None
+        if not await self.allows(principal, None, module, action):
+            return {}
+        return {AREA_OF.get(principal.email, "sst"): {}}
+
     async def require_permission(self, principal, area_slug, module, action="read") -> None:
         if not await self.allows(principal, area_slug, module, action):
             raise ForbiddenError(f"No tienes permiso para {module}")
@@ -229,6 +306,8 @@ GRANTS = {
     INSPECTOR: {"formatos": "manage"},
     OPERATOR: {"formatos": "manage"},
     READER: {"formatos": "read"},
+    ENVIRONMENTAL_LEADER: {"formatos": "manage", "gestion-formatos": "manage"},
+    ENVIRONMENTAL_INSPECTOR: {"formatos": "manage"},
 }
 
 
@@ -237,11 +316,12 @@ def build_service(repository=None, files=None, areas=None) -> SigFormatService:
     return SigFormatService(
         repository=repository or FakeRepository(),
         files=files or FakeFiles(),
-        workbooks=OpenpyxlWorkbookCodec(),
+        workbooks=OpenpyxlWorkbookCodec(ALL_BINDINGS),
         sites=FakeSites(),
         registrars=PermissionPolicy(areas, None, "formatos"),
         managers=PermissionPolicy(areas, None, "gestion-formatos"),
         max_upload_bytes=5 * 1024 * 1024,
+        indicator_sheet=write_indicator,
         today=lambda: TODAY,
     )
 
