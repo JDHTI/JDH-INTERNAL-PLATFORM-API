@@ -10,7 +10,7 @@ from __future__ import annotations
 import re
 from collections.abc import Iterable
 from dataclasses import dataclass
-from datetime import date, datetime, time
+from datetime import date, datetime, time, timedelta
 from typing import Any
 
 from openpyxl.worksheet.worksheet import Worksheet
@@ -261,6 +261,105 @@ def _write_chlorine(ws: Worksheet, definition: Definition, inspection: Inspectio
 
 ENVIRONMENTAL_BINDINGS["P.31.F.01"] = Binding(
     "P.31.F.01", "MONITOREO CLORO RESIDUAL", _read_chlorine, _write_chlorine
+)
+
+# P.32.F.01 Verificación limpieza y desinfección (one inspection per day of the week) ------------
+
+_DAYS = ("LUN", "MAR", "MIÉ", "JUE", "VIE", "SÁB", "DOM")
+_DAY_COLUMNS = ("C", "D", "E", "F", "G", "H", "I")
+_CLEANING_WEEK = Label("SEMANA DEL MES DE", "B6")
+_CLEANING_SITE = Label("SEDE", "K6")
+_CLEANING_VERIFIED = Label("VERIFICADO POR/ CARGO", "B8")
+_CLEANING_GRADED = Label("CALIFICADO POR/ CARGO", "B10")
+_CLEANING_SCORE = Label("PORCENTAJE OBTENIDO", "I10")
+_CLEANING_STOPS = ("SEDE", "PORCENTAJE")
+_CLEANING_SECTIONS = {"administrativa": (15, 40), "operativa": (44, 89)}
+_CLEANING_FIELDS = {"observacion": "J", "accion_mejora": "N"}
+_CLEANING_DOSES = {
+    "dosificacion_administrativa": Label("DOSIFICACIÓN EN AREAS ADMINISTRATIVAS", "A41"),
+    "lavado_administrativa": Label(
+        "FECHAS DE REALIZACIÓN LAVADO Y DESINFECCIÓN AREAS ADMIN", "A42"
+    ),
+    "dosificacion_operativa": Label("DOSIFICACIÓN EN AREAS OPERATIVAS", "A90"),
+    "lavado_operativa": Label("FECHAS DE REALIZACIÓN LAVADO Y DESINFECCIÓN AREAS OPER", "A91"),
+}
+
+
+def _week_monday(value: Any) -> date | None:
+    """The Monday of the week a sheet names: a date, or «6 al 12 de octubre de 2025»."""
+
+    day = wb.parse_date(value)
+    if day is None and not wb.blank(value):
+        words = wb.norm(value)
+        month = wb.parse_month(words)
+        first = re.search(r"\b(\d{1,2})\b", words)
+        if month and first and 1 <= int(first.group(1)) <= 31:
+            try:
+                day = date.fromisoformat(f"{month}-{int(first.group(1)):02d}")
+            except ValueError:
+                return None
+    return day - timedelta(days=day.weekday()) if day else None
+
+
+def _read_cleaning(ws: Worksheet, definition: Definition) -> list[ParsedInspection]:
+    by_day = wb.spread(
+        ws,
+        definition,
+        _checklist_rows(ws, definition, _CLEANING_SECTIONS),
+        _DAY_COLUMNS,
+        "bien_mal",
+        dict.fromkeys(_CLEANING_SECTIONS, _CLEANING_FIELDS),
+        lambda raw: wb.choice(definition, "bien_mal", raw),
+    )
+    monday = _week_monday(wb.read_label(ws, _CLEANING_WEEK, _CLEANING_STOPS))
+    verified = wb.text(wb.read_label(ws, _CLEANING_VERIFIED, _CLEANING_STOPS))
+    graded = wb.text(wb.read_label(ws, _CLEANING_GRADED, _CLEANING_STOPS))
+    doses = {key: wb.text(wb.read_label(ws, label)) for key, label in _CLEANING_DOSES.items()}
+    return [
+        ParsedInspection(
+            sheet=ws.title,
+            label=f"{ws.title} · {_DAYS[day]}",
+            inspected_on=monday + timedelta(days=day) if monday else None,
+            inspector_name=verified or graded,
+            header={
+                "sede": wb.text(wb.read_label(ws, _CLEANING_SITE)),
+                "verificado_por": verified,
+                "calificado_por": graded,
+            },
+            sections={
+                **{key: answers.get(key, {}) for key in _CLEANING_SECTIONS},
+                "dosificacion": doses,
+            },
+            day_offset=day,
+        )
+        for day, answers in sorted(by_day.items())
+    ]
+
+
+def _write_cleaning(ws: Worksheet, definition: Definition, inspection: Inspection) -> None:
+    header, day = inspection.header, inspection.inspected_on
+    monday = day - timedelta(days=day.weekday())
+    week = f"{monday:%d/%m/%Y} al {monday + timedelta(days=6):%d/%m/%Y}"
+    wb.write_label(ws, _CLEANING_WEEK, week)
+    wb.write_label(ws, _CLEANING_SITE, header.get("sede"))
+    wb.write_label(ws, _CLEANING_VERIFIED, header.get("verificado_por"))
+    wb.write_label(ws, _CLEANING_GRADED, header.get("calificado_por"))
+    wb.write_label(ws, _CLEANING_SCORE, wb.percentage(inspection))
+    for key, rows in _checklist_rows(ws, definition, _CLEANING_SECTIONS).items():
+        answers = inspection.sections.get(key, {})
+        for item, row in rows.items():
+            entry = answers.get(item, {})
+            if "value" in entry:
+                wb.put(ws, row, _DAY_COLUMNS[day.weekday()], int(entry["value"]))
+            for field_key, column in _CLEANING_FIELDS.items():
+                wb.put(ws, row, column, entry.get(field_key))
+    doses = inspection.sections.get("dosificacion", {})
+    for key, label in _CLEANING_DOSES.items():
+        wb.write_label(ws, label, doses.get(key))
+
+
+ENVIRONMENTAL_BINDINGS["P.32.F.01"] = Binding(
+    "P.32.F.01", "VERIFICACIÓN LIMPIEZA Y DESINFECCIÓN", _read_cleaning, _write_cleaning
 )
 
 

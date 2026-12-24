@@ -11,7 +11,7 @@ from openpyxl import load_workbook
 from openpyxl.utils.cell import coordinate_to_tuple
 
 from app.core.errors import ForbiddenError
-from app.modules.sig_formats.application.service import InspectionInput
+from app.modules.sig_formats.application.service import InspectionInput, Upload
 from app.modules.sig_formats.domain.definition import check
 from app.modules.sig_formats.domain.ports import InspectionFilters
 from app.modules.sig_formats.infrastructure.bindings import ALL_BINDINGS
@@ -150,3 +150,24 @@ def test_a_monthly_chlorine_sheet_gives_one_record_per_date() -> None:
     assert [row["hora"] for row in first.sections["tomas"]] == ["08:15", "14:30"]
     assert [row["cloro"] for row in first.sections["tomas"]] == [0.8, 0.1]
     assert [row["cumple"] for row in first.sections["tomas"]] == ["C", "NC"]
+
+
+@pytest.mark.parametrize("week", ["06/10/2025 al 12/10/2025", "6 al 12 de octubre de 2025"])
+def test_a_weekly_cleaning_sheet_gives_one_record_per_day(week: str) -> None:
+    monday, wednesday = _read(
+        "P.32.F.01", "02", {"D6": week, "C15": 1, "E15": 0, "J15": "Vidrios sucios", "E44": 1}
+    )
+    assert (monday.inspected_on, wednesday.inspected_on) == (date(2025, 10, 6), date(2025, 10, 8))
+    assert monday.sections["administrativa"] == {"1_1": {"value": "1"}}
+    assert wednesday.sections["administrativa"] == {
+        "1_1": {"value": "0", "observacion": "Vidrios sucios"}
+    }
+    assert wednesday.sections["operativa"] == {"2_1": {"value": "1"}}
+
+
+async def test_a_week_without_date_takes_each_day_from_the_first_one(service) -> None:
+    upload = Upload("semana.xlsx", _filled("P.32.F.01", "02", {"C15": 1, "E15": 1}))
+    preview = await service.preview_import(
+        person(ENVIRONMENTAL_LEADER), "limpieza-desinfeccion", upload, date(2025, 10, 6)
+    )
+    assert [row.inspected_on for row in preview.rows] == [date(2025, 10, 6), date(2025, 10, 8)]

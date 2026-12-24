@@ -68,6 +68,15 @@ FORMATS: tuple[tuple[str, str, str, str, str, str, tuple[str, str, str, str]], .
         "01",
         WATER,
     ),
+    (
+        "P.32.F.01",
+        "limpieza-desinfeccion",
+        "Verificación limpieza y desinfección general",
+        "Limpieza general",
+        "SprayCan",
+        "02",
+        CLEANING,
+    ),
 )
 
 _formats = sa.table(
