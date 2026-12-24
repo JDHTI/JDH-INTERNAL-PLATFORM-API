@@ -231,3 +231,25 @@ def test_a_waste_sheet_reads_its_abbreviations_and_ticked_boxes() -> None:
     ]
     assert [row["peso_kg"] for row in rows] == [12.5, 3.2, 1.0]
     assert rows[0]["area"] == "Almacenamiento (A)" and rows[1]["area"] == "Cafetería (C)"
+
+
+def test_the_repeated_abbreviations_of_hazardous_waste_need_the_description() -> None:
+    (item,) = _read(
+        "P.34.F.02",
+        "02",
+        {
+            "A11": datetime(2025, 9, 2),
+            "C11": "PI",
+            "D11": "Pilas AA",
+            "F11": 0.4,
+            "C12": "PI",
+            "D12": "Caja",
+            "F12": 2,
+            "C13": "RB",
+            "F13": 1,
+        },
+    )
+    rows = item.sections["residuos"]
+    assert rows[0]["residuo"] == "Pilas (PI)"
+    assert "residuo" not in rows[1] and rows[1]["descripcion"] == "Residuo: PI. Caja"
+    assert rows[2]["residuo"] == "Residuos del botiquín (RB)"

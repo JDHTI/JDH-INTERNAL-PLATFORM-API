@@ -653,5 +653,77 @@ ENVIRONMENTAL_BINDINGS["P.34.F.01"] = Binding(
     "P.34.F.01", "AFORO RESIDUOS NO PELIGROSOS", _read_waste, _write_waste
 )
 
+# P.34.F.02 Aforo residuos peligrosos ------------------------------------------------------------
+
+_HAZARDOUS = _Dated(
+    site=Label("SEDE", "A6"),
+    verified=Label("VERIFICADO POR/ CARGO", "A8"),
+    date=Label("FECHA", "G8"),
+)
+_HAZARDOUS_ROWS = range(11, 26)
+_HAZARDOUS_NOTES = Label("OBSERVACIONES", "A26", inline=True)
+
+
+def _hazardous_residue(options: Sequence[str], raw: Any, description: str | None) -> str | None:
+    """The residue of a row. The sheet repeats abbreviations (BA is a battery or a bulb, PI is
+    paint or cells): the description decides, and without a clue it stays unread."""
+
+    found = _matching(options, raw)
+    if len(found) < 2:
+        return found[0] if found else None
+    words = wb.norm(description or "")
+    told = [option for option in found if wb.norm(option.split("(")[0]).split()[0][:5] in words]
+    return told[0] if len(told) == 1 else None
+
+
+def _read_hazardous(ws: Worksheet, definition: Definition) -> list[ParsedInspection]:
+    areas = _options(definition, "residuos", "area")
+    residues = _options(definition, "residuos", "residuo")
+    rows = []
+    for row in _HAZARDOUS_ROWS:
+        weight = wb.number(wb.value_at(ws, row, "F"))
+        raw = wb.value_at(ws, row, "C")
+        if weight is None and wb.blank(raw):
+            continue
+        description = wb.text(wb.value_at(ws, row, "D"))
+        residue = _hazardous_residue(residues, raw, description)
+        if residue is None and wb.text(raw):
+            description = " ".join(filter(None, [f"Residuo: {wb.text(raw)}.", description]))
+        entry = {
+            "area": next(iter(_matching(areas, wb.value_at(ws, row, "B"))), None),
+            "residuo": residue,
+            "descripcion": description,
+            "cantidad": wb.number(wb.value_at(ws, row, "E")),
+            "peso_kg": weight,
+            "realizado_por": wb.text(wb.value_at(ws, row, "G")),
+            "recoge_por": wb.text(wb.value_at(ws, row, "I")),
+        }
+        rows.append((wb.parse_date(wb.value_at(ws, row, "A")), entry))
+    return _by_date(ws, _HAZARDOUS, "residuos", rows, wb.text(wb.read_label(ws, _HAZARDOUS_NOTES)))
+
+
+def _write_hazardous(ws: Worksheet, definition: Definition, inspection: Inspection) -> None:
+    _write_dated(ws, _HAZARDOUS, inspection)
+    wb.write_label(ws, _HAZARDOUS_NOTES, inspection.observations)
+    entries = inspection.sections.get("residuos", [])
+    for row, entry in zip(_HAZARDOUS_ROWS, entries, strict=False):
+        wb.put(ws, row, "A", inspection.inspected_on)
+        for key, column in (
+            ("area", "B"),
+            ("residuo", "C"),
+            ("descripcion", "D"),
+            ("cantidad", "E"),
+            ("peso_kg", "F"),
+            ("realizado_por", "G"),
+            ("recoge_por", "I"),
+        ):
+            wb.put(ws, row, column, entry.get(key))
+    wb.overflow(ws, definition, "residuos", entries[len(_HAZARDOUS_ROWS) :])
+
+
+ENVIRONMENTAL_BINDINGS["P.34.F.02"] = Binding(
+    "P.34.F.02", "AFORO RESIDUOS PELIGROSOS", _read_hazardous, _write_hazardous
+)
+
 
 __all__ = ["ENVIRONMENTAL_BINDINGS"]

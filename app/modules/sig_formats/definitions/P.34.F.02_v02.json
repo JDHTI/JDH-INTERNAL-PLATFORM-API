@@ -1,0 +1,114 @@
+{
+  "code": "P.34.F.02",
+  "version": "02",
+  "issued_on": "2025-08-25",
+  "title": "Aforo residuos peligrosos",
+  "instructions": "Un registro por día y sede, con una fila por residuo pesado. Alimenta el indicador P.34.F.03.",
+  "notes": [
+    "Biosanitario: residuos del botiquín.",
+    "Especiales: acondicionamiento secundario, escombros, gran volumen y madera.",
+    "Químicos líquidos: aceites, ácidos, ACPM, aerosoles, disolventes y pinturas.",
+    "RAEE: aparatos eléctricos y electrónicos, baterías, bombillos, lámparas fluorescentes y pilas."
+  ],
+  "scales": {},
+  "header": [
+    {
+      "key": "sede",
+      "label": "Sede",
+      "type": "site",
+      "required": true
+    },
+    {
+      "key": "verificado_por",
+      "label": "Verificado por / cargo",
+      "type": "text",
+      "required": true
+    }
+  ],
+  "sections": [
+    {
+      "key": "residuos",
+      "title": "Residuos",
+      "kind": "table",
+      "row_label": "Residuo",
+      "min_rows": 1,
+      "max_rows": 60,
+      "columns": [
+        {
+          "key": "area",
+          "label": "Área de procedencia",
+          "type": "select",
+          "required": true,
+          "options": [
+            "Recibo (R)",
+            "Almacenamiento (A)",
+            "Alistamiento (AL)",
+            "Despacho (D)",
+            "Cafetería (C)",
+            "Oficina (O)",
+            "Áreas externas (AE)"
+          ]
+        },
+        {
+          "key": "residuo",
+          "label": "Residuo",
+          "type": "select",
+          "required": true,
+          "options": [
+            "Residuos del botiquín (RB)",
+            "Acondicionamiento secundario (AS)",
+            "Escombros (ES)",
+            "Gran volumen (GV)",
+            "Madera (MA)",
+            "Aceites (ACE)",
+            "Ácidos (ACI)",
+            "ACPM",
+            "Aerosoles (AE)",
+            "Disolventes (DI)",
+            "Pinturas (PI)",
+            "Aparatos eléctricos y electrónicos (AEE)",
+            "Baterías (BA)",
+            "Bombillos ahorradores (BA)",
+            "Bombillos de mercurio (BM)",
+            "Bombillos incandescentes",
+            "Lámparas fluorescentes (LF)",
+            "Pilas (PI)"
+          ]
+        },
+        {
+          "key": "descripcion",
+          "label": "Descripción general (especificar)",
+          "type": "text",
+          "required": true
+        },
+        {
+          "key": "cantidad",
+          "label": "Cantidad",
+          "type": "number",
+          "required": false
+        },
+        {
+          "key": "peso_kg",
+          "label": "Peso (kg)",
+          "type": "number",
+          "required": true
+        },
+        {
+          "key": "realizado_por",
+          "label": "Realizado por (nombre, apellido)",
+          "type": "text",
+          "required": true
+        },
+        {
+          "key": "recoge_por",
+          "label": "Recoge (nombre, apellido)",
+          "type": "text",
+          "required": false
+        }
+      ]
+    }
+  ],
+  "subject": [
+    "sede"
+  ]
+}
