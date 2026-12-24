@@ -1,6 +1,6 @@
-# Formatos del SIG (SST)
+# Formatos del SIG (SST y Ambiental)
 
-Los formatos de inspección del procedimiento **P.26 Gestión de inspecciones** del SIG, que antes
+Los formatos del SIG de SST (procedimiento P.26) y de Ambiental (P.26, P.31 a P.35), que antes
 vivían en Excel, se diligencian en la intranet, sobre todo desde el celular. Cada inspección
 guarda el consecutivo del SIG del formato, su versión, quién la registró y cuándo. Una
 inspección se descarga escrita sobre su Excel original, y el histórico en Excel se carga a la
@@ -8,10 +8,13 @@ plataforma.
 
 - Área: **SST** (Seguridad y Salud en el Trabajo, slug `sst`). La migración `0114_sig_formats`
   la crea si no existe, con sus roles «Líder de área» (`*`) e «Inspector» (`formatos: manage`).
+- Área: **Ambiental** (slug `ambiental`). La crea la migración `0139_environmental_formats`, con los
+  mismos dos roles. Sus formatos solo se ven desde Ambiental (ver [Área de cada
+  formato](#área-de-cada-formato)).
 - API: `/api/v1/formats`.
 - Módulo: `app/modules/sig_formats`.
 
-## Formatos sembrados
+## Formatos de SST
 
 | Código | Slug | Menú | Versión | Cómo se registra |
 | --- | --- | --- | --- | --- |
@@ -30,6 +33,70 @@ del SIG (`P.26.F.01`) y su versión se muestran dentro de cada formato.
 F.04 y F.05 eran planillas de un periodo (semanas 1 a 5 del mes; siete días por dos turnos). En
 la plataforma cada pasada es un registro, que es lo ágil desde el celular. La carga del Excel
 histórico parte la planilla en esos registros.
+
+## Formatos de Ambiental
+
+| Código | Slug | Menú | Versión | Cómo se registra |
+| --- | --- | --- | --- | --- |
+| P.26.F.09 | `inspeccion-ambiental` | Inspecciones › Inspección ambiental | 01 (2026-07-16) | una por sede |
+| P.31.F.01 | `cloro-residual` | Agua › Cloro residual | 01 (2024-06-10) | una por día y sede: una fila por punto de toma |
+| P.32.F.01 | `limpieza-desinfeccion` | Limpieza y desinfección › Limpieza general | 02 (2025-08-26) | una por **día** y sede |
+| P.32.F.02 | `estado-banos` | Limpieza y desinfección › Estado de baños | 02 (2025-08-26) | una por día y sede: una fila por baño |
+| P.33.F.01 | `control-plagas` | Control de plagas › Control de plagas | 02 (2025-08-08) | una por revisión (mínimo semanal) y sede |
+| P.34.F.01 | `residuos-no-peligrosos` | Residuos › Residuos no peligrosos | 02 (2025-08-25) | una por día y sede: una fila por residuo pesado |
+| P.34.F.02 | `residuos-peligrosos` | Residuos › Residuos peligrosos | 02 (2025-08-25) | una por día y sede: una fila por residuo pesado |
+| P.34.F.03 | `indicador-residuos` | Residuos › Indicador de residuos | 01 (2025-08-25) | **no se diligencia**: se calcula con los dos anteriores |
+| P.35.F.02 | `estibas-canastillas` | Limpieza y desinfección › Estibas y canastillas | 02 (2026-01-22) | una por día y sede: una fila por lote |
+
+- P.32.F.02: «cumple parcial» cuenta como hallazgo.
+- P.26.F.09: los aspectos escritos en negativo («Se evidencia fugas…») conservan su texto y llevan
+  una ayuda (`hint`) que dice qué es cumplir.
+- La hoja del P.26.F.09 se llama «P.26.F.13» dentro del archivo del SIG; el código impreso es
+  P.26.F.09 y es el que se usa.
+
+## Área de cada formato
+
+`sig_formats.area_slug` dice de qué área es cada formato: su menú y su gestor documental.
+`is_exclusive` dice si solo se ve desde ahí.
+
+- **Exclusivos** (Ambiental): se necesita `formatos` o `gestion-formatos` en Ambiental.
+- **No exclusivos** (SST): también los ve y registra un área sin formatos propios donde se encienda
+  `formatos` (los operadores del montacargas en Logística). Desde Ambiental no se ven.
+- Quien administra la plataforma los ve todos. Con `?area=` el menú, los permisos y la lista
+  general quedan solo con los de esa área; **la UI siempre lo envía**, para no mezclar los menús.
+
+## Indicador P.34.F.03
+
+Cada residuo pesado en el P.34.F.01 o el P.34.F.02 suma sus kg a su fecha, sede y área de
+procedencia. No hay una tabla del indicador: se calcula al consultarlo, así que un aforo nuevo o
+anulado lo cambia de inmediato. Las reglas están en `domain/indicator.py`:
+
+| Columna del Excel | De dónde sale |
+| --- | --- |
+| Total Residuos Aprovechables | F.01 clasificado AP |
+| Total Residuos No Aprovechables | F.01 clasificado NA, C/T y OA (los orgánicos, como la hoja V1) |
+| Total Peligrosos | F.02 biosanitarios (botiquín) |
+| Total Especiales / Químicos Líquidos | F.02 especiales (AS, ES, GV, MA) y químicos (ACE, ACI, ACPM, AE, DI, PI) |
+| Total RAEE | F.02 AEE, baterías, bombillos, lámparas y pilas |
+
+| Indicador | Cálculo sobre el total generado |
+| --- | --- |
+| Incineración | biosanitarios |
+| Aprovechable (reciclaje) | aprovechables |
+| Relleno sanitario | no aprovechables, con los orgánicos |
+| Otro sistema | RAEE |
+| `sin_indicador_pct` | especiales y químicos líquidos: la hoja no los lleva a ningún indicador |
+
+Decisiones del 2026-12-24: los orgánicos y los especiales se quedan como en la hoja V1, y el
+indicador de un mes, una sede o un año se calcula **sobre los kg totales**. La hoja promediaba los
+porcentajes de cada día, así que puede diferir de lo reportado antes.
+
+El Excel sale sobre la hoja original con sus fórmulas, una fila por fecha, sede y área. La hoja
+tiene 366 filas: si no caben, junta las áreas de cada día y sede, y si aún no caben pide filtrar por
+sede o por un periodo más corto (422). El encabezado (coordinador, dirección, teléfono) queda vacío.
+
+`unclassified_kg` son los kg de históricos cuyo residuo no se pudo leer (la hoja del F.02 repite BA y
+PI). No suman en ninguna cifra: se corrige anulando y registrando de nuevo.
 
 ## Definición de un formato
 
@@ -68,7 +135,7 @@ conserva la versión con la que se llenó.
 ```
 
 - Tipos de campo: `text` (500), `textarea` (4000), `date` (`AAAA-MM-DD`), `month` (`AAAA-MM`),
-  `number`, `select` (`options`), `site` (la sede, del catálogo de sedes, `GET /formats/sites`)
+  `time` (`HH:MM`), `number` (`min` si tiene mínimo), `select` (`options`), `site` (la sede, del catálogo de sedes, `GET /formats/sites`)
   y `choice` (una escala).
 - `checklist`: ítems fijos que se responden con la escala de la sección. Un ítem con
   `"type": "number"` pide un número (el horómetro del F.05). `item_fields` son campos extra por
@@ -109,15 +176,17 @@ responde `false` en vez de 403.
 
 | Método y ruta | Quién | Qué |
 | --- | --- | --- |
-| `GET /formats/permissions` | cualquiera | `{can_read, can_register, can_manage}` |
-| `GET /formats` | read | el menú: formatos activos con versión vigente, `inspections`, `last_inspected_on`, `can_import` |
+| `GET /formats/permissions?area=` | cualquiera | `{can_read, can_register, can_manage}`, en general o en un área |
+| `GET /formats?area=` | read | el menú: formatos activos con versión vigente, `area_slug`, `is_exclusive`, `kind` (`inspeccion`, `indicador`), `inspections`, `last_inspected_on`, `can_import` |
 | `GET /formats/sites` | read | sedes activas para el campo `site` |
-| `GET /formats/{slug}` | read | el formato (slug o código) con `definition` vigente y `versions` |
+| `GET /formats/{slug}` | read | el formato (slug o código) con `definition` vigente, `versions` y lo que puede quien consulta (`can_register`, `can_manage`) |
+| `GET /formats/{slug}/indicator?date_from=&date_to=&site=` | read | el indicador: `totals`, `months`, `sites`, `rows`, `sources`, `unclassified_kg`. Sin fechas, el año en curso |
+| `GET /formats/{slug}/indicator/workbook` | read | el indicador sobre su Excel original, con los mismos filtros |
 | `GET /formats/{slug}/template?version=` | read | el Excel original vacío (`.xlsx`) |
 | `PUT /formats/{slug}/template?version=` | gestión | guarda el Excel original de la versión en el gestor documental (multipart `file`) |
 | `GET /formats/{slug}/inspections` | read | inspecciones del formato. Filtros: `date_from`, `date_to`, `site`, `q`, `source` (`app`, `importacion`), `include_void`, `only_with_findings`, `page`, `size` |
 | `POST /formats/{slug}/inspections` | registrar | registra con la versión vigente → 201 con el consecutivo |
-| `GET /formats/inspections` | read | inspecciones de todos los formatos, con los mismos filtros |
+| `GET /formats/inspections?area=` | read | inspecciones de todos los formatos que ve quien consulta, con los mismos filtros |
 | `GET /formats/inspections/{id}` | read | la inspección con `header`, `sections`, `file_list`, `format`, la `definition` de **su** versión y `can_attach` |
 | `GET /formats/inspections/{id}/workbook` | read | la inspección escrita sobre su Excel original |
 | `POST /formats/inspections/{id}/void` | gestión | anula con `{reason}` |
@@ -135,7 +204,7 @@ responde `false` en vez de 403.
   inspección anulada se sigue viendo con `include_void`, pero no cuenta en las cifras.
 - **Consecutivo por formato**: `P.26.F.07-00012`, asignado al guardar. En una carga histórica,
   la fecha más antigua toma el número más bajo.
-- **Gestor documental**: todo archivo queda en el área SST (`SIG_FORMATS_AREA_SLUG`), en una
+- **Gestor documental**: todo archivo queda en el área del formato (SST o Ambiental), en una
   carpeta por formato («P.26.F.01 Inspección extintores») que se crea la primera vez, con las
   etiquetas del código, el consecutivo, «formato original» o «histórico». Quien registra desde
   otra área no necesita ser miembro de SST para adjuntar.
@@ -156,6 +225,15 @@ con una fila de más o una etiqueta movida, también se lee.
   la última que lo calificó.
 - F.05: una inspección por día y turno con respuestas. La fecha sale de «Semana de» y la
   columna del día. «APLICA: NO» marca el ítem como NA.
+- P.31.F.01, P.32.F.02, P.34.F.01, P.34.F.02 y P.35.F.02: una inspección por fecha de sus filas. Una
+  fila sin fecha toma la de arriba o la del encabezado.
+- P.32.F.01 y P.33.F.01: una por día con respuestas. La semana sale de «SEMANA DEL MES DE»
+  («6 al 12 de octubre de 2025») y, en plagas, del mes y el año; la «SEMANA 1» es la que contiene
+  el día 1.
+- En una planilla semanal sin fecha, `fallback_date` es el **primer día de su semana** y cada día se
+  cuenta desde ahí.
+- Las casillas con sigla impresa (AP, LE…) se leen si llevan una marca escrita («AP X»). Un
+  círculo o un color no se pueden leer; en el F.01, sin marca, el residuo dice su clasificación.
 - Marcas: una X, «SI», «1» o similar marca una casilla. `B`, `M`, `NC`, `NA`, `N/A`, `0` y `1`
   se convierten a la escala.
 - Lo que falte en el archivo no se exige: se carga lo que tiene, y los tipos sí se validan. Una

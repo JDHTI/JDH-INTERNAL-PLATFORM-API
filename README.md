@@ -55,8 +55,10 @@ Si alguno de los puertos publicados ya está ocupado, cambia los valores
   mejora, alimentadas desde los casos PQRSF) están en
   [`docs/action-plans.md`](docs/action-plans.md).
 - Los formatos del SIG de SST (P.26: inspecciones de extintores, botiquín, EPP, instalaciones,
-  montacargas, seguridad general y techos) viven en `/api/v1/formats`: se diligencian desde el
-  celular, se exportan sobre su Excel original y cargan su histórico desde Excel. Ver
+  montacargas, seguridad general y techos) y de Ambiental (P.26.F.09 y P.31 a P.35: cloro, limpieza,
+  plagas, residuos y estibas) viven en `/api/v1/formats`: se diligencian desde el celular, se
+  exportan sobre su Excel original y cargan su histórico desde Excel. Los aforos de residuos
+  alimentan solos el indicador P.34.F.03. Ver
   [`docs/formatos.md`](docs/formatos.md).
 - Las rutas de formación viven en `/api/v1/training` (lo que sigue cada persona: la inducción
   general del SIG y la ruta de su área por rol, con asistencia y evaluaciones) y en
