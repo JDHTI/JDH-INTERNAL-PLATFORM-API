@@ -8,6 +8,7 @@ baños, cloro) give one inspection per date; the weekly and monthly ones, one pe
 from __future__ import annotations
 
 import re
+from calendar import monthrange
 from collections.abc import Iterable
 from dataclasses import dataclass
 from datetime import date, datetime, time, timedelta
@@ -417,6 +418,103 @@ def _write_bathrooms(ws: Worksheet, definition: Definition, inspection: Inspecti
 
 ENVIRONMENTAL_BINDINGS["P.32.F.02"] = Binding(
     "P.32.F.02", "LIMPIEZA Y DESINFECCIÓN, ESTADO DE BAÑOS", _read_bathrooms, _write_bathrooms
+)
+
+# P.33.F.01 Control preventivo de plagas (a month: five weeks of seven days) ---------------------
+
+_PESTS_MONTH = Label("MES DE", "A6")
+_PESTS_YEAR = Label("DEL AÑO", "F6")
+_PESTS_SITE = Label("SEDE", "J6")
+_PESTS_VERIFIED = Label("VERIFICADO POR/ CARGO", "A8")
+_PESTS_DATE = Label("FECHA", "J8")
+_PESTS_GRADED = Label("CALIFICADO POR/ CARGO", "A10")
+_PESTS_SCORE = Label("PORCENTAJE OBTENIDO", "J10")
+_PESTS_STOPS = ("DEL AÑO", "SEDE", "FECHA", "PORCENTAJE")
+# First item row of each week.
+_PESTS_WEEKS = (15, 24, 33, 42, 51)
+# «CUMPLIMIENTO» of each week.
+_PESTS_COMPLIANCE = (23, 32, 41, 50, 58)
+_PESTS_FIELDS = {"observacion": "J", "accion_mejora": "K"}
+
+
+def _first_monday(month: date) -> date:
+    """The Monday of the week that holds day 1: where the sheet's «SEMANA 1» starts."""
+
+    first = month.replace(day=1)
+    return first - timedelta(days=first.weekday())
+
+
+def _pest_rows(definition: Definition, week: int) -> dict[str, dict[str, int]]:
+    section = wb.checklist_section(definition, "control")
+    return {"control": {item.key: _PESTS_WEEKS[week] + i for i, item in enumerate(section.items)}}
+
+
+def _read_pests(ws: Worksheet, definition: Definition) -> list[ParsedInspection]:
+    year = wb.number(wb.read_label(ws, _PESTS_YEAR, _PESTS_STOPS))
+    month = wb.month_start(
+        wb.parse_month(wb.read_label(ws, _PESTS_MONTH, _PESTS_STOPS), int(year) if year else None)
+    )
+    verified = wb.text(wb.read_label(ws, _PESTS_VERIFIED, _PESTS_STOPS))
+    graded = wb.text(wb.read_label(ws, _PESTS_GRADED, _PESTS_STOPS))
+    site = wb.text(wb.read_label(ws, _PESTS_SITE))
+    parsed = []
+    for week in range(len(_PESTS_WEEKS)):
+        by_day = wb.spread(
+            ws,
+            definition,
+            _pest_rows(definition, week),
+            _DAY_COLUMNS,
+            "bien_mal",
+            {"control": _PESTS_FIELDS},
+            lambda raw: wb.choice(definition, "bien_mal", raw),
+        )
+        for day, answers in sorted(by_day.items()):
+            inspected_on = None
+            if month:
+                last = month.replace(day=monthrange(month.year, month.month)[1])
+                inspected_on = _first_monday(month) + timedelta(days=7 * week + day)
+                # A mark on a day outside the month is of its nearest day.
+                inspected_on = min(max(inspected_on, month), last)
+            parsed.append(
+                ParsedInspection(
+                    sheet=ws.title,
+                    label=f"{ws.title} · semana {week + 1} {_DAYS[day]}",
+                    inspected_on=inspected_on,
+                    inspector_name=verified or graded,
+                    header={"sede": site, "verificado_por": verified, "calificado_por": graded},
+                    sections=answers,
+                    day_offset=7 * week + day,
+                )
+            )
+    return parsed
+
+
+def _write_pests(ws: Worksheet, definition: Definition, inspection: Inspection) -> None:
+    header, day = inspection.header, inspection.inspected_on
+    wb.write_label(ws, _PESTS_MONTH, wb.month_name(f"{day:%Y-%m}", year=False))
+    wb.write_label(ws, _PESTS_YEAR, day.year)
+    wb.write_label(ws, _PESTS_SITE, header.get("sede"))
+    wb.write_label(ws, _PESTS_VERIFIED, header.get("verificado_por"))
+    wb.write_label(ws, _PESTS_DATE, day)
+    wb.write_label(ws, _PESTS_GRADED, header.get("calificado_por"))
+    wb.write_label(ws, _PESTS_SCORE, wb.percentage(inspection))
+    week = (day - _first_monday(day)).days // 7
+    column = _DAY_COLUMNS[day.weekday()]
+    if week >= len(_PESTS_WEEKS):
+        # The sheet has five weeks: the last days of a month that spans six go on the fifth.
+        week = len(_PESTS_WEEKS) - 1
+    answers = inspection.sections.get("control", {})
+    for key, row in _pest_rows(definition, week)["control"].items():
+        entry = answers.get(key, {})
+        if "value" in entry:
+            wb.put(ws, row, column, int(entry["value"]))
+        for field_key, field_column in _PESTS_FIELDS.items():
+            wb.put(ws, row, field_column, entry.get(field_key))
+    wb.put(ws, _PESTS_COMPLIANCE[week], "C", wb.percentage(inspection))
+
+
+ENVIRONMENTAL_BINDINGS["P.33.F.01"] = Binding(
+    "P.33.F.01", "CONTROL PREVENTIVO DE PLAGAS", _read_pests, _write_pests
 )
 
 

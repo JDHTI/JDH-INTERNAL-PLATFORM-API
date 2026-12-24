@@ -186,3 +186,15 @@ def test_a_bathroom_that_partly_complies_is_a_finding() -> None:
         {"hora": "07:00", "nivel": "2", "sanitario": "1", "lavamanos": "2", "gel": "0"}
     ]
     assert (checked.stats.ok, checked.stats.bad) == (1, 2)
+
+
+def test_the_weeks_of_the_pest_sheet_are_those_of_the_calendar() -> None:
+    # August 2025 starts on a Friday: Monday of week 2 is the 4th.
+    friday, monday = _read(
+        "P.33.F.01", "02", {"B6": "Agosto", "H6": 2025, "G15": 1, "C24": 0, "J24": "Rota"}
+    )
+    assert (friday.inspected_on, monday.inspected_on) == (date(2025, 8, 1), date(2025, 8, 4))
+    assert monday.sections["control"] == {"rejillas": {"value": "0", "observacion": "Rota"}}
+    # A mark on a day before the 1st is of the 1st.
+    (early,) = _read("P.33.F.01", "02", {"B6": "Agosto 2025", "C15": 1})
+    assert early.inspected_on == date(2025, 8, 1)

@@ -1,0 +1,109 @@
+{
+  "code": "P.33.F.01",
+  "version": "02",
+  "issued_on": "2025-08-08",
+  "title": "Control preventivo de plagas",
+  "instructions": "Un registro por revisión y sede, mínimo una por semana. Califica cada punto: 1 bien, 0 mal.",
+  "notes": [
+    "Se hace una revisión mínima semanal; si aparece algo adicional, se registra el día del evento.",
+    "1: cumple con el procedimiento operativo estandarizado. 0: no cumple."
+  ],
+  "scales": {
+    "bien_mal": [
+      {
+        "value": "1",
+        "label": "Bien",
+        "tone": "ok"
+      },
+      {
+        "value": "0",
+        "label": "Mal",
+        "tone": "bad"
+      }
+    ]
+  },
+  "header": [
+    {
+      "key": "sede",
+      "label": "Sede",
+      "type": "site",
+      "required": true
+    },
+    {
+      "key": "verificado_por",
+      "label": "Verificado por / cargo",
+      "type": "text",
+      "required": true
+    },
+    {
+      "key": "calificado_por",
+      "label": "Calificado por / cargo",
+      "type": "text",
+      "required": false
+    }
+  ],
+  "sections": [
+    {
+      "key": "control",
+      "title": "Control de plagas",
+      "kind": "checklist",
+      "scale": "bien_mal",
+      "answer_label": "Verificación",
+      "required": true,
+      "item_fields": [
+        {
+          "key": "observacion",
+          "label": "Observaciones",
+          "type": "text",
+          "required": false
+        },
+        {
+          "key": "accion_mejora",
+          "label": "Acción de mejora",
+          "type": "text",
+          "required": false
+        }
+      ],
+      "items": [
+        {
+          "key": "rejillas",
+          "number": "1",
+          "label": "Rejillas en sifones"
+        },
+        {
+          "key": "puertas",
+          "number": "2",
+          "label": "Puertas adecuadas para evitar el ingreso de roedores"
+        },
+        {
+          "key": "ventanales",
+          "number": "3",
+          "label": "Revisión de posibles ingresos por ventanales"
+        },
+        {
+          "key": "estaciones",
+          "number": "4",
+          "label": "Revisión de estaciones (instaladas por el proveedor)"
+        },
+        {
+          "key": "recipientes",
+          "number": "5",
+          "label": "Recipientes para almacenamiento de residuos"
+        },
+        {
+          "key": "categorias",
+          "number": "6",
+          "label": "Inspección categorías (granos, pastas, harinas, arroz)"
+        },
+        {
+          "key": "aposamientos",
+          "number": "7",
+          "label": "Aposamientos de agua"
+        }
+      ]
+    }
+  ],
+  "subject": [
+    "sede"
+  ]
+}
