@@ -253,3 +253,19 @@ def test_the_repeated_abbreviations_of_hazardous_waste_need_the_description() ->
     assert rows[0]["residuo"] == "Pilas (PI)"
     assert "residuo" not in rows[1] and rows[1]["descripcion"] == "Residuo: PI. Caja"
     assert rows[2]["residuo"] == "Residuos del botiquín (RB)"
+
+
+def test_the_boxes_of_the_pallet_sheet() -> None:
+    (item,) = _read(
+        "P.35.F.02",
+        "02",
+        {"A11": datetime(2026, 2, 3), "C11": "LE X", "D11": "X", "C12": "CD 0", "M11": 40},
+    )
+    assert item.sections["lotes"] == [
+        {
+            "madera_logo": "C",
+            "madera_tamano": "C",
+            "madera_codificacion": "NC",
+            "cantidad": 40.0,
+        }
+    ]

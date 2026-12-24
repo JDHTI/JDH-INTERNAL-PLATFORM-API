@@ -725,5 +725,93 @@ ENVIRONMENTAL_BINDINGS["P.34.F.02"] = Binding(
     "P.34.F.02", "AFORO RESIDUOS PELIGROSOS", _read_hazardous, _write_hazardous
 )
 
+# P.35.F.02 Control limpieza de estibas y canastillas (each entry takes two rows) ----------------
+
+_PALLETS = _Dated(
+    site=Label("SEDE", "A6"),
+    verified=Label("VERIFICADO POR/ CARGO", "A8"),
+    date=Label("FECHA", "M8"),
+)
+_PALLET_ROWS = range(11, 31, 2)
+_PALLET_NOTES = Label("OBSERVACIONES", "A31", inline=True)
+# Field -> row of the entry, column and what the box prints.
+_PALLET_BOXES = {
+    "madera_logo": (0, "C", "LE"),
+    "madera_codificacion": (1, "C", "CD"),
+    "madera_tamano": (0, "D", "T"),
+    "madera_clavos": (1, "D", "LCT"),
+    "madera_listones": (0, "E", "LC"),
+    "madera_plagas": (1, "E", "LPPOH"),
+    "plastica_tamano": (0, "F", "T"),
+    "plastica_polvo": (1, "F", "LPTO"),
+    "plastica_rota": (0, "G", "VNRFPE"),
+    "limpieza_aspirar": (0, "H", "AS"),
+    "limpieza_trapear": (1, "H", "TS"),
+    "limpieza_inferior": (0, "I", "LAI"),
+    "limpieza_lateral": (1, "I", "LAL"),
+    "sanitizacion_superficie": (0, "J", "CS"),
+    "sanitizacion_inferior": (1, "J", "CAI"),
+    "sanitizacion_lateral": (0, "K", "CAL"),
+    "sanitizacion_enjuague": (1, "K", "EA"),
+    "sanitizacion_secado": (0, "L", "SP"),
+    "sanitizacion_desinfectante": (1, "L", "AD"),
+}
+
+
+def _pallet_answer(definition: Definition, value: Any, code: str) -> str | None:
+    mark = _mark_after(value, code)
+    if mark is None:
+        return None
+    if mark in ("0", "no"):
+        return "NC"
+    return wb.choice(definition, "c_nc_na", mark) or ("C" if wb.marked(mark) else None)
+
+
+def _read_pallets(ws: Worksheet, definition: Definition) -> list[ParsedInspection]:
+    areas = _options(definition, "lotes", "area")
+    rows = []
+    for top in _PALLET_ROWS:
+
+        def cell(column: str, top: int = top) -> Any:
+            """An entry's value, on either of its two rows."""
+
+            value = wb.value_at(ws, top, column)
+            return wb.value_at(ws, top + 1, column) if wb.blank(value) else value
+
+        entry: dict[str, Any] = {
+            key: _pallet_answer(definition, wb.value_at(ws, top + offset, column), code)
+            for key, (offset, column, code) in _PALLET_BOXES.items()
+        }
+        entry |= {
+            "area": next(iter(_matching(areas, cell("B"))), None),
+            "cantidad": wb.number(cell("M")),
+            "realizado_por": wb.text(cell("N")),
+            "observacion": wb.text(cell("O")),
+        }
+        if any(value is not None for value in entry.values()):
+            rows.append((wb.parse_date(cell("A")), entry))
+    return _by_date(ws, _PALLETS, "lotes", rows, wb.text(wb.read_label(ws, _PALLET_NOTES)))
+
+
+def _write_pallets(ws: Worksheet, definition: Definition, inspection: Inspection) -> None:
+    _write_dated(ws, _PALLETS, inspection)
+    wb.write_label(ws, _PALLET_NOTES, inspection.observations)
+    entries = inspection.sections.get("lotes", [])
+    for top, entry in zip(_PALLET_ROWS, entries, strict=False):
+        wb.put(ws, top, "A", inspection.inspected_on)
+        wb.put(ws, top, "B", entry.get("area"))
+        for key, (offset, column, code) in _PALLET_BOXES.items():
+            if entry.get(key):
+                wb.put(ws, top + offset, column, f"{code}: {entry[key]}")
+        wb.put(ws, top, "M", entry.get("cantidad"))
+        wb.put(ws, top, "N", entry.get("realizado_por"))
+        wb.put(ws, top, "O", entry.get("observacion"))
+    wb.overflow(ws, definition, "lotes", entries[len(_PALLET_ROWS) :])
+
+
+ENVIRONMENTAL_BINDINGS["P.35.F.02"] = Binding(
+    "P.35.F.02", "CONTROL LIMPIEZA DE ESTIBAS", _read_pallets, _write_pallets
+)
+
 
 __all__ = ["ENVIRONMENTAL_BINDINGS"]
