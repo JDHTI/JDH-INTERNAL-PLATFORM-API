@@ -22,6 +22,8 @@ BI_DOCUMENTS = {
     "maestro-vendedores",
     "maestros",
     "ventas-margenes",
+    "delegacion-clientes",
+    "resumen-360",
 }
 
 
