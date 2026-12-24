@@ -198,3 +198,36 @@ def test_the_weeks_of_the_pest_sheet_are_those_of_the_calendar() -> None:
     # A mark on a day before the 1st is of the 1st.
     (early,) = _read("P.33.F.01", "02", {"B6": "Agosto 2025", "C15": 1})
     assert early.inspected_on == date(2025, 8, 1)
+
+
+def test_a_waste_sheet_reads_its_abbreviations_and_ticked_boxes() -> None:
+    (item,) = _read(
+        "P.34.F.01",
+        "02",
+        {
+            "A11": datetime(2025, 9, 2),
+            "B11": "A",
+            "C11": "C",
+            "F11": 12.5,
+            "D11": "AP X",
+            # Nothing ticked: the residue tells the classification.
+            "B13": "Cafetería",
+            "C13": "NA",
+            "F13": "3,2 kg",
+            "C15": "T",
+            "F15": 1,
+        },
+    )
+    rows = item.sections["residuos"]
+    assert [row["residuo"] for row in rows] == [
+        "Cartón (C)",
+        "No aprovechable (NA)",
+        "Tóner (T)",
+    ]
+    assert [row["clasificacion"] for row in rows] == [
+        "Aprovechable (AP)",
+        "No aprovechable (NA)",
+        "Cartucho / tóner (C/T)",
+    ]
+    assert [row["peso_kg"] for row in rows] == [12.5, 3.2, 1.0]
+    assert rows[0]["area"] == "Almacenamiento (A)" and rows[1]["area"] == "Cafetería (C)"

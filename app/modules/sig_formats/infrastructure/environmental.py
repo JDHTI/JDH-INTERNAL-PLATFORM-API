@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import re
 from calendar import monthrange
-from collections.abc import Iterable
+from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 from datetime import date, datetime, time, timedelta
 from typing import Any
@@ -515,6 +515,142 @@ def _write_pests(ws: Worksheet, definition: Definition, inspection: Inspection) 
 
 ENVIRONMENTAL_BINDINGS["P.33.F.01"] = Binding(
     "P.33.F.01", "CONTROL PREVENTIVO DE PLAGAS", _read_pests, _write_pests
+)
+
+# Options printed with an abbreviation -----------------------------------------------------------
+
+
+def _option_code(option: str) -> str:
+    found = re.search(r"\(([^)]+)\)\s*$", option)
+    return re.sub(r"[^a-z]", "", wb.norm(found.group(1))) if found else ""
+
+
+def _options(definition: Definition, section: str, key: str) -> tuple[str, ...]:
+    columns = wb.checklist_section(definition, section).columns
+    return next(spec.options for spec in columns if spec.key == key)
+
+
+def _matching(options: Sequence[str], value: Any) -> list[str]:
+    """The options a cell may mean: by its text («Cartón»), or by its abbreviation («C»)."""
+
+    if wb.blank(value):
+        return []
+    raw = wb.norm(value)
+    for option in options:
+        if raw in (wb.norm(option), wb.norm(option.split("(")[0])):
+            return [option]
+    code = re.sub(r"[^a-z]", "", raw)
+    by_code = [option for option in options if code and _option_code(option) == code]
+    if by_code:
+        return by_code
+    best = max(options, key=lambda option: wb.similar(option.split("(")[0], raw))
+    return [best] if wb.similar(best.split("(")[0], raw) >= 0.8 else []
+
+
+def _mark_after(value: Any, code: str) -> str | None:
+    """What someone wrote on a box that is printed with ``code`` («AP X» → ``x``)."""
+
+    if wb.blank(value):
+        return None
+    folded = re.sub(r"[^a-z0-9]", "", wb.norm(re.sub("[✓✔√☑]", "x", str(value))))
+    printed = re.sub(r"[^a-z0-9]", "", wb.norm(code))
+    return folded.removeprefix(printed) or None
+
+
+# P.34.F.01 Aforo residuos no peligrosos (each entry takes two rows) -----------------------------
+
+_WASTE = _Dated(
+    site=Label("SEDE", "A6"),
+    verified=Label("VERIFICADO POR/ CARGO", "A8"),
+    date=Label("FECHA", "H8"),
+)
+_WASTE_ROWS = range(11, 33, 2)
+# Classification -> row of the entry, column and what the box prints.
+_WASTE_BOXES = {
+    "Aprovechable (AP)": (0, "D", "AP"),
+    "Orgánico aprovechable (OA)": (0, "E", "OA"),
+    "No aprovechable (NA)": (1, "D", "NA"),
+    "Cartucho / tóner (C/T)": (1, "E", "C/T"),
+}
+# When no box is ticked the residue says its classification.
+_WASTE_BY_RESIDUE = {
+    "Orgánicos (biodegradables)": "Orgánico aprovechable (OA)",
+    "No aprovechable (NA)": "No aprovechable (NA)",
+    "Escombros (ES)": "No aprovechable (NA)",
+    "Tóner (T)": "Cartucho / tóner (C/T)",
+    "Cartucho (CA)": "Cartucho / tóner (C/T)",
+}
+
+
+def _read_waste(ws: Worksheet, definition: Definition) -> list[ParsedInspection]:
+    areas = _options(definition, "residuos", "area")
+    residues = _options(definition, "residuos", "residuo")
+    rows = []
+    for top in _WASTE_ROWS:
+        ticked = [
+            name
+            for name, (offset, column, code) in _WASTE_BOXES.items()
+            if _mark_after(wb.value_at(ws, top + offset, column), code) not in (None, "0", "no")
+        ]
+        entries = []
+        # Some sheets were filled on every row, without leaving the two of the boxes together.
+        for row in (top, top + 1):
+            weight = wb.number(wb.value_at(ws, row, "F"))
+            raw = wb.value_at(ws, row, "C")
+            if weight is None and wb.blank(raw):
+                continue
+            residue = next(iter(_matching(residues, raw)), None)
+            note = wb.text(wb.value_at(ws, row, "J"))
+            if residue is None and wb.text(raw):
+                note = " ".join(filter(None, [f"Residuo: {wb.text(raw)}", note]))
+            entries.append(
+                (
+                    wb.parse_date(wb.value_at(ws, row, "A")),
+                    {
+                        "area": next(iter(_matching(areas, wb.value_at(ws, row, "B"))), None),
+                        "residuo": residue,
+                        "peso_kg": weight,
+                        "unidades": wb.number(wb.value_at(ws, row, "G")),
+                        "realizado_por": wb.text(wb.value_at(ws, row, "H")),
+                        "recoge_por": wb.text(wb.value_at(ws, row, "I")),
+                        "observacion": note,
+                    },
+                )
+            )
+        for _, entry in entries:
+            if len(entries) == 1 and len(ticked) == 1:
+                entry["clasificacion"] = ticked[0]
+            elif entry["residuo"]:
+                entry["clasificacion"] = _WASTE_BY_RESIDUE.get(
+                    entry["residuo"], "Aprovechable (AP)"
+                )
+        rows.extend(entries)
+    return _by_date(ws, _WASTE, "residuos", rows)
+
+
+def _write_waste(ws: Worksheet, definition: Definition, inspection: Inspection) -> None:
+    _write_dated(ws, _WASTE, inspection)
+    entries = inspection.sections.get("residuos", [])
+    for top, entry in zip(_WASTE_ROWS, entries, strict=False):
+        wb.put(ws, top, "A", inspection.inspected_on)
+        for key, column in (
+            ("area", "B"),
+            ("residuo", "C"),
+            ("peso_kg", "F"),
+            ("unidades", "G"),
+            ("realizado_por", "H"),
+            ("recoge_por", "I"),
+            ("observacion", "J"),
+        ):
+            wb.put(ws, top, column, entry.get(key))
+        if entry.get("clasificacion") in _WASTE_BOXES:
+            offset, column, code = _WASTE_BOXES[entry["clasificacion"]]
+            wb.put(ws, top + offset, column, f"{code}: X")
+    wb.overflow(ws, definition, "residuos", entries[len(_WASTE_ROWS) :])
+
+
+ENVIRONMENTAL_BINDINGS["P.34.F.01"] = Binding(
+    "P.34.F.01", "AFORO RESIDUOS NO PELIGROSOS", _read_waste, _write_waste
 )
 
 
