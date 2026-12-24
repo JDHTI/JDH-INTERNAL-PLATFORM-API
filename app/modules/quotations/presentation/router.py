@@ -465,6 +465,8 @@ class ConfirmRequest(BaseModel):
     list_action: ListAction | None = None
     new_list_name: str | None = Field(default=None, max_length=40)
     activation_date: date | None = None
+    # The list to update when the customer's branches carry several (422 ``elige_lista``).
+    price_list_id: str | None = Field(default=None, max_length=3)
 
 
 class ReturnRequest(BaseModel):
@@ -2260,8 +2262,8 @@ async def assign_customer(
     """A temporary customer's quotation, in ``borrador`` or ``en_correccion``, takes the
     customer from the customer master: its list, channel, seller and list action, and its
     lines are priced again for it (prices, quantities, local products and a center chosen by
-    hand stay; no sales are read). It is no longer temporary. 422 ``elige_sucursal`` (with
-    ``branches``) when the branches differ: send ``customer_branch_id``. 404 if the customer
+    hand stay; no sales are read). It is no longer temporary. Without
+    ``customer_branch_id`` the whole NIT is quoted with its highest channel. 404 if the customer
     does not exist; 403 outside the caller's portfolio."""
 
     return await _respond(
@@ -2379,7 +2381,9 @@ async def confirm_quotation(
     """Ask to take the quotation to a price list: a customer quotation from ``aceptada``, a
     list update from ``borrador``. The only step that goes to validation. It needs one
     priced active line (the rule does not block;
-    the validator sees what breaks it). ``actualizacion`` writes to the customer's list;
+    the validator sees what breaks it). ``actualizacion`` writes to the customer's list (when
+    its branches carry several, ``price_list_id`` says which; without it, 422 ``elige_lista``
+    with ``price_lists``);
     ``creacion`` creates a list whose code the validator gives (list 1 and temporary
     customers always go by creation). The quotation is ``pendiente_validacion``."""
 
@@ -2393,6 +2397,7 @@ async def confirm_quotation(
             list_action=body.list_action,
             new_list_name=body.new_list_name,
             activation_date=body.activation_date,
+            price_list_id=body.price_list_id,
         ),
     )
 

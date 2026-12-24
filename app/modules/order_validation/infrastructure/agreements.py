@@ -11,6 +11,7 @@ from app.infrastructure.database import Database
 from app.modules.commercial_masters.domain.margins import (
     MARGIN_FIELDS,
     branches_margin_field,
+    customer_margin_field,
     majority,
 )
 from app.modules.commercial_masters.infrastructure.groups import (
@@ -247,6 +248,22 @@ class SqlAlchemyAgreementSource:
         if not rows:
             return None
         return customer_scope(nit, rows, branch_id=branch_id)
+
+    async def branch_margins(self, nit: str) -> dict[str, str]:
+        """The margin list of each branch of a client, by branch id: a quotation of the whole
+        NIT takes the highest one (2026-12-24)."""
+
+        async with self.database.session_factory() as session:
+            rows = (
+                await session.execute(select(*_SCOPE_COLUMNS).where(CustomerModel.nit == nit))
+            ).all()
+        return {
+            row.branch_id: customer_margin_field(
+                row.channel, row.billing_center_code, row.sales_team_class
+            )
+            for row in rows
+            if row.branch_id
+        }
 
 
 _SCOPE_COLUMNS = (

@@ -52,6 +52,11 @@ class WarehouseSource(Protocol):
 
     async def price_list_customers(self, price_list_id: str) -> int | None: ...
 
+    async def highest_price_list(self, codes: Sequence[str]) -> str | None:
+        """The dearest of these lists over the products they share; ``None`` when they share
+        none (2026-12-24)."""
+        ...
+
     async def last_sales(
         self,
         nit: str,
@@ -197,6 +202,10 @@ class SupportSource(Protocol):
 
     async def branch_scope(self, nit: str, branch_id: str) -> CustomerScope | None:
         """One branch of the customer, for a quotation by branch (2026-11-24)."""
+        ...
+
+    async def branch_margins(self, nit: str) -> dict[str, str]:
+        """The margin list of each branch of the customer, by branch id (2026-12-24)."""
         ...
 
 

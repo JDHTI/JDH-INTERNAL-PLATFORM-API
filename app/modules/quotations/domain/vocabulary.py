@@ -218,6 +218,8 @@ WARNING_LABELS = {
     "sin_canal": "El cliente no tiene canal: se usa el margen Lista 1",
     "cliente_inactivo": "El cliente no tiene sucursales activas",
     "listas_distintas": "Las sucursales del cliente tienen listas de precios distintas",
+    "canales_distintos": "Las sucursales del cliente son de canales distintos: se usan la lista "
+    "y el margen del canal más alto; valida los precios antes de enviarla",
     "co_distintos": "Las sucursales del cliente facturan desde centros de operación distintos",
     "lista_compartida": "La lista de precios es compartida: un cambio afecta a otros clientes",
     "sin_lista": "El cliente no tiene lista de precios: se usa la lista 1",

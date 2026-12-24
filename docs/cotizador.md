@@ -39,10 +39,14 @@ las centraliza en `app/modules/quotations/domain/pricing.py`; si la skill cambia
 
 ## Cómo se arma una cotización
 
-1. **Cliente**: un NIT, con todas sus sucursales. Del DWH (`consumo.clientes`) se toman, por
-   mayoría entre las sucursales activas, el canal (`cod_canal`), la lista de precios SIESA
-   (`lista_precio_id`) y el vendedor. Si las sucursales no coinciden, la cotización lo advierte
-   (`listas_distintas`, `co_distintos`). Las referencias del histórico quedan atadas a la lista que
+1. **Cliente**: un NIT, con todas sus sucursales. Del DWH (`consumo.clientes`) se toman el canal
+   (`cod_canal`), la lista de precios SIESA (`lista_precio_id`) y el vendedor de las sucursales
+   activas del **canal más alto** (2026-12-24, `rules.leading_branches`): Food service, Market,
+   Masivo food, Mayoristas, según el margen de cada sucursal (`branch_margins`). Entre ellas
+   decide la mayoría; si tienen varias listas, la más alta sobre los productos que comparten
+   (`highest_price_list`). Las líneas usan el margen de ese canal. Nunca se rechaza por listas o
+   canales distintos (del 2026-12-04 al 2026-12-24 respondía 422 `elige_sucursal`): lo advierte
+   (`listas_distintas`, `canales_distintos`, `co_distintos`). Las referencias del histórico quedan atadas a la lista que
    el cliente tiene asignada.
    - **CO que factura** (`billing_center_code`, de `cod_co_factura`): si alguna sucursal activa
      factura desde un CO de la Costa (`004`), se toma el CO de la Costa más frecuente entre ellas
@@ -227,7 +231,8 @@ las centraliza en `app/modules/quotations/domain/pricing.py`; si la skill cambia
       Mayoristas.
    4. **Food service** (`margin_list`): cualquier otro canal, o sin cliente.
 
-   Con varias sucursales decide la mayoría de las activas. Si el producto no tiene margen Masivo
+   Con varias sucursales decide el canal más alto (ver el paso 1; en un grupo empresarial, la
+   mayoría). Si el producto no tiene margen Masivo
    food o Market, usa el de Food service. Si un apoyo aplica y trae su propio objetivo
    (`target_margin_pct`, `min_margin_pct` o `list_margin_pct`), manda el del apoyo.
 7. **Apoyo**: los apoyos activos (no anulados ni desactivados, sin el origen `Condiciones
@@ -710,9 +715,9 @@ Decimales en texto; márgenes y variación como fracción (`0.18` = 18 %).
 | `POST /quotations/{id}/send` | `{version}`: de `borrador` o `en_correccion` a `enviada` (el asesor ya mandó el PDF o el Excel). Guarda `sent_at`, `sent_by`, suma `send_count` y limpia la respuesta anterior. 422 si la oferta no tiene ninguna línea con precio o es una actualización de lista; 409 por versión o desde otro estado |
 | `POST /quotations/{id}/answer` | `{version, answer: aceptada \| rechazada, note?}` (nota hasta 1000): desde `enviada`, `aceptada` o `rechazada`. 409 desde otro estado |
 | `POST /quotations/{id}/correct` | `{version}`: solo de `rechazada` a `en_correccion`; 409 desde otro estado |
-| `POST /quotations/{id}/customer` | `{version, customer_nit, customer_branch_id?}`: una cotización de cliente temporal, en `borrador` o `en_correccion`, toma su cliente de SIESA (2026-12-10). Le pone la lista, el canal, el vendedor y la acción de lista del cliente, y vuelve a calcular las líneas como el refresco de una cotización vacía: trae la última venta de esas referencias si el cliente las compró en la ventana (2026-12-22), y conserva los precios, las cantidades, los productos locales y el CO elegido. Deja de ser temporal. Errores: 422 `elige_sucursal` (con `branches`) si las sucursales difieren; 404 si el cliente no existe; 403 fuera de la cartera; 422 si no es de cliente temporal; 409 por versión o si ya se envió |
+| `POST /quotations/{id}/customer` | `{version, customer_nit, customer_branch_id?}`: una cotización de cliente temporal, en `borrador` o `en_correccion`, toma su cliente de SIESA (2026-12-10). Le pone la lista, el canal, el vendedor y la acción de lista del cliente, y vuelve a calcular las líneas como el refresco de una cotización vacía: trae la última venta de esas referencias si el cliente las compró en la ventana (2026-12-22), y conserva los precios, las cantidades, los productos locales y el CO elegido. Deja de ser temporal. Errores: 404 si el cliente no existe; 403 fuera de la cartera; 422 si no es de cliente temporal; 409 por versión o si ya se envió |
 | `POST /quotations/{id}/finish` | `{version, note?}`: de `enviada`, `aceptada` o `rechazada` a `finalizada`. Desde `enviada` cierra `sin_respuesta` con la nota; desde las otras la nota da 422 (va con la respuesta). Después no cambia ni se borra (`DELETE` responde 409) |
-| `POST /quotations/{id}/confirm` | `{version, list_action?, new_list_name?, activation_date?}` → `pendiente_validacion`. Una cotización de cliente solo desde `aceptada` (409 desde otro estado); una actualización de lista, desde borrador. La regla no bloquea; 422 si no hay ninguna línea activa con precio nuevo, si la lista 1 o un cliente temporal se quiere actualizar, o la fecha es anterior a hoy. Ya no recibe `price_list_id` |
+| `POST /quotations/{id}/confirm` | `{version, list_action?, new_list_name?, activation_date?, price_list_id?}` → `pendiente_validacion`. Una cotización de cliente solo desde `aceptada` (409 desde otro estado); una actualización de lista, desde borrador. La regla no bloquea; 422 si no hay ninguna línea activa con precio nuevo, si la lista 1 o un cliente temporal se quiere actualizar, o la fecha es anterior a hoy. `price_list_id` es la lista que se actualiza cuando las sucursales del NIT tienen varias (2026-12-24): sin él, 422 `elige_lista` con `price_lists` (sin la lista 1); con una que no es de sus sucursales, 422. Queda en `export_price_list_id` y se borra si BI devuelve la cotización. No aplica por sucursal ni por grupo |
 | `POST /quotations/{id}/return` | `{version, note}` → `borrador`, o `aceptada` si el cliente la había aceptado. Quien valida debe escribir la nota |
 | `POST /quotations/{id}/validate` | `{version, price_list_id?, new_list_name?}` → `pendiente_carga`. Solo quien valida. Para `creacion`, `price_list_id` es obligatorio (1 a 3 letras o números, que no exista en SIESA); fija `export_price_list_id` |
 | `POST /quotations/{id}/uploaded` | `{version}`: de `pendiente_carga` a `cargada`, con `uploaded_by` y `uploaded_at`. Solo quien valida (403); 409 desde otro estado. Avisa a quien la creó o la envió (2026-12-23) |
@@ -781,6 +786,7 @@ Un producto solo para cotización trae `sku` `LOC-<n>`, `origin: local`, `descri
 apoyo, `variation_pct` y `compliance`.
 
 Avisos de la cotización (`warnings`): `sin_canal`, `cliente_inactivo`, `listas_distintas`,
+`canales_distintos`,
 `co_distintos`, `lista_compartida`, `sin_lista`, `sin_ventas`, `lista_general`.
 
 ## Configuración

@@ -89,16 +89,17 @@ async def test_a_branch_needs_the_nit_and_must_exist(service, advisor, branches)
         await service.create(advisor, NIT, 12, customer_branch_id="099")
 
 
-async def test_branches_on_different_lists_ask_for_the_branch(
+async def test_branches_on_different_lists_are_quoted_as_one(
     service, advisor, warehouse, branches
 ) -> None:
-    """2026-12-04: branches with different lists are not merged by majority any more."""
+    """2026-12-24: the whole NIT takes the highest list, it does not ask for a branch."""
 
-    with pytest.raises(InvalidInputError, match="elige la sucursal") as raised:
-        await service.create(advisor, NIT, 12)
+    warehouse.highest_list = "C10"
 
-    assert raised.value.extra == {"code": "elige_sucursal", "branches": ["001", "010"]}
-    assert not any(call[0] == "last_sales" for call in warehouse.calls)
+    detail = await service.create(advisor, NIT, 12)
+
+    assert detail.quotation.customer_branch_id is None
+    assert detail.quotation.price_list_id == "C10"
 
 
 async def test_the_most_specific_support_prices_the_line(

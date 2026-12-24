@@ -15,7 +15,7 @@ from dataclasses import replace
 
 import pytest
 
-from app.core.errors import ForbiddenError, InvalidInputError
+from app.core.errors import ForbiddenError
 from app.modules.quotations.domain import rules
 from app.modules.quotations.domain.entities import CustomerBranchOption, PriceListInfo
 from app.modules.salespeople.domain.entities import EVERYTHING, SalesScope
@@ -110,15 +110,6 @@ def test_a_restricted_person_gets_only_their_branches_never_the_company_ones() -
     assert rules.visible_branches(sevilla, ("0314",), INTERNAL) == []
 
 
-def test_only_a_different_list_or_channel_asks_for_the_branch() -> None:
-    same = _branches(HEROICA, ("001", "0469"), ("002", "0554"))
-    assert not rules.branches_differ(same)
-    assert rules.branches_differ([same[0], replace(same[1], price_list_id="96L")])
-    assert rules.branches_differ([same[0], replace(same[1], channel_code="0150")])
-    # Several centers keep their own rule (Nacional or the costliest center).
-    assert not rules.branches_differ([same[0], replace(same[1], billing_center_code="003")])
-
-
 # ------------------------------------------------------------------ quoting
 
 
@@ -210,13 +201,17 @@ async def test_a_refresh_keeps_the_creators_portfolio(
     assert [line.last_price for line in refreshed.lines] == [4100]
 
 
-async def test_branches_with_different_lists_are_chosen_not_merged(
+async def test_branches_with_different_lists_take_the_highest_one(
     service, sales, customers
 ) -> None:
-    with pytest.raises(InvalidInputError) as raised:
-        await service.create(ADMIN, HEROICA, 12)
+    """From 2026-12-04 a branch had to be picked; it is quoted since 2026-12-24."""
 
-    assert raised.value.extra == {"code": "elige_sucursal", "branches": ["001", "006"]}
+    customers.highest_list = "96L"
+
+    detail = await service.create(ADMIN, HEROICA, 12)
+
+    assert detail.quotation.price_list_id == "96L"
+    assert "listas_distintas" in detail.quotation.warnings
 
 
 # ------------------------------------------------------------------ list updates

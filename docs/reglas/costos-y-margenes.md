@@ -155,6 +155,10 @@ cuentas; sus reglas están en [Apoyos de proveedores](apoyos-proveedores.md).
 - **Excepciones:**
   - Con varias sucursales decide la mayoría de las activas (o de todas, si ninguna lo está):
     canal, C.O. y equipo del vendedor.
+  - Cotizador, NIT completo con sucursales de canales distintos: no decide la mayoría sino el
+    canal más alto, desde el 2026-12-24 (ver
+    [Cliente, sucursales y lista](cotizador.md#cotizador-cliente-y-sucursales)). El Validador de
+    pedidos y el Maestro de apoyos siguen con la mayoría.
   - Si el producto no tiene margen Masivo Food o Market, se usa su margen Food Service. Mayoristas
     nunca toma otro.
   - El C.O. 201 (Market Valledupar) no lleva margen Market.
