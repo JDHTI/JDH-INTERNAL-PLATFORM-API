@@ -71,6 +71,7 @@ from app.modules.salespeople.presentation.router import router as salespeople_ro
 from app.modules.service_level.presentation.router import router as service_level_router
 from app.modules.sig_formats.presentation.router import router as sig_formats_router
 from app.modules.sites.presentation.router import router as sites_router
+from app.modules.summary360.presentation.router import router as summary360_router
 from app.modules.supplier_service_level.presentation.router import (
     router as supplier_service_level_router,
 )
@@ -150,6 +151,7 @@ v1_router.include_router(
 v1_router.include_router(inventory_router, prefix="/inventory", tags=["inventory"])
 v1_router.include_router(purchases_router, prefix="/purchases", tags=["purchases"])
 v1_router.include_router(sales_router, prefix="/sales", tags=["sales"])
+v1_router.include_router(summary360_router, prefix="/summary360", tags=["summary360"])
 v1_router.include_router(
     commercial_budget_router, prefix="/commercial-budget", tags=["commercial-budget"]
 )

@@ -97,6 +97,7 @@ router = APIRouter(
                 "odc-pendientes",
                 "compras-ingresadas",
                 "ventas-margenes",
+                "resumen-360",
                 # «Cambios de precio» of the products master (Comercial, without costs).
                 "productos-cambios-precio",
             )

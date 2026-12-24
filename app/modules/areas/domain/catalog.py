@@ -422,6 +422,14 @@ MODULES: tuple[Module, ...] = (
         ("bi", "abastecimiento"),
         "Venta, venta a costo y margen bruto por día, mes o año, por C.O., bodega, grupo y canal",
     ),
+    # Resumen 360 (2026-12-24): stock, days, committed and net capital, payables, sales, pending
+    # orders and purchases on one page, below the area's overview; read only.
+    Module(
+        "resumen-360",
+        "Resumen 360",
+        ("bi", "abastecimiento"),
+        "Inventario, días, capital, cuentas por pagar, ventas, ODC y compras en una página",
+    ),
     # The month's settlement of the supplier supports (2026-11-24): BI only. ``read`` sees and
     # downloads it, ``manage`` recalculates and closes; the area's leader reopens.
     Module(

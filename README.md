@@ -141,6 +141,10 @@ Si alguno de los puertos publicados ya está ocupado, cambia los valores
   por día, mes o año, por C.O., bodega, grupo de producto, proveedor, canal o referencia, desde
   la copia diaria de la venta (tarea `sales-margins-sync`). Ver
   [`docs/ventas-margenes.md`](docs/ventas-margenes.md).
+- Resumen 360 (debajo de «Resumen del área») vive en `/api/v1/summary360`: inventario, días,
+  capital comprometido y neto, cuentas por pagar a proveedores, ventas, ODC y compras de un año o
+  mes en una página, con los márgenes y la gráfica de inventario contra venta a costo. Ver
+  [`docs/resumen-360.md`](docs/resumen-360.md).
 - El mapa comercial (Comercial → Mapa comercial) vive en `/api/v1/territory`: prospectos del
   archivo mensual sobre el mapa (PostGIS), zonas comerciales trazadas y rutas de visita por
   calles con openrouteservice; ver [`docs/mapa-comercial.md`](docs/mapa-comercial.md).
