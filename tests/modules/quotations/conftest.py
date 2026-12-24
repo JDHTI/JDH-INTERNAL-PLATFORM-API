@@ -166,6 +166,8 @@ class FakeWarehouse:
         ]
         self.warehouses_down = False
         self.list_customers = 28113
+        # The dearest of the lists asked (``None``: they share no product).
+        self.highest_list: str | None = None
         self.down = False
         self.calls: list[tuple] = []
         # Costs of one plan, by its main warehouse (``MDE1``), its chosen warehouses joined
@@ -231,6 +233,11 @@ class FakeWarehouse:
     async def price_list_customers(self, price_list_id):
         self._check()
         return self.list_customers
+
+    async def highest_price_list(self, codes):
+        self._check()
+        self.calls.append(("highest_price_list", tuple(codes)))
+        return self.highest_list
 
     def _scoped(self, key, seller_scope):
         """The sales of ``key``; with a seller scope, those stored as ``key|code`` for its

@@ -1271,7 +1271,6 @@ class QuotationService:
         seller_scope: tuple[str, ...] | None = None,
         branch_id: str | None = None,
         *,
-        choose: bool = False,
         ended: Mapping[str, date] | None = None,
     ) -> CustomerContext:
         """The customer as one (its branches merged), or one branch of it (``branch_id``,
@@ -1280,16 +1279,18 @@ class QuotationService:
         Segmentation by branch and seller (2026-12-04, Daniel): with ``seller_scope`` (a
         restricted person's codes) only their branches count, for the context, the sales and
         the supports, and a branch of another seller is refused. Without it, the branches of
-        the company's own accounts do not vote while a commercial one exists. ``choose`` (a
-        new quotation): branches with more than one list or channel are not merged by
-        majority, the person picks the branch (``elige_sucursal``); several billing centers
-        keep their own rule. A refresh keeps merging, so a draft made before never fails.
+        the company's own accounts do not vote while a commercial one exists.
+
+        Branches of several channels or lists never block the quotation (2026-12-24, Daniel;
+        from 2026-12-04 a branch had to be picked): the highest channel gives the list, the
+        margin and the seller (:func:`rules.leading_branches`), and when its branches carry
+        several lists, the dearest one. The seller checks the prices before sending it.
         ``ended`` (delegated codes no longer delegated, with their last day) explains a refusal.
 
         Raises:
             NotFoundError: No such customer, or no such branch.
             ForbiddenError: Not in the person's portfolio, or a branch of another seller.
-            InvalidInputError: The branches differ and a branch must be chosen.
+            InvalidInputError: The branch is not one of the customer's.
         """
 
         branches = await self.warehouse.branches(nit)
@@ -1313,22 +1314,20 @@ class QuotationService:
                 raise InvalidInputError(
                     f"La sucursal {branch_id} no existe para el NIT {nit} (sucursales: {known})"
                 )
-            deciding = chosen
+            deciding = leading = chosen
         else:
             deciding = visible
-            if choose and rules.branches_differ(deciding):
-                options = sorted(
-                    {item.branch_id for item in deciding if item.branch_id and item.is_active}
-                    or {item.branch_id for item in deciding if item.branch_id}
-                )
-                raise InvalidInputError(
-                    "Las sucursales del cliente tienen distinta lista de precios o canal: elige "
-                    "la sucursal que vas a cotizar",
-                    {"code": "elige_sucursal", "branches": options},
-                )
-        draft = rules.customer_context(nit, deciding)
+            _, leading = rules.leading_branches(deciding, await self.supports.branch_margins(nit))
+        several = len(leading) < len([item for item in deciding if item.is_active] or deciding)
+        lists = rules.price_lists_of(leading)
+        if len(lists) > 1:
+            highest = await self.warehouse.highest_price_list(lists)
+            leading = [item for item in leading if item.price_list_id == highest] or leading
+        draft = rules.customer_context(nit, deciding, leading=leading)
         shared = await self.warehouse.price_list_customers(draft.price_list_id)
-        context = rules.customer_context(nit, deciding, shared)
+        context = rules.customer_context(nit, deciding, shared, leading)
+        if several:
+            context = replace(context, warnings=(*context.warnings, "canales_distintos"))
         if branch_id is not None:
             context = replace(context, customer_branch_id=branch_id)
         if seller_scope is not None:
@@ -1509,6 +1508,8 @@ class QuotationService:
                 if item.branch_id and item.salesperson_code in context.seller_scope
             )
             scope = replace(scope, branches=frozenset(own))
+        if audience is None and not group and not branch and scope is not None:
+            scope = await self._highest_margin(context, scope)
         margin_scope = None if group else scope
         today = self.calendar.today()
         lines: list[QuotationLine] = []
@@ -1602,6 +1603,30 @@ class QuotationService:
             (cost.snapshot_date for cost in costs.values() if cost.snapshot_date), default=None
         )
         return lines, snapshot
+
+    async def _highest_margin(
+        self, context: CustomerContext, scope: CustomerScope
+    ) -> CustomerScope:
+        """The scope of a whole NIT with the margin list of its highest channel (2026-12-24),
+        the one that gave the quotation its list: the master merges the branches by majority.
+
+        The branches are read again (a stored quotation does not keep them), only when their
+        margin lists differ. A temporary customer has no list nor branches to read.
+        """
+
+        if not context.price_list_id:
+            return scope
+        margins = await self.supports.branch_margins(context.nit)
+        if len(set(margins.values())) < 2:
+            return scope
+        branches = rules.visible_branches(
+            await self.warehouse.branches(context.nit),
+            context.seller_scope,
+            self.policy.internal_accounts,
+        )
+        if not branches:
+            return scope
+        return replace(scope, margin_field=rules.leading_branches(branches, margins)[0])
 
     async def _window_sales(self, context: CustomerContext, months: int) -> list[LastSale]:
         """The last sale of each product the customer (its group, or the branch quoted)
@@ -1896,7 +1921,7 @@ class QuotationService:
                 nit = context.nit
             else:
                 nit = normalize_nit(customer_nit or "")
-                context = await self._context(nit, mine, branch, choose=True, ended=ended)
+                context = await self._context(nit, mine, branch, ended=ended)
             if center is not None:
                 context = replace(
                     context, billing_center_code=center.code, cost_centers=(center.code,)
@@ -3082,8 +3107,7 @@ class QuotationService:
         rebuilds read that portfolio from then on.
 
         Raises:
-            InvalidInputError: Not a temporary customer's quotation, no NIT, or the branches
-                differ and one must be chosen (``elige_sucursal``).
+            InvalidInputError: Not a temporary customer's quotation, or no NIT.
             NotFoundError: No such customer or branch.
             ForbiddenError: The customer is not in the caller's portfolio.
             ConflictError: Stale version, or not editable (sent to the customer or closed).
@@ -3102,7 +3126,7 @@ class QuotationService:
         branch = (customer_branch_id or "").strip() or None
         sales = await self._scope(principal)
         mine = self._seller_scope(sales)
-        context = await self._context(nit, mine, branch, choose=True, ended=self._ended(sales))
+        context = await self._context(nit, mine, branch, ended=self._ended(sales))
         assigned = replace(
             quotation,
             customer_nit=nit,
@@ -4158,6 +4182,7 @@ class QuotationService:
         list_action: str | None,
         new_list_name: str | None,
         activation_date: date | None,
+        price_list_id: str | None = None,
     ) -> QuotationDetail:
         """The advisor closes the draft and sends it to validation.
 
@@ -4177,6 +4202,8 @@ class QuotationService:
                 may change it).
             activation_date (date | None): When SIESA activates the prices (default
                 tomorrow); never in the past.
+            price_list_id (str | None): The list to update when the NIT's branches carry
+                several (2026-12-24); without it that case is refused with ``elige_lista``.
 
         Returns:
             QuotationDetail: The quotation, ``pendiente_validacion``.
@@ -4223,9 +4250,14 @@ class QuotationService:
             raise InvalidInputError(
                 "Un cliente temporal no tiene lista en SIESA: solo se crea una lista nueva"
             )
+        target = (
+            await self._list_to_update(quotation, price_list_id)
+            if action == vocabulary.UPDATE_LIST
+            else None
+        )
         if (
             not quotation.is_list_update
-            and quotation.price_list_id == vocabulary.GENERAL_PRICE_LIST
+            and (target or quotation.price_list_id) == vocabulary.GENERAL_PRICE_LIST
             and action == vocabulary.UPDATE_LIST
         ):
             raise InvalidInputError(
@@ -4254,7 +4286,7 @@ class QuotationService:
             quotation,
             status=vocabulary.PENDING,
             list_action=action,
-            export_price_list_id=None,
+            export_price_list_id=target,
             new_list_name=name,
             activation_date=activation,
             confirmed_at=now,
@@ -4269,6 +4301,55 @@ class QuotationService:
         saved = await self.repository.save(confirmed, repriced, version)
         await self._notify_request(saved.quotation, principal)
         return saved
+
+    async def _list_to_update(self, quotation: Quotation, chosen: str | None) -> str | None:
+        """The list a customer quotation updates when it is not simply its own (2026-12-24).
+
+        A whole NIT whose branches carry several lists is quoted with the highest one, but
+        which list SIESA updates is chosen here. List 1 is never one of them. A business
+        group keeps its own list (the majority), as before.
+
+        Returns:
+            str | None: The chosen list; ``None`` to update the quotation's.
+
+        Raises:
+            InvalidInputError: Several lists and none chosen (``elige_lista``, with
+                ``price_lists``), or one that is not of the customer's branches.
+        """
+
+        code = (chosen or "").strip()
+        lists = [quotation.price_list_id] if quotation.price_list_id else []
+        if (
+            quotation.kind == vocabulary.QUOTATION
+            and not quotation.business_group
+            and not quotation.customer_branch_id
+            and "listas_distintas" in quotation.warnings
+        ):
+            branches = rules.visible_branches(
+                await self.warehouse.branches(quotation.customer_nit),
+                quotation.seller_scope,
+                self.policy.internal_accounts,
+            )
+            lists = [
+                item
+                for item in rules.price_lists_of(branches)
+                if item != vocabulary.GENERAL_PRICE_LIST
+            ]
+            if not code and lists and lists != [quotation.price_list_id]:
+                raise InvalidInputError(
+                    "Las sucursales del cliente tienen distintas listas "
+                    f"({', '.join(lists)}): elige la lista que vas a actualizar",
+                    {"code": "elige_lista", "price_lists": lists},
+                )
+        if not code:
+            return None
+        # The codes are matched in any case, as typed: some real lists are lower case.
+        found = next((item for item in lists if item == code), None) or next(
+            (item for item in lists if item.upper() == code.upper()), None
+        )
+        if found is None:
+            raise InvalidInputError(f"La lista {code} no es de las sucursales del cliente")
+        return found
 
     async def _notify_request(self, quotation: Quotation, principal: Principal) -> None:
         """Tell BI that a quotation or a list update waits for validation (2026-12-18).
@@ -4311,7 +4392,7 @@ class QuotationService:
                 data={
                     "cotizacion_id": str(quotation.id),
                     "accion": quotation.list_action,
-                    "lista": quotation.price_list_id,
+                    "lista": quotation.export_price_list_id or quotation.price_list_id,
                     "referencias": quotation.changed_count,
                 },
                 actor=principal,
@@ -4348,6 +4429,8 @@ class QuotationService:
             quotation,
             status=vocabulary.ACCEPTED if accepted else vocabulary.DRAFT,
             review_note=text,
+            # The list to update is chosen again when it is asked for again (2026-12-24).
+            export_price_list_id=None,
             confirmed_at=None,
             confirmed_by=None,
             version=quotation.version + 1,
@@ -4417,11 +4500,13 @@ class QuotationService:
             if not name:
                 raise InvalidInputError("Escribe la descripción de la lista nueva")
         else:
-            if code is not None and code != quotation.price_list_id:
+            # The one chosen when it was asked for, if the customer has several (2026-12-24).
+            target = quotation.export_price_list_id or quotation.price_list_id
+            if code is not None and code != target:
                 raise InvalidInputError(
-                    f"La actualización escribe en la lista del cliente ({quotation.price_list_id})"
+                    f"La actualización escribe en la lista del cliente ({target})"
                 )
-            code, name = quotation.price_list_id, None
+            code, name = target, None
         now = datetime.now(UTC)
         # SIESA does not load a date in the past: one that passed while it waited for the
         # validation becomes the day it is validated (2026-11-20).

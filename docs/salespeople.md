@@ -94,10 +94,9 @@ del cliente solo ve sus sucursales. La lista de precios nunca decide qué client
     sucursal comercial. Si el cliente solo tiene cuentas internas, deciden ellas.
   - El buscador muestra el vendedor comercial con más sucursales, nunca una cuenta interna
     mientras exista uno comercial. Antes salía `max()` del código y del nombre por separado.
-- **Sin mayoría entre listas o canales:** al crear una cotización por NIT, si las sucursales que
-  cuentan tienen distinta lista de precios o canal, responde 422 con `code: elige_sucursal` y
-  `branches`, y se elige la sucursal. Varios C.O. con la misma lista siguen con su regla
-  (Nacional o el C.O. más caro). Un borrador anterior que se refresca sigue fusionando.
+- **Listas o canales distintos:** desde el 2026-12-24 una cotización por NIT nunca se rechaza: manda
+  el canal más alto entre las sucursales que cuentan, también al refrescar (ver
+  [cotizador.md](cotizador.md)). Del 2026-12-04 a esa fecha respondía 422 `elige_sucursal`.
 - **Desempate:** ya no gana el código menor (0257 ganaba todos los empates); gana la primera
   sucursal por id.
 - **Apoyos:** ver [apoyos-proveedores.md](apoyos-proveedores.md). **Actualización de listas:**

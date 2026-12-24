@@ -83,6 +83,23 @@ async def test_last_sales_bound_by_customer_and_window() -> None:
     assert "l.rn_co = 1" in query and "l.rn = 1" in query
 
 
+async def test_the_highest_list_compares_only_shared_products() -> None:
+    connection = FakeConnection([{"lista": "10U "}])
+    source = WarehouseQuotationSource(connection, "consumo")
+
+    assert await source.highest_price_list(["001", "10U"]) == "10U"
+
+    query, args = connection.queries[0]
+    assert '"consumo"."precios_lista_vigentes"' in query and args == (["001", "10U"],)
+    assert "WHERE listas > 1" in query and '"precio_unidad_inventario" > 1' in query
+    assert (
+        await WarehouseQuotationSource(FakeConnection([]), "consumo").highest_price_list(
+            ["001", "10U"]
+        )
+        is None
+    )
+
+
 async def test_a_branch_quotation_reads_that_branch_sales_only() -> None:
     connection = FakeConnection(responses=[[{"cliente_key": "K2"}], []])
     source = WarehouseQuotationSource(connection, "consumo", sales_timeout=90)

@@ -24,7 +24,11 @@ from decimal import ROUND_HALF_UP, ROUND_UP, Decimal
 from typing import Any
 from uuid import UUID
 
-from app.modules.commercial_masters.domain.margins import channel_field, margin_for
+from app.modules.commercial_masters.domain.margins import (
+    channel_field,
+    customer_margin_field,
+    margin_for,
+)
 from app.modules.commercial_masters.domain.products import is_service, pack_units
 from app.modules.order_validation.domain.entities import Agreement, CustomerScope, OrderLine
 from app.modules.order_validation.domain.rules import (
@@ -252,20 +256,45 @@ def visible_branches(
     return commercial or list(branches)
 
 
-def branches_differ(branches: Sequence[Branch]) -> bool:
-    """Whether the active branches (all, if none is) have more than one price list or
-    channel: then the person chooses the branch instead of a majority deciding (2026-12-04).
+# The margin list that leads a NIT with branches of several channels, highest first
+# (2026-12-24). A fixed order, not each product's margins: one channel leads the whole
+# quotation, so its list and its margin always go together.
+CHANNEL_ORDER = ("margin_list", "margin_market", "margin_mass_food", "margin_wholesale")
 
-    Several billing centers alone do not: a customer on one list delivered from several
-    centers keeps its own rule (Nacional, or the costliest center per line, 2026-11-19),
-    which is not a majority.
+
+def leading_branches(
+    branches: Sequence[Branch], margins: Mapping[str, str]
+) -> tuple[str, list[Branch]]:
+    """The margin list of a whole NIT and the active branches (all, if none is) that have it.
+
+    A NIT whose branches are of several channels takes the highest one (2026-12-24, Daniel):
+    Food service, Market, Masivo food, Mayoristas. Before, the person had to pick a branch.
+
+    Args:
+        branches (Sequence[Branch]): The branches that count, at least one.
+        margins (Mapping[str, str]): Margin list by branch id, from the platform's master (it
+            knows the seller's team); a branch it does not have goes by channel and center.
+
+    Returns:
+        tuple[str, list[Branch]]: The margin list and its branches.
     """
 
     active = [branch for branch in branches if branch.is_active] or list(branches)
-    return any(
-        len({getattr(branch, name) for branch in active}) > 1
-        for name in ("price_list_id", "channel_code")
-    )
+    fields = [
+        margins.get(branch.branch_id or "")
+        or customer_margin_field(branch.channel, branch.billing_center_code)
+        for branch in active
+    ]
+    highest = min(fields, key=CHANNEL_ORDER.index)
+    leading = [branch for branch, name in zip(active, fields, strict=True) if name == highest]
+    return highest, leading
+
+
+def price_lists_of(branches: Sequence[Branch]) -> list[str]:
+    """The price lists of the active branches (all, if none is), by code."""
+
+    active = [branch for branch in branches if branch.is_active] or list(branches)
+    return sorted({branch.price_list_id for branch in active if branch.price_list_id})
 
 
 def billing_center(branches: Sequence[Branch]) -> tuple[str | None, bool]:
@@ -283,7 +312,10 @@ def billing_center(branches: Sequence[Branch]) -> tuple[str | None, bool]:
 
 
 def customer_context(
-    nit: str, branches: Sequence[Branch], price_list_customers: int | None = None
+    nit: str,
+    branches: Sequence[Branch],
+    price_list_customers: int | None = None,
+    leading: Sequence[Branch] | None = None,
 ) -> CustomerContext:
     """Merge the branches of a customer: the majority among the active ones decides, but a
     Coast billing center among them wins (see :func:`billing_center`).
@@ -296,34 +328,38 @@ def customer_context(
         nit (str): The customer's NIT.
         branches (Sequence[Branch]): Every branch the warehouse has for the NIT.
         price_list_customers (int | None): Active customers sharing the chosen price list.
+        leading (Sequence[Branch] | None): The branches that give the channel, the list and
+            the seller (:func:`leading_branches`); ``None``: every active one. The center,
+            and so the cost, always comes from every active branch.
 
     Returns:
         CustomerContext: Channel, price list, operation center and seller, with warnings.
     """
 
     active = [item for item in branches if item.is_active] or list(branches)
+    leaders = list(leading) if leading else active
     warnings: list[str] = []
     if not any(item.is_active for item in branches):
         warnings.append("cliente_inactivo")
-    channel_code, _ = _majority(item.channel_code for item in active)
-    channel = next((item.channel for item in active if item.channel_code == channel_code), None)
+    channel_code, _ = _majority(item.channel_code for item in leaders)
+    channel = next((item.channel for item in leaders if item.channel_code == channel_code), None)
     if channel_code is None:
         warnings.append("sin_canal")
-    price_list_id, lists_differ = _majority(item.price_list_id for item in active)
-    if lists_differ:
+    price_list_id, _ = _majority(item.price_list_id for item in leaders)
+    if len(price_lists_of(active)) > 1:
         warnings.append("listas_distintas")
     if price_list_id is None:
         warnings.append("sin_lista")
         price_list_id = vocabulary.DEFAULT_PRICE_LIST
     list_name = next(
-        (item.price_list_name for item in active if item.price_list_id == price_list_id), None
+        (item.price_list_name for item in leaders if item.price_list_id == price_list_id), None
     )
     center, centers_differ = billing_center(active)
     if centers_differ:
         warnings.append("co_distintos")
-    seller, _ = _majority(item.salesperson_code for item in active)
+    seller, _ = _majority(item.salesperson_code for item in leaders)
     seller_name = next(
-        (item.salesperson_name for item in active if item.salesperson_code == seller), None
+        (item.salesperson_name for item in leaders if item.salesperson_code == seller), None
     )
     if price_list_customers is not None and price_list_customers > 1:
         warnings.append("lista_compartida")

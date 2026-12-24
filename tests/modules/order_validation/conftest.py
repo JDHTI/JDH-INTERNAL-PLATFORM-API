@@ -52,6 +52,8 @@ class FakeAgreementSource:
         self.clients: dict[str, CustomerScope] = {}
         # The branch ids of each client, for a quotation by branch.
         self.branch_ids: dict[str, tuple[str, ...]] = {}
+        # The margin list of each branch, by NIT and branch id.
+        self.margins: dict[str, dict[str, str]] = {}
 
     async def agreements(self, supplier_codes, skus, nits) -> list[Agreement]:
         return [
@@ -72,7 +74,11 @@ class FakeAgreementSource:
         client = self.clients.get(nit)
         if client is None or branch_id not in self.branch_ids.get(nit, ()):
             return None
-        return replace(client, branches=frozenset({branch_id}))
+        field = self.margins.get(nit, {}).get(branch_id, client.margin_field)
+        return replace(client, branches=frozenset({branch_id}), margin_field=field)
+
+    async def branch_margins(self, nit) -> dict[str, str]:
+        return dict(self.margins.get(nit, {}))
 
 
 class FakeBatchRepository:

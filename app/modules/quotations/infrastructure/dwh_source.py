@@ -160,6 +160,30 @@ class WarehouseQuotationSource:
             return None
         return int(rows[0]["clientes_activos_asignados"])
 
+    async def highest_price_list(self, codes: Sequence[str]) -> str | None:
+        """The dearest of these lists (a NIT whose branches carry several, 2026-12-24).
+
+        Only products priced in at least two of them compare: each list scores the average of
+        its price over the highest one of the product, so a list with dearer products but
+        lower prices never wins. Placeholders ($1 or less) do not count.
+        """
+
+        rows = await self._fetch(
+            "WITH precios AS ("
+            'SELECT DISTINCT ON ("lista_precio_id", "sku") "lista_precio_id" AS lista, "sku",'
+            f' "precio_unidad_inventario" AS precio FROM {self._view("precios_lista_vigentes")}'
+            ' WHERE "lista_precio_id" = ANY($1::text[]) AND "precio_unidad_inventario" > 1'
+            ' ORDER BY "lista_precio_id", "sku", "es_unidad_inventario" DESC NULLS LAST,'
+            ' "factor_um"'
+            "), comparados AS ("
+            'SELECT lista, precio / max(precio) OVER (PARTITION BY "sku") AS nivel,'
+            ' count(*) OVER (PARTITION BY "sku") AS listas FROM precios'
+            ") SELECT lista FROM comparados WHERE listas > 1"
+            " GROUP BY lista ORDER BY avg(nivel) DESC, count(*) DESC, lista LIMIT 1",
+            list(codes),
+        )
+        return _strip(rows[0]["lista"]) if rows else None
+
     async def last_sales(
         self,
         nit: str,

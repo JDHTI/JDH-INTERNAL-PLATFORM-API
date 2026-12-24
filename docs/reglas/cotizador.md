@@ -141,27 +141,43 @@ Cotizador.
 
 ## Cliente, sucursales y lista {#cotizador-cliente-y-sucursales}
 
-- **Qué hace:** junta las sucursales del NIT para decidir el canal, la lista de precios, el C.O.
-  que factura y el vendedor de la cotización: gana el valor más frecuente entre las sucursales
-  activas (o entre todas, si ninguna lo está).
-- **Dónde aplica:** Cotizador › crear cotización (cabecera: canal, lista, C.O., vendedor y
-  avisos).
+- **Qué hace:** junta las sucursales del NIT para decidir el canal, la lista de precios, el
+  margen, el C.O. que factura y el vendedor. Si son de canales distintos, manda el canal más alto:
+  la cotización toma la lista, el margen y el vendedor de las sucursales de ese canal. Nunca
+  bloquea la cotización; el vendedor valida los precios antes de enviarla.
+- **Dónde aplica:** Cotizador › crear cotización, refrescar y asignar cliente a una cotización
+  temporal (cabecera: canal, lista, C.O., vendedor y avisos).
+- **Cálculo:**
+  ```formula
+  canal que manda = el primero que tenga alguna sucursal activa: Food Service, Market Apartadó, Masivo Food, Mayoristas
+  lista = la de las sucursales de ese canal
+  si tienen varias listas = la más alta, comparando los productos que comparten
+  ```
 - **Excepciones:**
-  - Si las sucursales activas tienen más de una lista de precios o más de un canal, no se decide
-    por mayoría: el asesor elige la sucursal que va a cotizar. Varios C.O. de facturación solos
-    no obligan a elegir.
+  - El canal de cada sucursal es su [margen objetivo](costos-y-margenes.md#margen-objetivo-por-canal):
+    Masivo Food depende del equipo del vendedor, y Salsamentarias cuenta como Mayoristas.
+  - El orden de los canales es fijo: no se compara producto por producto.
+  - La lista más alta es la que en promedio queda más cerca del mayor precio de cada producto
+    compartido. Los precios marcador ($1 o menos) no cuentan. Si las listas no comparten
+    productos, gana la que más se repite.
+  - El C.O. que factura, y con él el costo, sale de todas las sucursales activas.
+  - Por una sola sucursal (por ejemplo la mayorista), se usan su lista y su margen (ver
+    [Cotización por sucursal](cotizador.md#cotizador-por-sucursal)).
   - Un empate va al primer valor encontrado, en el orden de las sucursales.
   - Las cuentas propias de la compañía (call center, cliente ocasional, servicios JDH y otras
     fijadas en la configuración del servidor) no votan mientras exista una sucursal comercial.
   - Un vendedor o un coordinador solo ve y cotiza sus propias sucursales del cliente. Un cliente
     sin ninguna sucursal suya está fuera de su cartera.
   - Sin lista en SIESA se usa la lista 1, con el aviso «El cliente no tiene lista de precios».
-  - Avisos: sin canal, cliente sin sucursales activas, listas distintas, C.O. distintos, lista
-    compartida con otros clientes, sin lista, sin ventas y lista 1.
-  - Un refresco vuelve a leer las sucursales y sigue decidiendo por mayoría, para no romper un
-    borrador hecho antes.
-- **Desde:** 2026-12-04: elegir la sucursal cuando difieren, el empate al primero y las cuentas
-  propias fuera de la mayoría.
+  - Avisos: sin canal, cliente sin sucursales activas, listas distintas, canales distintos, C.O.
+    distintos, lista compartida con otros clientes, sin lista, sin ventas y lista 1.
+  - Un refresco vuelve a leer las sucursales con la misma regla: un borrador anterior que se
+    decidió por mayoría puede cambiar de lista y de margen.
+- **Ejemplo:** un NIT con dos sucursales mayoristas en la lista 10U y una de Food Service en la
+  001 se cotiza con la lista 001 y el margen Food Service.
+- **Desde:** 2026-12-24. Entre el 2026-12-04 y esa fecha, con listas o canales distintos había que
+  elegir una sucursal; antes decidía la mayoría. El empate al primero y las cuentas propias fuera
+  de la decisión rigen desde el 2026-12-04.
 
 ## Cotización por sucursal {#cotizador-por-sucursal}
 
@@ -391,8 +407,8 @@ Cotizador.
   asignada (actualización) o crean una lista nueva (creación).
 - **Dónde aplica:** Cotizador › pedir la lista; validación de BI.
 - **Excepciones:**
-  - Actualización escribe siempre en la lista asignada al cliente; no se puede elegir otra. Si la
-    lista es compartida, el cambio llega a todos sus clientes.
+  - Actualización escribe siempre en una lista asignada al cliente; no se puede elegir una ajena.
+    Si la lista es compartida, el cambio llega a todos sus clientes.
   - Un cliente en la lista 1 y un cliente temporal siempre van por creación.
   - En una creación el código lo da quien valida: de 1 a 3 letras o números, distinto de la
     lista 1 y de la del cliente, que no exista en SIESA ni lo haya tomado otra creación ya
@@ -402,6 +418,10 @@ Cotizador.
     empieza por «COTIZADOR»: si la trae (el valor por defecto anterior), se quita, también en las
     ya validadas que esperan la carga.
   - Asignar la lista nueva al cliente se hace a mano en SIESA.
+  - Si las sucursales del NIT tienen varias listas, al pedir la actualización se elige cuál se
+    actualiza (nunca la lista 1), o se crea una nueva. Si BI devuelve la cotización, se vuelve a
+    elegir. No aplica a las cotizaciones por sucursal ni por grupo empresarial. Rige desde el
+    2026-12-24.
 - **Desde:** Sin fecha registrada. Los códigos libres se ofrecen desde el 2026-11-19. La
   descripción sin «COTIZADOR» rige desde el 2026-12-18 (dañaba la carga del plano en SIESA).
 
