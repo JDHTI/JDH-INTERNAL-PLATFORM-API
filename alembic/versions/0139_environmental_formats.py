@@ -49,7 +49,17 @@ PALLETS = (
     "Limpieza y desinfección",
 )
 # Code, slug, name, short name, icon (lucide), current version, process and category.
-FORMATS: tuple[tuple[str, str, str, str, str, str, tuple[str, str, str, str]], ...] = ()
+FORMATS: tuple[tuple[str, str, str, str, str, str, tuple[str, str, str, str]], ...] = (
+    (
+        "P.26.F.09",
+        "inspeccion-ambiental",
+        "Inspección ambiental",
+        "Inspección ambiental",
+        "Leaf",
+        "01",
+        INSPECTIONS,
+    ),
+)
 
 _formats = sa.table(
     "sig_formats",

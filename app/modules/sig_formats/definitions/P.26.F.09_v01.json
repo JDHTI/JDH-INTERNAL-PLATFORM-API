@@ -1,0 +1,365 @@
+{
+  "code": "P.26.F.09",
+  "version": "01",
+  "issued_on": "2026-07-16",
+  "title": "Inspección ambiental",
+  "instructions": "Califica cada aspecto: C cumple, NC no cumple, N/A no aplica.",
+  "notes": [
+    "C: cumple con el procedimiento operativo estandarizado. NC: no cumple. N/A no suma.",
+    "El líder del área valida y califica el proceso.",
+    "Cada ítem pesa igual sobre el 100 %. La calificación tiene en cuenta las observaciones y acciones de mejora."
+  ],
+  "scales": {
+    "c_nc_na": [
+      {
+        "value": "C",
+        "label": "Cumple",
+        "tone": "ok"
+      },
+      {
+        "value": "NC",
+        "label": "No cumple",
+        "tone": "bad"
+      },
+      {
+        "value": "NA",
+        "label": "No aplica",
+        "tone": "na"
+      }
+    ]
+  },
+  "header": [
+    {
+      "key": "sede",
+      "label": "Sede",
+      "type": "site",
+      "required": true
+    },
+    {
+      "key": "mes",
+      "label": "Mes",
+      "type": "month",
+      "required": false
+    },
+    {
+      "key": "verificado_por",
+      "label": "Verificado por / cargo",
+      "type": "text",
+      "required": true
+    },
+    {
+      "key": "calificado_por",
+      "label": "Calificado por / cargo",
+      "type": "text",
+      "required": false
+    }
+  ],
+  "sections": [
+    {
+      "key": "residuos",
+      "title": "1. Gestión de residuos",
+      "kind": "checklist",
+      "scale": "c_nc_na",
+      "answer_label": "Calificación",
+      "required": true,
+      "item_fields": [
+        {
+          "key": "observacion",
+          "label": "Observaciones",
+          "type": "text",
+          "required": false
+        },
+        {
+          "key": "accion_mejora",
+          "label": "Acción de mejora",
+          "type": "text",
+          "required": false
+        }
+      ],
+      "items": [
+        {
+          "key": "1_1",
+          "number": "1.1",
+          "label": "Los puntos ecológicos están diferenciados por colores"
+        },
+        {
+          "key": "1_2",
+          "number": "1.2",
+          "label": "Se realiza una correcta separación en la fuente"
+        },
+        {
+          "key": "1_3",
+          "number": "1.3",
+          "label": "Existen registros de disposición final con gestores autorizados"
+        },
+        {
+          "key": "1_4",
+          "number": "1.4",
+          "label": "El centro de acopio está limpio y protegido de lluvia"
+        },
+        {
+          "key": "1_5",
+          "number": "1.5",
+          "label": "Los recipientes, contenedores o papeleras se encuentran en buenas condiciones"
+        },
+        {
+          "key": "1_6",
+          "number": "1.6",
+          "label": "Los recipientes y contenedores se encuentran debidamente rotulados"
+        },
+        {
+          "key": "1_7",
+          "number": "1.7",
+          "label": "Se identifica otro tipo de residuo aparte de los comunes: tóneres, ganchos, luminarias"
+        },
+        {
+          "key": "1_8",
+          "number": "1.8",
+          "label": "El personal de aseo utiliza diferentes bolsas para la correcta clasificación de los residuos"
+        },
+        {
+          "key": "1_9",
+          "number": "1.9",
+          "label": "Se ha informado acerca de una ruta de recolección de residuos"
+        },
+        {
+          "key": "1_10",
+          "number": "1.10",
+          "label": "La frecuencia de recolección de los residuos es acorde con la generación de los mismos"
+        },
+        {
+          "key": "1_11",
+          "number": "1.11",
+          "label": "Se hace entrega de residuos RAEE (aparatos eléctricos y electrónicos) al gestor o proveedor autorizado"
+        },
+        {
+          "key": "1_12",
+          "number": "1.12",
+          "label": "Se hace entrega de producto para destrucción o protección de marca al gestor o proveedor autorizado"
+        }
+      ]
+    },
+    {
+      "key": "agua",
+      "title": "2. Uso eficiente de agua",
+      "kind": "checklist",
+      "scale": "c_nc_na",
+      "answer_label": "Calificación",
+      "required": true,
+      "item_fields": [
+        {
+          "key": "observacion",
+          "label": "Observaciones",
+          "type": "text",
+          "required": false
+        },
+        {
+          "key": "accion_mejora",
+          "label": "Acción de mejora",
+          "type": "text",
+          "required": false
+        }
+      ],
+      "items": [
+        {
+          "key": "2_1",
+          "number": "2.1",
+          "label": "Se evidencia fugas en los sistemas de acueducto",
+          "hint": "Cumple: no hay fugas. No cumple: se evidencian fugas."
+        },
+        {
+          "key": "2_2",
+          "number": "2.2",
+          "label": "Existen letreros informativos que fomenten el ahorro de agua"
+        },
+        {
+          "key": "2_3",
+          "number": "2.3",
+          "label": "Se evita verter desechos líquidos en los drenajes"
+        },
+        {
+          "key": "2_4",
+          "number": "2.4",
+          "label": "Se cuenta con mecanismos ahorradores de agua en grifos y unidades sanitarias"
+        },
+        {
+          "key": "2_5",
+          "number": "2.5",
+          "label": "Se monitorean (indicadores) los consumos en m3"
+        }
+      ]
+    },
+    {
+      "key": "energia",
+      "title": "3. Consumo de energía",
+      "kind": "checklist",
+      "scale": "c_nc_na",
+      "answer_label": "Calificación",
+      "required": true,
+      "item_fields": [
+        {
+          "key": "observacion",
+          "label": "Observaciones",
+          "type": "text",
+          "required": false
+        },
+        {
+          "key": "accion_mejora",
+          "label": "Acción de mejora",
+          "type": "text",
+          "required": false
+        }
+      ],
+      "items": [
+        {
+          "key": "3_1",
+          "number": "3.1",
+          "label": "Se apagan los equipos de cómputo al terminar la jornada"
+        },
+        {
+          "key": "3_2",
+          "number": "3.2",
+          "label": "Se apagan los equipos de aire acondicionado al terminar la jornada"
+        },
+        {
+          "key": "3_3",
+          "number": "3.3",
+          "label": "Los equipos de aire acondicionado tienen los mantenimientos al día"
+        },
+        {
+          "key": "3_4",
+          "number": "3.4",
+          "label": "Las luminarias instaladas son tecnología LED"
+        },
+        {
+          "key": "3_5",
+          "number": "3.5",
+          "label": "Se priorizan equipos con certificación de alta eficiencia"
+        },
+        {
+          "key": "3_6",
+          "number": "3.6",
+          "label": "Se monitorean (indicadores) los consumos de energía en kW/h"
+        },
+        {
+          "key": "3_7",
+          "number": "3.7",
+          "label": "Se aprovecha la iluminación natural"
+        }
+      ]
+    },
+    {
+      "key": "papel",
+      "title": "4. Ahorro y uso eficiente de papel",
+      "kind": "checklist",
+      "scale": "c_nc_na",
+      "answer_label": "Calificación",
+      "required": true,
+      "item_fields": [
+        {
+          "key": "observacion",
+          "label": "Observaciones",
+          "type": "text",
+          "required": false
+        },
+        {
+          "key": "accion_mejora",
+          "label": "Acción de mejora",
+          "type": "text",
+          "required": false
+        }
+      ],
+      "items": [
+        {
+          "key": "4_1",
+          "number": "4.1",
+          "label": "Se almacena el papel reciclable y reutilizable en un lugar visible"
+        },
+        {
+          "key": "4_2",
+          "number": "4.2",
+          "label": "El sitio donde se almacena el papel usado se encuentra organizado y aislado de otros residuos"
+        },
+        {
+          "key": "4_3",
+          "number": "4.3",
+          "label": "El papel reutilizable está marcado en la cara donde la información es inválida"
+        },
+        {
+          "key": "4_4",
+          "number": "4.4",
+          "label": "Se tienen configurados los equipos para imprimir a doble cara"
+        },
+        {
+          "key": "4_5",
+          "number": "4.5",
+          "label": "Se tienen implementadas plataformas tecnológicas para disminuir el uso del papel"
+        },
+        {
+          "key": "4_6",
+          "number": "4.6",
+          "label": "La frecuencia de recolección por el personal de aseo es acorde con la generación del mismo"
+        }
+      ]
+    },
+    {
+      "key": "otros",
+      "title": "5. Otros aspectos",
+      "kind": "checklist",
+      "scale": "c_nc_na",
+      "answer_label": "Calificación",
+      "required": true,
+      "item_fields": [
+        {
+          "key": "observacion",
+          "label": "Observaciones",
+          "type": "text",
+          "required": false
+        },
+        {
+          "key": "accion_mejora",
+          "label": "Acción de mejora",
+          "type": "text",
+          "required": false
+        }
+      ],
+      "items": [
+        {
+          "key": "5_1",
+          "number": "5.1",
+          "label": "Las sustancias químicas se encuentran debidamente rotuladas e identificadas"
+        },
+        {
+          "key": "5_2",
+          "number": "5.2",
+          "label": "Existen dispositivos o equipos que generen contaminación acústica",
+          "hint": "Cumple: no los hay. No cumple: existen."
+        },
+        {
+          "key": "5_3",
+          "number": "5.3",
+          "label": "Se evidencia derrame de hidrocarburos en las zonas de parqueo de vehículos",
+          "hint": "Cumple: no hay derrames. No cumple: se evidencian derrames."
+        },
+        {
+          "key": "5_4",
+          "number": "5.4",
+          "label": "Se cuenta con PTAR (planta de tratamiento de aguas residuales)"
+        },
+        {
+          "key": "5_5",
+          "number": "5.5",
+          "label": "Se prohíbe el lavado de vehículos en las instalaciones"
+        },
+        {
+          "key": "5_6",
+          "number": "5.6",
+          "label": "Se cuenta con kit antiderrames"
+        }
+      ]
+    }
+  ],
+  "subject": [
+    "sede"
+  ]
+}

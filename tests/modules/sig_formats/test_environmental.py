@@ -1,0 +1,121 @@
+"""Ambiental's formats: their binding to the original sheets and who sees them."""
+
+from __future__ import annotations
+
+from io import BytesIO
+from typing import Any
+
+import pytest
+from openpyxl import load_workbook
+from openpyxl.utils.cell import coordinate_to_tuple
+
+from app.core.errors import ForbiddenError
+from app.modules.sig_formats.application.service import InspectionInput
+from app.modules.sig_formats.domain.definition import check
+from app.modules.sig_formats.domain.ports import InspectionFilters
+from app.modules.sig_formats.infrastructure.bindings import ALL_BINDINGS
+from app.modules.sig_formats.infrastructure.workbook import OpenpyxlWorkbookCodec, put
+from tests.modules.sig_formats.conftest import (
+    ENVIRONMENTAL_FORMATS,
+    ENVIRONMENTAL_INSPECTOR,
+    ENVIRONMENTAL_LEADER,
+    FORMATS,
+    INSPECTED_ON,
+    OPERATOR,
+    SST_LEADER,
+    TODAY,
+    build_inspection,
+    load_definition,
+    person,
+)
+from tests.modules.sig_formats.samples import sample
+
+codec = OpenpyxlWorkbookCodec(ALL_BINDINGS)
+
+
+def _filled(code: str, version: str, cells: dict[str, Any]) -> bytes:
+    """The original sheet with some cells written by hand."""
+
+    workbook = load_workbook(BytesIO(codec.bundled_template(code, version)))
+    for cell, value in cells.items():
+        row, column = coordinate_to_tuple(cell)
+        put(workbook.active, row, column, value)
+    output = BytesIO()
+    workbook.save(output)
+    return output.getvalue()
+
+
+def _read(code: str, version: str, cells: dict[str, Any]):
+    parsed = codec.read(code, load_definition(code, version), _filled(code, version, cells))
+    return parsed.inspections
+
+
+@pytest.mark.parametrize(("code", "version"), [(row[0], row[3]) for row in ENVIRONMENTAL_FORMATS])
+def test_an_inspection_written_on_its_sheet_reads_back(code: str, version: str) -> None:
+    definition = load_definition(code, version)
+    inspection = build_inspection(code, version)
+    template = codec.bundled_template(code, version)
+    assert codec.read(code, definition, template).inspections == ()
+
+    parsed = codec.read(code, definition, codec.write(code, definition, inspection, template))
+
+    assert len(parsed.inspections) == 1, parsed.issues
+    item = parsed.inspections[0]
+    again = check(definition, item.header, item.sections, strict=False)
+    assert again.sections == inspection.sections
+    assert again.header == inspection.header
+    assert item.inspected_on == INSPECTED_ON
+    assert parsed.source_version == version
+
+
+async def test_the_formats_of_ambiental_are_only_seen_from_ambiental(service) -> None:
+    async def codes(email: str, area: str | None = None) -> set[str]:
+        return {fmt.code for fmt, _ in await service.list_formats(person(email), area)}
+
+    environmental = {row[0] for row in ENVIRONMENTAL_FORMATS}
+    safety = {row[0] for row in FORMATS}
+    assert await codes(ENVIRONMENTAL_LEADER) == environmental
+    assert await codes(SST_LEADER) == safety
+    # An area without formats of its own fills SST's, never Ambiental's.
+    assert await codes(OPERATOR) == safety
+    with pytest.raises(ForbiddenError):
+        await service.get_format(person(SST_LEADER), "inspeccion-ambiental")
+    with pytest.raises(ForbiddenError):
+        await service.get_format(person(ENVIRONMENTAL_LEADER), "extintores")
+
+    admin = person("admin@jdh.com.co", admin=True)
+    assert {fmt.code for fmt, _ in await service.list_formats(admin)} == environmental | safety
+    assert {fmt.code for fmt, _ in await service.list_formats(admin, "ambiental")} == environmental
+    assert {fmt.code for fmt, _ in await service.list_formats(admin, "sst")} == safety
+    assert (await service.permissions(person(ENVIRONMENTAL_LEADER), "ambiental")).can_manage
+    assert not (await service.permissions(person(ENVIRONMENTAL_LEADER), "sst")).can_read
+
+
+async def test_an_environmental_inspection_stays_in_its_area(service) -> None:
+    header, sections = sample(load_definition("P.26.F.09", "01"))
+    command = InspectionInput(inspected_on=TODAY, header=header, sections=sections)
+    with pytest.raises(ForbiddenError):
+        await service.register(person(SST_LEADER), "inspeccion-ambiental", command)
+    stored = await service.register(
+        person(ENVIRONMENTAL_INSPECTOR), "inspeccion-ambiental", command
+    )
+    assert stored.consecutive == "P.26.F.09-00001"
+    with pytest.raises(ForbiddenError):
+        await service.get_inspection(person(SST_LEADER), stored.id)
+    with pytest.raises(ForbiddenError):
+        await service.void(person(SST_LEADER), stored.id, "No es de SST")
+    everything = InspectionFilters()
+    assert (await service.list_inspections(person(SST_LEADER), None, everything)).total == 0
+    mine = await service.list_inspections(person(ENVIRONMENTAL_LEADER), None, everything)
+    assert mine.total == 1
+
+
+def test_the_ones_and_zeros_of_the_environmental_sheet() -> None:
+    (item,) = _read("P.26.F.09", "01", {"D14": 1, "C15": 0, "E16": "X", "C17": "X", "D29": "✓"})
+    assert {k: v["value"] for k, v in item.sections["residuos"].items()} == {
+        "1_1": "C",
+        "1_2": "NC",
+        "1_3": "NA",
+        "1_4": "NC",
+    }
+    assert item.sections["agua"] == {"2_1": {"value": "C"}}

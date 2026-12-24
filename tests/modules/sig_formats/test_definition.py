@@ -35,7 +35,8 @@ def test_a_complete_filling_passes(code: str, version: str) -> None:
     definition = load_definition(code, version)
     header, sections = sample(definition)
     checked = check(definition, header, sections)
-    assert checked.stats.answered > 0
+    # The waste sheets weigh, they do not rate: no answer counts for compliance.
+    assert checked.stats.answered > 0 or any(checked.sections.values())
     assert checked.header.keys() == header.keys()
 
 
