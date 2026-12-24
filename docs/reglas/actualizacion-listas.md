@@ -71,7 +71,9 @@ por [Listas principales](listas-principales.md).
     usa el margen Food Service y el costo Nacional) y «La lista no tiene precios vigentes».
   - Un vendedor o un coordinador solo encuentra las listas de sus propias sucursales. En una
     lista de 2 a 50 clientes, el contexto, los apoyos y las últimas ventas salen solo de sus
-    sucursales. Una lista de más de 50 clientes solo la actualizan BI y los directores.
+    sucursales. Una lista de más de 50 clientes solo la actualizan BI y los directores. Las
+    sucursales de un vendedor asignado cuentan como propias mientras dure la delegación (ver
+    [Delegación de clientes](delegacion-clientes.md#delegacion-alcance)).
   - Si las sucursales del vendedor de un cliente tienen varias listas, elige cuál actualizar.
   - Al refrescar, validar o releer ventas se usa siempre la cartera de quien creó la
     actualización.

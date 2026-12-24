@@ -432,6 +432,8 @@ Cotizador.
   - **Call center:** cotiza a cualquier cliente; cada operador ve solo lo que creó y el líder del
     área ve las de todos sus miembros. El call center no valida.
   - **BI y administradores:** ven, editan y borran cualquier cotización, y validan.
+  - **Reemplazos y supernumerarios:** cotizan también los clientes de los vendedores que se les
+    asignen, mientras dure la delegación (ver [Delegación de clientes](delegacion-clientes.md)).
   - Ver la cotización no da permiso de editarla.
 - **Desde:** 2026-11-23. Los coordinadores editan lo que crea su equipo desde el 2026-12-10.
 
