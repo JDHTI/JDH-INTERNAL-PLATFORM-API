@@ -33,6 +33,7 @@ TODAY = date(2026, 12, 10)
 # Ambiental's, as migration 0139 seeds them.
 ENVIRONMENTAL_FORMATS: tuple[tuple[str, str, str, str], ...] = (
     ("P.26.F.09", "inspeccion-ambiental", "Inspección ambiental", "01"),
+    ("P.31.F.01", "cloro-residual", "Cloro residual", "01"),
 )
 # Code, slug, short name, version: as the migration seeds them.
 FORMATS = (

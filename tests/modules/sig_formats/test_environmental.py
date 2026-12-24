@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from datetime import date, datetime, time
 from io import BytesIO
 from typing import Any
 
@@ -119,3 +120,33 @@ def test_the_ones_and_zeros_of_the_environmental_sheet() -> None:
         "1_4": "NC",
     }
     assert item.sections["agua"] == {"2_1": {"value": "C"}}
+
+
+def test_a_monthly_chlorine_sheet_gives_one_record_per_date() -> None:
+    first, second = _read(
+        "P.31.F.01",
+        "01",
+        {
+            "C7": "Funza",
+            "G7": "Laura Ruiz",
+            "B10": "Cocina",
+            "E10": datetime(2025, 3, 3),
+            "F10": time(8, 15),
+            "G10": 0.8,
+            "H10": 7.1,
+            "I10": "X",
+            "B11": "Baño",
+            "F11": "2:30 pm",
+            "G11": "0,1",
+            "J11": "X",
+            "B12": "Cocina",
+            "E12": "04/03/2025",
+            "G12": 1.2,
+            "I12": 1,
+        },
+    )
+    assert (first.inspected_on, second.inspected_on) == (date(2025, 3, 3), date(2025, 3, 4))
+    assert first.header == {"sede": "Funza", "verificado_por": "Laura Ruiz"}
+    assert [row["hora"] for row in first.sections["tomas"]] == ["08:15", "14:30"]
+    assert [row["cloro"] for row in first.sections["tomas"]] == [0.8, 0.1]
+    assert [row["cumple"] for row in first.sections["tomas"]] == ["C", "NC"]

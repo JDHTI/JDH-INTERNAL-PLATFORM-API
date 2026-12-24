@@ -7,6 +7,10 @@ baños, cloro) give one inspection per date; the weekly and monthly ones, one pe
 
 from __future__ import annotations
 
+import re
+from collections.abc import Iterable
+from dataclasses import dataclass
+from datetime import date, datetime, time
 from typing import Any
 
 from openpyxl.worksheet.worksheet import Worksheet
@@ -128,6 +132,135 @@ def _write_f09(ws: Worksheet, definition: Definition, inspection: Inspection) ->
 
 ENVIRONMENTAL_BINDINGS["P.26.F.09"] = Binding(
     "P.26.F.09", "INSPECCION AMBIENTAL", _read_f09, _write_f09
+)
+
+# Sheets with a list of dated rows ---------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class _Dated:
+    """The labels of a sheet whose rows carry their own date."""
+
+    site: Label
+    verified: Label
+    date: Label
+    stops: tuple[str, ...] = ("FECHA", "VERIFICADO")
+
+
+def _by_date(
+    ws: Worksheet,
+    labels: _Dated,
+    section: str,
+    rows: Iterable[tuple[date | None, dict[str, Any]]],
+    observations: str | None = None,
+) -> list[ParsedInspection]:
+    """One inspection per date; a row without its date takes the one above, or the sheet's."""
+
+    current = wb.parse_date(wb.read_label(ws, labels.date, labels.stops, min_row=5))
+    grouped: dict[date | None, list[dict[str, Any]]] = {}
+    for day, entry in rows:
+        current = day or current
+        grouped.setdefault(current, []).append({k: v for k, v in entry.items() if v is not None})
+    verified = wb.text(wb.read_label(ws, labels.verified, labels.stops, min_row=5))
+    return [
+        ParsedInspection(
+            sheet=ws.title,
+            label=f"{ws.title} · {day:%d/%m/%Y}" if day else ws.title,
+            inspected_on=day,
+            inspector_name=verified,
+            header={
+                "sede": wb.text(wb.read_label(ws, labels.site, labels.stops, min_row=5)),
+                "verificado_por": verified,
+            },
+            sections={section: entries},
+            observations=observations,
+        )
+        for day, entries in grouped.items()
+    ]
+
+
+def _write_dated(ws: Worksheet, labels: _Dated, inspection: Inspection) -> None:
+    wb.write_label(ws, labels.site, inspection.header.get("sede"))
+    wb.write_label(ws, labels.verified, inspection.header.get("verificado_por"))
+    wb.write_label(ws, labels.date, inspection.inspected_on)
+
+
+def _clock(value: Any) -> str | None:
+    """``HH:MM`` out of a cell: a time, a date with time, ``14:30`` or ``2:30 pm``."""
+
+    if isinstance(value, (datetime, time)):
+        return f"{value:%H:%M}"
+    if wb.blank(value):
+        return None
+    found = re.search(r"(\d{1,2})\s*[:.]\s*(\d{2})", str(value))
+    if found is None:
+        return None
+    hour, minute = int(found.group(1)), int(found.group(2))
+    folded = re.sub(r"[^a-z]", "", wb.norm(value))
+    if folded.endswith("pm") and hour < 12:
+        hour += 12
+    elif folded.endswith("am") and hour == 12:
+        hour = 0
+    return f"{hour:02d}:{minute:02d}" if hour < 24 and minute < 60 else None
+
+
+# P.31.F.01 Monitoreo cloro residual -------------------------------------------------------------
+
+_CHLORINE = _Dated(
+    site=Label("Sede", "B7"), verified=Label("Verificado por", "F7"), date=Label("Fecha", "F6")
+)
+_CHLORINE_MONTH = Label("Mes", "B6")
+_CHLORINE_ROWS = range(10, 41)
+
+
+def _read_chlorine(ws: Worksheet, definition: Definition) -> list[ParsedInspection]:
+    rows = []
+    for row in _CHLORINE_ROWS:
+        meets, fails = wb.value_at(ws, row, "I"), wb.value_at(ws, row, "J")
+        entry = {
+            "sitio": wb.text(wb.value_at(ws, row, "B")),
+            "hora": _clock(wb.value_at(ws, row, "F")),
+            "cloro": wb.number(wb.value_at(ws, row, "G")),
+            "ph": wb.number(wb.value_at(ws, row, "H")),
+            "cumple": "C" if wb.marked(meets) else "NC" if wb.marked(fails) else None,
+            "observacion": wb.text(wb.value_at(ws, row, "K")),
+            "responsable": wb.text(wb.value_at(ws, row, "L")),
+        }
+        if any(value is not None for value in entry.values()):
+            rows.append((wb.parse_date(wb.value_at(ws, row, "E")), entry))
+    return _by_date(
+        ws,
+        _CHLORINE,
+        "tomas",
+        rows,
+        wb.text(wb.read_label(ws, Label("Observaciones/ Acción Correctiva", "A42", inline=True))),
+    )
+
+
+def _write_chlorine(ws: Worksheet, definition: Definition, inspection: Inspection) -> None:
+    _write_dated(ws, _CHLORINE, inspection)
+    wb.write_label(ws, _CHLORINE_MONTH, wb.month_name(f"{inspection.inspected_on:%Y-%m}"))
+    wb.write_label(
+        ws,
+        Label("Observaciones/ Acción Correctiva", "A42", inline=True),
+        inspection.observations,
+    )
+    entries = inspection.sections.get("tomas", [])
+    for row, entry in zip(_CHLORINE_ROWS, entries, strict=False):
+        wb.put(ws, row, "B", entry.get("sitio"))
+        wb.put(ws, row, "E", inspection.inspected_on)
+        wb.put(ws, row, "F", entry.get("hora"))
+        wb.put(ws, row, "G", entry.get("cloro"))
+        wb.put(ws, row, "H", entry.get("ph"))
+        if entry.get("cumple"):
+            wb.put(ws, row, "I" if entry["cumple"] == "C" else "J", "X")
+        wb.put(ws, row, "K", entry.get("observacion"))
+        wb.put(ws, row, "L", entry.get("responsable"))
+    wb.overflow(ws, definition, "tomas", entries[len(_CHLORINE_ROWS) :])
+
+
+ENVIRONMENTAL_BINDINGS["P.31.F.01"] = Binding(
+    "P.31.F.01", "MONITOREO CLORO RESIDUAL", _read_chlorine, _write_chlorine
 )
 
 
