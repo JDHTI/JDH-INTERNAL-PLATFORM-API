@@ -282,6 +282,8 @@ from app.modules.sig_formats.infrastructure.repository import SqlAlchemySigForma
 from app.modules.sig_formats.infrastructure.workbook import OpenpyxlWorkbookCodec
 from app.modules.sites.application.service import SiteService
 from app.modules.sites.infrastructure.repository import SqlAlchemySiteRepository
+from app.modules.summary360.application.service import Summary360Service
+from app.modules.summary360.infrastructure.dwh_source import WarehouseSummary360Source
 from app.modules.supplier_service_level.application.access import SupplierServiceLevelAccess
 from app.modules.supplier_service_level.application.service import SupplierServiceLevelService
 from app.modules.supplier_service_level.domain.entities import Cuts as SupplierCuts
@@ -1676,6 +1678,21 @@ class V1Container(containers.DeclarativeContainer):
             entries_cache_seconds=config.purchases.entries_cache_seconds,
         ),
         lead_times=providers.Factory(SqlAgreedLeadTimes, database=database),
+        today=pqrsf_calendar.provided.today,
+        deadline=config.inventory.dwh_timeout,
+    )
+    # --- Resumen 360: the other views' services plus its own reads (stock cuts, payables) ---
+    summary360_service = providers.Factory(
+        Summary360Service,
+        source=providers.Singleton(
+            WarehouseSummary360Source,
+            connection=data_provider,
+            schema=settings.provided.DWH_SCHEMA,
+            timeout=config.inventory.dwh_timeout,
+            cache_seconds=config.inventory.cache_seconds,
+        ),
+        sales=sales_service,
+        purchases=purchases_service,
         today=pqrsf_calendar.provided.today,
         deadline=config.inventory.dwh_timeout,
     )

@@ -627,6 +627,7 @@ Agregar una `Rule` en `app/core/rate_policy.py` y regenerar la tabla de abajo co
 | `DELETE` | `/v1/sites/{site_id}` | `relaxed` |  |
 | `GET` | `/v1/sites/{site_id}` | `read` |  |
 | `PATCH` | `/v1/sites/{site_id}` | `relaxed` |  |
+| `GET` | `/v1/summary360` | `read` |  |
 | `GET` | `/v1/supplier-service-level/dashboard` | `read` |  |
 | `GET` | `/v1/supplier-service-level/dashboard/breakdown` | `read` |  |
 | `GET` | `/v1/supplier-service-level/lead-times` | `read` |  |
